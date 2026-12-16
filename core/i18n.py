@@ -1,0 +1,533 @@
+"""ภาษาหน้าโปรแกรม ไทย/English.
+
+โค้ดเขียนข้อความเป็นภาษาไทยตามเดิม แล้วแปลตอนแสดงผล (setText, เมนู, หน้าต่าง, บันทึกการทำงาน)
+- ตรงทั้งข้อความ -> EN[ข้อความ]
+- ข้อความที่มีตัวแปร -> แม่แบบ '{}' (แปลค่าตัวแปรที่เป็นไทยซ้ำอีกชั้น)
+เปลี่ยนภาษาแล้วต้องเปิดโปรแกรมใหม่ (เหมือน Acrobat)
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+_THAI = re.compile(r"[฀-๿]")
+
+
+def _settings_path() -> Path:
+    base = os.environ.get("APPDATA") or str(Path.home() / ".config")
+    return Path(base) / "PDFThai" / "settings.json"
+
+
+def _load() -> dict:
+    try:
+        return json.loads(_settings_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def get_lang() -> str:
+    lang = os.environ.get("PDFTHAI_LANG") or _load().get("lang", "th")
+    return lang if lang in ("th", "en") else "th"
+
+
+def set_lang(lang: str):
+    d = _load(); d["lang"] = lang
+    p = _settings_path(); p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+
+LANG = get_lang()
+
+EN: dict[str, str] = {
+    # ---- แท็ก/สถานะ
+    "[สำเร็จ]": "[OK]", "[เตือน]": "[Warning]", "[ผิดพลาด]": "[Error]", "[ข้อมูล]": "[Info]",
+    "อยู่หน้าข้อความ": "in front of text", "อยู่หลังข้อความ": "behind text", "ไม่ทับข้อความ": "not over text",
+    # ---- โหมด
+    "เลือก/เลื่อน": "Select / scroll",
+    "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
+    "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวา = เมนูเครื่องมือ":
+        "Edit — click a paragraph to edit text (Ctrl+Enter = OK) | click an image/signature/stamp and drag to move, "
+        "drag a corner to resize (Shift = free ratio), arrows = nudge, Delete = remove | right-click = tools menu",
+    "ไฮไลต์ — ลากคลุมข้อความ": "Highlight — drag over text",
+    "โน้ต — คลิกตำแหน่งที่ต้องการ": "Note — click where you want it",
+    "เพิ่มข้อความ — ลากกรอบที่ต้องการ": "Add text — drag a box",
+    "ปิดทับข้อมูลลับ — ลากคลุมส่วนที่ต้องการลบถาวร": "Redact — drag over what to remove permanently",
+    "วางลายเซ็น/ตรายาง — คลิกตำแหน่ง หรือลากกรอบกำหนดขนาด (Esc เพื่อหยุด)":
+        "Place signature/stamp — click a spot or drag a box to set size (Esc to stop)",
+    "โหมด: {}": "Mode: {}",
+    # ---- เมนู/ปุ่มหลัก
+    "ไฟล์": "File", "แก้ไข": "Edit", "มุมมอง": "View", "จัดระเบียบหน้า": "Organize pages", "เครื่องมือ": "Tools",
+    "ช่วยเหลือ": "Help", "หลัก": "Main", "เครื่องมือทั้งหมด": "All tools", "หน้า": "Page", "บันทึกการทำงาน": "Activity log",
+    "เปิด": "Open", "บันทึก": "Save", "บันทึกเป็น…": "Save as…", "ปิดแท็บนี้": "Close tab", "แท็บถัดไป": "Next tab",
+    "แท็บก่อนหน้า": "Previous tab", "พิมพ์…": "Print…", "พิมพ์เอกสาร": "Print document", "ลายเซ็น/ตรายาง": "Signature / stamp",
+    "วางลายเซ็นหรือตรายางจากคลัง": "Place a signature or stamp from your library",
+    "รหัสผ่าน/สิทธิ์…": "Password / permissions…",
+    "ตั้งรหัสเปิดไฟล์ / จำกัดการพิมพ์-คัดลอก-แก้ไข": "Set an open password / restrict printing, copying, editing",
+    "ลายน้ำ…": "Watermark…", "หัว-ท้ายกระดาษ / เลขหน้า…": "Header and footer / page numbers…",
+    "หัว-ท้ายกระดาษ, เลขหน้า, เลข Bates": "Header and footer, page numbers, Bates numbers",
+    "สร้าง PDF จากรูปภาพ…": "Create PDF from images…", "ล้างค่าในฟอร์ม": "Clear form", "รวมไฟล์": "Combine files",
+    "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้": "Append PDFs to the end of this document",
+    "แทรกหน้าจากไฟล์…": "Insert pages from file…", "แยกหน้าที่เลือก…": "Extract selected pages…",
+    "หมุนซ้าย": "Rotate left", "หมุนขวา": "Rotate right", "ลบหน้า": "Delete pages",
+    "ลบหน้าที่เลือกในแถบหน้า (หรือหน้าปัจจุบัน)": "Delete pages selected in the thumbnails (or the current page)",
+    "แทรกหน้าว่าง": "Insert blank page", "OCR ภาษาไทย": "Thai OCR",
+    "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้": "Make scanned files searchable/copyable",
+    "ลดขนาดไฟล์": "Reduce file size", "ซ่อมและบันทึก": "Repair and save",
+    "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง": "Save as a new, structurally valid file",
+    "ส่งออกข้อความ…": "Export text…", "ส่งออกเป็นรูปภาพ…": "Export as images…", "เลิกทำ": "Undo",
+    "คุณสมบัติเอกสาร": "Document properties", "หน้าก่อน": "Previous page", "หน้าถัดไป": "Next page",
+    "ขยาย": "Zoom in", "ย่อ": "Zoom out", "พอดีความกว้าง": "Fit width", "พอดี": "Fit", "ออก": "Exit",
+    "ค้นหา": "Find", "ตรวจสอบอัปเดต…": "Check for updates…", "เกี่ยวกับ": "About", "ค้นหา:": "Find:",
+    "พิมพ์คำแล้วกด Enter": "Type and press Enter", "แก้ไขและคอมเมนต์": "Edit and comment",
+    "ลายเซ็นและฟอร์ม": "Sign and forms", "ปกป้องข้อมูล": "Protect", "หน้ากระดาษ": "Pages", "สแกนและ OCR": "Scan and OCR",
+    "ปรับแต่งไฟล์": "Optimize", "ส่งออก": "Export", "เลือก": "Select", "ไฮไลต์": "Highlight", "โน้ต": "Note",
+    "เพิ่มข้อความ": "Add text", "ปิดทับข้อมูล": "Redact", "แก้ข้อความ": "Edit", "รูปภาพ": "Images", "อัปเดต": "Update",
+    "อัปเดตเลย": "Update now", "ดูว่ามีอะไรใหม่": "What's new", "ไว้ทีหลัง": "Later", "  แก้ข้อความ:  ": "  Edit text:  ",
+    "ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)": "Drop a PDF here, or press Open (Ctrl+O)",
+    "ไม่มีชื่อ": "Untitled", "ช่อง": "Field", "ยังไม่ได้บันทึก": "Not saved",
+    # ---- รูปภาพในโหมดแก้ไข
+    "รูป": "Image", "ไว้หน้าข้อความ": "In front of text", "ไว้หลังข้อความ": "Behind text", "ลบรูป": "Delete image",
+    "ยกเลิกเลือก": "Deselect", "ไว้หน้าข้อความ (Ctrl+])": "In front of text (Ctrl+])",
+    "ไว้หลังข้อความ (Ctrl+[)": "Behind text (Ctrl+[)", "ลบรูป (Delete)": "Delete image (Delete)",
+    "คัดลอกรูป (Ctrl+C)": "Copy image (Ctrl+C)", "บันทึกรูปเป็นไฟล์…": "Save image as…", "แทนที่รูป…": "Replace image…",
+    "วางรูป (Ctrl+V)": "Paste image (Ctrl+V)", "วางรูป (ไม่มีรูปในคลิปบอร์ด)": "Paste image (clipboard has no image)",
+    "แก้ข้อความย่อหน้านี้": "Edit this paragraph", "คัดลอกข้อความย่อหน้านี้": "Copy this paragraph's text",
+    "จัดชั้น": "Arrange",
+    " [เตือน: เกินขอบกระดาษ]": " [Warning: outside the page]",
+    "รูปที่เลือก {}×{} มม. • {}": "Selected image {}×{} mm • {}",
+    " (ตั้งไว้: {}ข้อความ เมื่อย้ายไปทับ)": " (set: {} text once moved over it)", "หน้า": "Page", "หลัง": "behind",
+    "ย้าย/ปรับขนาดรูป หน้า {} → {}×{} มม. ({})": "Moved/resized image, page {} → {}×{} mm ({})",
+    "จัดชั้นรูป หน้า {}: {}": "Arranged image, page {}: {}",
+    "รูปนี้ยังไม่ทับข้อความ — จำไว้ว่า '{}' จะมีผลเมื่อย้ายไปทับข้อความ":
+        "This image is not over any text — '{}' is remembered and applies once it is moved over text",
+    "แก้รูปไม่สำเร็จ หน้า {}: {}": "Image change failed, page {}: {}", "ลบรูป หน้า {}": "Deleted image, page {}",
+    "หาคำสั่งวาดรูปนี้ในหน้าไม่พบ (รูปอาจอยู่ในกลุ่มวัตถุซ้อน)":
+        "Could not find this image's drawing command on the page (it may be inside a nested object)",
+    "ไว้หลังข้อความไม่ได้: ข้อความกับพื้นหลังทึบอยู่ในชั้นเดียวกัน รูปจะถูกบังมิด — คงไว้หน้าข้อความ":
+        "Cannot put behind text: the text and a solid background are in the same layer, so the image would be "
+        "hidden — kept in front of text",
+    "คัดลอกรูปแล้ว ({}×{} มม.)": "Image copied ({}×{} mm)", "วางรูป หน้า {}": "Pasted image, page {}",
+    "แทนที่รูป หน้า {}": "Replaced image, page {}", "บันทึกรูปแล้ว: {}": "Image saved: {}",
+    "คัดลอกข้อความแล้ว ({} ตัวอักษร)": "Text copied ({} characters)",
+    "เลือกรูปใหม่": "Choose new image", "บันทึกรูป": "Save image", "รูป PNG (*.png)": "PNG image (*.png)",
+    # ---- ภาษา
+    "เปลี่ยนภาษาเป็น {} — ต้องเปิดโปรแกรมใหม่": "Language changed to {} — restart required",
+    # ---- ข้อความไดนามิกหลัก
+    "แก้ไขแล้ว — ยังไม่ได้บันทึก: {}": "Edited — not saved: {}",
+    "PDF และรูปภาพ (*.pdf {});;PDF (*.pdf);;{};;ทุกไฟล์ (*)": "PDF and images (*.pdf {});;PDF (*.pdf);;{};;All files (*)",
+    "บันทึกแล้ว: {} ({} KB)": "Saved: {} ({} KB)", "[บันทึกแล้ว] {}": "[Saved] {}",
+    "หมุน{} หน้า {}": "Rotated {}, pages {}", "ขวา": "right", "ซ้าย": "left",
+    "ลบหน้า {}": "Deleted pages {}", "แทรกหน้าว่างหลังหน้า {}": "Inserted a blank page after page {}",
+    "แยกหน้า {} ไปที่ {}": "Extracted pages {} to {}", "เพิ่ม {} หน้าจาก {} ไฟล์": "Added {} pages from {} files",
+    "PDF และรูปภาพ (*.pdf {})": "PDF and images (*.pdf {})",
+    "กำลังแก้ข้อความหน้า {} — Ctrl+Enter หรือคลิกที่อื่น = ตกลง, Esc = ยกเลิก":
+        "Editing text on page {} — Ctrl+Enter or click elsewhere = OK, Esc = cancel",
+    "แก้ข้อความ หน้า {}: '{}' → '{}' ({})": "Edited text, page {}: '{}' → '{}' ({})",
+    "ติ๊ก '{}': {}": "Checked '{}': {}", "ล้างค่าฟอร์ม {} ช่อง": "Cleared {} form fields",
+    "ใส่ลายน้ำ '{}' {} หน้า": "Added watermark '{}' to {} pages", "ใส่หัว-ท้ายกระดาษ {} หน้า{}": "Added header/footer to {} pages{}",
+    "สร้าง PDF จากรูป {} หน้า — กด 'บันทึก' เพื่อตั้งชื่อไฟล์": "Created a PDF from {} images — press 'Save' to name the file",
+    "ตรวจสอบอัปเดตไม่ได้: {}": "Could not check for updates: {}",
+    "[อัปเดต] มีเวอร์ชันใหม่ v{}  (ตอนนี้ v{})": "[Update] New version v{}  (current v{})",
+    "มีเวอร์ชันใหม่ v{}": "New version v{} available", "อัปเดตเป็น v{}": "Update to v{}",
+    "อัปเดตไม่สำเร็จ: {}": "Update failed: {}", "โหลดอัปเดตแล้ว: {} ไฟล์ ({} MB)": "Update downloaded: {} files ({} MB)",
+    "OCR ล้มเหลว: {}": "OCR failed: {}", "OCR ล้มเหลว:\n{}": "OCR failed:\n{}",
+    "ลดขนาด: {} KB → ประมาณ {} KB ({} เล็กลง) — กดบันทึกเพื่อเก็บ": "Reduced: {} KB → about {} KB ({} smaller) — press Save to keep",
+    "ส่งออก {} รูป ไปที่ {}": "Exported {} images to {}",
+    "ลากมา {} ไฟล์ — ต้องการทำอะไร?": "{} files dropped — what do you want to do?",
+    "ไฟล์นี้มีฟอร์ม {} ช่อง (กรอบน้ำเงินเส้นประ) — คลิกช่องเพื่อกรอก":
+        "This file has {} form fields (dashed blue boxes) — click a field to fill it",
+    "ไฟล์เสีย — ซ่อมแล้วด้วย {} กด 'บันทึกเป็น…' เพื่อเก็บไฟล์ที่ซ่อมแล้ว":
+        "File was damaged — repaired with {}. Press 'Save as…' to keep the repaired file",
+    "เปิดได้ปกติ ({} หน้า)": "Opened normally ({} pages)",
+    "มี {} หน้าที่เป็นภาพ — ใช้ 'OCR ภาษาไทย' เพื่อให้ค้นหาได้": "{} pages are images — use 'Thai OCR' to make them searchable",
+    "ลบหน้า {} ?": "Delete pages {}?", "วาง '{}' หน้า {}": "Placed '{}' on page {}",
+    "ไฮไลต์ {} คำ หน้า {}": "Highlighted {} words, page {}",
+    "ไฮไลต์พื้นที่ หน้า {} (ไม่มีข้อความให้เลือก)": "Highlighted an area, page {} (no selectable text)",
+    "แก้ข้อความไม่สำเร็จ: {}": "Text edit failed: {}", "แก้ข้อความไม่สำเร็จ:\n{}": "Text edit failed:\n{}",
+    "ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {} ในเครื่อง — ใช้ {} (ติดตั้งฟอนต์นั้นใน Windows หรือเลือกฟอนต์เองในแถบแก้ข้อความ)":
+        "Font substituted: {} is not installed — using {} (install that font in Windows or pick a font in the edit bar)",
+    "[เตือน] ฟอนต์ถูกแทนที่ด้วย {}": "[Warning] Font substituted with {}",
+    "ข้อความล้นขอบกระดาษ {} มม. — กด Ctrl+Z แล้วตัดข้อความให้สั้นลง": "Text runs {} mm off the page — press Ctrl+Z and shorten it",
+    "วาง '{}': คลิกบนหน้า หรือลากกรอบ • Esc เพื่อหยุด": "Place '{}': click on the page or drag a box • Esc to stop",
+    "ช่อง '{}' เป็นแบบอ่านอย่างเดียว": "Field '{}' is read-only", "เลือก '{}' = {}": "Chose '{}' = {}",
+    "ล้างค่าในฟอร์มทั้งหมด ({} ช่อง)?": "Clear all form fields ({} fields)?",
+    "ตั้งการป้องกันแล้ว ({}) — มีผลเมื่อกดบันทึก": "Protection set ({}) — applies when you save",
+    "ไม่พบ '{}' (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน)": "'{}' not found (for scanned files, run OCR first)",
+    "พบ {} แห่ง": "{} found", "พบ '{}' {} แห่ง หน้า {} (กรอบสีน้ำเงิน)": "Found '{}' {} times, pages {} (blue boxes)",
+    "อัปเดตเป็น v{} เรียบร้อย": "Updated to v{}", "[สำเร็จ] อัปเดตเป็น v{} แล้ว": "[OK] Updated to v{}",
+    "ตรวจสอบอัปเดตไม่ได้ (เช็กอินเทอร์เน็ต)\n{}": "Could not check for updates (check the internet connection)\n{}",
+    "มีอะไรใหม่ใน v{}": "What's new in v{}",
+    "อัปเดตอัตโนมัติใช้ได้เฉพาะ PDFThai.exe บน Windows\nดาวน์โหลดเองได้ที่:\n{}":
+        "Auto-update works only for PDFThai.exe on Windows\nDownload manually from:\n{}",
+    "อัปเดตเป็น v{}?\n\nโปรแกรมจะโหลดเฉพาะไฟล์ที่เปลี่ยน แล้วถามก่อนปิดเพื่อติดตั้ง":
+        "Update to v{}?\n\nOnly changed files are downloaded; you will be asked before the app closes to install",
+    "อัปเดตไม่สำเร็จ:\n{}\n\nดาวน์โหลดเองได้ที่:\n{}": "Update failed:\n{}\n\nDownload manually from:\n{}",
+    "โหลด v{} เสร็จแล้ว ({} ไฟล์, {} MB)\nปิดโปรแกรมเพื่อติดตั้งและเปิดใหม่เลยไหม?\n\n(ถ้าเลือก No จะติดตั้งให้ตอนปิดโปรแกรมครั้งถัดไป)":
+        "v{} downloaded ({} files, {} MB)\nClose the app to install and reopen now?\n\n(If you choose No, it installs the next time you close the app)",
+    "กำลังส่งหน้า {} / {} ไปที่ {}": "Sending page {} / {} to {}",
+    "ยกเลิกการพิมพ์ (ส่งไปแล้ว {} หน้า)": "Printing cancelled ({} pages already sent)",
+    "ส่งงานพิมพ์ {} หน้า × {} ชุด ไปที่ {}": "Printed {} pages × {} copies to {}",
+    "[สำเร็จ] ส่งงานพิมพ์แล้ว {} หน้า": "[OK] Printed {} pages", "ส่งออกข้อความแล้ว: {}": "Text exported: {}",
+    "{} v{} พร้อม — OCR: tesseract (แม่นยำ)": "{} v{} ready — OCR: tesseract (accurate)", "{} เปิดอยู่แล้ว": "{} is already open",
+    "บันทึกไม่สำเร็จ: {} (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น)": "Save failed: {} (the file may be open in another program)",
+    "บันทึกไม่สำเร็จ:\n{}\n\nลองใช้ 'บันทึกเป็น…'": "Save failed:\n{}\n\nTry 'Save as…'",
+    "บันทึกไม่สำเร็จ: {}": "Save failed: {}", "บันทึกไม่สำเร็จ:\n{}": "Save failed:\n{}",
+    "ไฟล์: {}": "File: {}", "ขนาดไฟล์: {}": "File size: {}", "จำนวนหน้า: {}": "Pages: {}",
+    "ขนาดหน้าแรก: {} × {} มม.": "First page size: {} × {} mm", "ชื่อเรื่อง: {}": "Title: {}", "ผู้สร้าง: {}": "Author: {}",
+    "สร้างด้วย: {} / {}": "Created with: {} / {}", "PDF เวอร์ชัน: {}": "PDF version: {}", "เข้ารหัส: {}": "Encryption: {}",
+    "ข้ามไฟล์ {}: เปิดไม่ได้": "Skipped {}: cannot open", "{} เสีย — ซ่อมก่อนรวม": "{} is damaged — repaired before combining",
+    "ฟอนต์: {} (ฟอนต์เดิมไม่มีอักษรไทย)": "Font: {} (the original font has no Thai characters)", "ฟอนต์: {}": "Font: {}",
+    "ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{})": "You have the latest version (v{})",
+    "พิมพ์ไม่สำเร็จ: {}": "Printing failed: {}", "พิมพ์ไม่สำเร็จ:\n{}": "Printing failed:\n{}",
+    "ลดขนาดไม่สำเร็จ: {}": "Size reduction failed: {}",
+    "{} v{}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\nใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)":
+        "{} v{}\nPDF editor for internal company use\nUses MuPDF (AGPL), qpdf, Tesseract, Sarabun font (OFL)",
+    "ซ่อมการอ่านตัวอักษรที่เพี้ยน {} รูปอักษร (เช่น วรรณยุกต์/ตัวเลข) — ค้นหา/คัดลอกได้ถูกต้องแล้ว":
+        "Repaired {} garbled glyph mappings (e.g. Thai tone marks/digits) — search and copy now work",
+    "ปรับรูปแบบข้อความ {} หน้า ให้แก้ข้อความได้โดยคำอื่นไม่ขยับ (หน้าตาเหมือนเดิม)":
+        "Normalized text on {} pages so editing won't shift other words (appearance unchanged)",
+    "ซ่อมชั้นข้อความไม่สำเร็จ: {}": "Text-layer repair failed: {}", "ฟอนต์ ({}): ": "Font ({}): ",
+    "เพิ่มโน้ต หน้า {}": "Added note, page {}", " (ย่อตัวอักษรเหลือ {} ให้พอดีกรอบ)": " (text shrunk to {} to fit the box)",
+    "เพิ่มข้อความ หน้า {}{}": "Added text, page {}{}", "กรอก '{}' = {}": "Filled '{}' = {}", "กำลัง OCR {}": "Running OCR on {}",
+    "ข้ามไฟล์ {}": "Skipped {}", "ปิดทับข้อมูลถาวร หน้า {}": "Redacted permanently, page {}",
+    "ช่องนี้รับได้ไม่เกิน {} ตัวอักษร": "This field accepts at most {} characters", "หน้า {}": "Page {}",
+    "รูปที่เลือก (หน้า {}) {}×{} มม. • ตอนนี้: {}": "Selected image (page {}) {}×{} mm • now: {}",
+    # ---- ข้อความคงที่ (app)
+    "เลิกทำแล้ว": "Undone", "เปิดไฟล์ (เลือกได้หลายไฟล์ — เปิดเป็นแท็บ)": "Open files (multiple allowed — each opens in a tab)",
+    "บันทึกเป็น": "Save as", "ยังไม่ได้บันทึกการเปลี่ยนแปลง\nต้องการบันทึกก่อนหรือไม่?": "Changes are not saved.\nSave first?",
+    "เรียงหน้าใหม่แล้ว": "Pages reordered", "แยกหน้าเป็นไฟล์ใหม่": "Extract pages to a new file",
+    "เลือกไฟล์ที่จะรวมต่อท้าย (PDF หรือรูปภาพ)": "Choose files to append (PDF or images)", "แทรกหน้าจากไฟล์": "Insert pages from file",
+    "[ใหม่] PDF จากรูปภาพ — ยังไม่ได้บันทึก": "[New] PDF from images — not saved", "กำลังเตรียม…": "Preparing…",
+    "ยกเลิก": "Cancel", "กำลังส่งงานพิมพ์…": "Printing…", "พิมพ์": "Print", "กำลัง OCR…": "Running OCR…", "ระดับ:": "Level:",
+    "ส่งออกข้อความ": "Export text", "ข้อความ (*.txt)": "Text (*.txt)", "เลือกโฟลเดอร์ที่จะบันทึกรูป": "Choose a folder for the images",
+    "ส่งออกเป็นรูปภาพ": "Export as images", "ความละเอียด (dpi):": "Resolution (dpi):",
+    "ไม่พบโมเดลภาษาไทย (tessdata/tha.traineddata) — ใช้ OCR ไม่ได้": "Thai OCR model not found (tessdata/tha.traineddata) — OCR unavailable",
+    "เปิดเป็นแท็บใหม่": "Open in new tabs", "รวมต่อท้ายไฟล์นี้": "Append to this file", "รหัสผ่าน": "Password",
+    "ไฟล์นี้มีรหัสผ่าน:": "This file has a password:", "เปิดไฟล์ไม่ได้ — ไฟล์เสียเกินกว่าจะกู้": "Cannot open — the file is damaged beyond repair",
+    "เปิดไฟล์ไม่ได้: ไฟล์เสียเกินกว่าจะกู้\nดูรายละเอียดในบันทึกการทำงาน": "Cannot open: the file is damaged beyond repair\nSee the activity log for details",
+    "ไฟล์นี้มีรหัสผ่าน — ตอนบันทึกจะคงการป้องกันไว้ (เปลี่ยน/ลบได้ที่ 'รหัสผ่าน/สิทธิ์')":
+        "This file has a password — protection is kept when saving (change/remove it in 'Password / permissions')",
+    "[เตือน] ไฟล์นี้ถูกซ่อม — ยังไม่ได้บันทึก": "[Warning] This file was repaired — not saved",
+    "[ปกติ] เปิดไฟล์แล้ว": "[Normal] File opened", "ลบทุกหน้าไม่ได้ ต้องเหลืออย่างน้อย 1 หน้า": "Cannot delete every page — at least 1 must remain",
+    "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ": "This page is rotated — rotate it back to 0° before editing text",
+    "[เตือน] ข้อความล้นขอบกระดาษ": "[Warning] Text runs off the page", "ไฟล์นี้ไม่มีฟอร์ม": "This file has no form",
+    "[ป้องกัน] จะเข้ารหัสตอนบันทึก — ยังไม่ได้บันทึก": "[Protected] Will be encrypted on save — not saved",
+    "ลบการป้องกันแล้ว — มีผลเมื่อกดบันทึก": "Protection removed — applies when you save",
+    "[ไม่ป้องกัน] จะบันทึกแบบไม่มีรหัสผ่าน": "[Unprotected] Will be saved without a password",
+    "เลือกรูปภาพ": "Choose images", "ไม่มีรูปที่เปิดได้": "No images could be opened", "ไม่พบ": "Not found",
+    "ติดตั้งอัปเดต": "Install update", "ไม่พบเครื่องพิมพ์ในเครื่องนี้ — ติดตั้งเครื่องพิมพ์ใน Windows ก่อน":
+        "No printer found on this computer — install a printer in Windows first",
+    "ไม่พบโมเดลภาษาไทย\nวางไฟล์ tha.traineddata ในโฟลเดอร์ tessdata ข้างโปรแกรม":
+        "Thai OCR model not found\nPut tha.traineddata in the tessdata folder next to the program",
+    "OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร": "OCR cancelled — document unchanged",
+    "มาตรฐาน (รูป 150 dpi, คุณภาพ 75%)": "Standard (images 150 dpi, quality 75%)",
+    "เล็กที่สุด (รูป 96 dpi, คุณภาพ 60%)": "Smallest (images 96 dpi, quality 60%)",
+    "คุณภาพสูง (รูป 220 dpi, คุณภาพ 85%)": "High quality (images 220 dpi, quality 85%)",
+    "ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน": "No text — for scanned files, run OCR first",
+    "ไม่พบ tesseract — ใช้ OCR สำรองในตัว (แม่นยำน้อยกว่า)": "tesseract not found — using the built-in fallback OCR (less accurate)",
+    "รหัสผ่านไม่ถูกต้อง": "Wrong password",
+    "ไม่พบข้อความตรงนี้ (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน หรือใช้ 'เพิ่มข้อความ')":
+        "No text here (for scanned files, run OCR first, or use 'Add text')",
+    "ข้อความโน้ต:": "Note text:",
+    "ข้อความทับเนื้อหาด้านล่าง — กด Ctrl+Z แล้วเลือก 'ดันเนื้อหาด้านล่างลง' หรือ 'ย่อให้พอดี'":
+        "Text overlaps content below — press Ctrl+Z and choose 'Push content below down' or 'Shrink to fit'",
+    "[เตือน] ข้อความทับเนื้อหาด้านล่าง": "[Warning] Text overlaps content below", "ต้องใส่รหัสเพื่อเปิด": "Open password required",
+    "จำกัดสิทธิ์": "Permissions restricted", "(ไม่มีรายละเอียด)": "(no details)",
+    "OCR เสร็จ แต่แท็บของไฟล์นั้นถูกปิดไปแล้ว — ไม่ได้ใช้ผล": "OCR finished, but that file's tab was closed — result discarded",
+    "OCR เสร็จ — ค้นหา/คัดลอกข้อความได้แล้ว": "OCR finished — text can now be searched/copied",
+    "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด": "Always proofread: Tesseract may miss Thai tone marks (่ ้)",
+    "ข้อความ (รองรับภาษาไทย):": "Text (Thai supported):", "ขนาดตัวอักษร (pt):": "Font size (pt):",
+    " (กรอบเล็กเกินไป — ข้อความไม่ถูกใส่)": " (box too small — text not added)", "ยกเลิกการแก้ข้อความ": "Text edit cancelled",
+    "ไม่เลือก": "None", "ข้าม": "Skip", "ใช่": "Yes", "ไม่": "No",
+    "ข้อความ/ภาพใต้กรอบจะถูกลบออกจากไฟล์อย่างถาวร (ไม่ใช่แค่ทับสีดำ)\nดำเนินการต่อ?":
+        "Text/images under the box will be removed from the file permanently (not just covered in black)\nContinue?",
+    "กรอกข้อมูล": "Fill in", "ช่องลายเซ็นดิจิทัล — ใช้ 'ลายเซ็น/ตรายาง' วางรูปลายเซ็นแทน":
+        "Digital signature field — use 'Signature / stamp' to place a signature image instead",
+    # ---- dialogs.py
+    "คลังของคุณ (เก็บไว้ที่ {})": "Your library (stored in {})", "เปิดรูปไม่ได้:\n{}": "Cannot open image:\n{}",
+    "ลบ '{}' ออกจากคลัง?": "Remove '{}' from the library?", "[ผิดพลาด] {}": "[Error] {}",
+    "รูปภาพ (*.jpg *.jpeg *.png *.tif *.tiff *.bmp *.gif *.webp)": "Images (*.jpg *.jpeg *.png *.tif *.tiff *.bmp *.gif *.webp)",
+    "ตกลง": "OK", "ใช้กับหน้า": "Apply to pages", "เลือกสี": "Choose colour", "ลายเซ็น / ตรายาง": "Signature / stamp",
+    "ใช้รายการนี้ → คลิกบนหน้าเพื่อวาง": "Use this → click on the page to place", "วาดลายเซ็น": "Draw signature",
+    "ล้าง": "Clear", "เลือกรูปลายเซ็น/ตรายาง": "Choose a signature/stamp image",
+    "รูปภาพ (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)": "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)",
+    "ชื่อ": "Name", "ตั้งชื่อ:": "Name:", "พื้นหลัง": "Background",
+    "ทำพื้นหลังสีขาวให้โปร่งใส?\n(แนะนำสำหรับลายเซ็น/ตรายางที่สแกนมา)": "Make the white background transparent?\n(Recommended for scanned signatures/stamps)",
+    "รหัสผ่านและสิทธิ์": "Password and permissions", "ต้องใส่รหัสผ่านเพื่อเปิดไฟล์": "Require a password to open the file",
+    "จำกัดสิทธิ์ (ต้องใช้รหัสเจ้าของเพื่อปลดล็อก)": "Restrict permissions (owner password needed to unlock)",
+    "อนุญาตให้พิมพ์": "Allow printing", "อนุญาตให้คัดลอกข้อความ/รูป": "Allow copying text/images",
+    "อนุญาตให้แก้ไขเอกสาร": "Allow editing", "อนุญาตให้คอมเมนต์และกรอกฟอร์ม": "Allow comments and form filling",
+    "ไม่ใช้รหัสผ่าน (ลบการป้องกันออกตอนบันทึก)": "No password (remove protection on save)", "รหัสเปิดไฟล์": "Open password",
+    "สิทธิ์การใช้งาน": "Permissions", "ใส่ลายน้ำ": "Add watermark", "สำเนา": "COPY", "ข้อความ:": "Text:",
+    "ขนาดตัวอักษร:": "Font size:", "สี:": "Colour:", "ความทึบ:": "Opacity:", "มุม:": "Angle:", "ตัวหนา": "Bold",
+    "ตำแหน่ง:": "Position:", "หัว-ท้ายกระดาษ / เลขหน้า / Bates": "Header and footer / page numbers / Bates",
+    "ข้อความ (เว้นว่างได้)": "Text (optional)", "หน้า {page} / {total}": "Page {page} / {total}", " มม.": " mm",
+    "ระยะขอบซ้าย-ขวา:": "Left/right margin:", "ระยะขอบบน-ล่าง:": "Top/bottom margin:", "เลขหน้าเริ่มที่:": "Start page number at:",
+    "เลข Bates": "Bates numbering", "คำนำหน้า:": "Prefix:", "เริ่มที่:": "Start at:", "จำนวนหลัก:": "Digits:",
+    "สร้าง PDF จากรูปภาพ": "Create PDF from images", "+ เพิ่มรูป": "+ Add images", "ลบที่เลือก": "Remove selected",
+    "ขนาดหน้า:": "Page size:", "ขอบ:": "Margin:", "ทำ OCR ภาษาไทยต่อเลย (ให้ค้นหาข้อความได้)": "Run Thai OCR afterwards (make text searchable)",
+    "เลือกรูป": "Choose images", "ทุกหน้า": "All pages", "กำหนดเอง": "Custom", "เช่น 1-3, 5": "e.g. 1-3, 5",
+    "วาดลายเซ็นใหม่…": "Draw new signature…", "เพิ่มจากไฟล์รูป…": "Add from image file…", "ลบ": "Delete",
+    "วิธีวาง: คลิกตรงจุดที่ต้องการ (กว้าง 120 pt) หรือลากกรอบเพื่อกำหนดขนาดเอง • วางได้หลายจุด กด Esc หรือปุ่ม 'เลือก' เพื่อหยุด":
+        "How to place: click where you want it (120 pt wide) or drag a box to set the size • place as many as you like; "
+        "press Esc or 'Select' to stop",
+    "ชื่อ เช่น ลายเซ็น ธีรวัฒน์": "Name, e.g. My signature", "ชื่อ:": "Name:", "บันทึกลงคลัง": "Save to library",
+    "รหัสเจ้าของ (ห้ามซ้ำกับรหัสเปิดไฟล์)": "Owner password (must differ from the open password)",
+    "ใช้การเข้ารหัส AES-256 • มีผลเมื่อกดบันทึก • ถ้าลืมรหัส จะเปิดไฟล์ไม่ได้อีก":
+        "Uses AES-256 encryption • applies when you save • if you forget the password, the file cannot be opened",
+    "ขึ้นบรรทัดใหม่ด้วย \\n เช่น สำเนา\\nห้ามเผยแพร่": "New line with \\n, e.g. COPY\\nDO NOT DISTRIBUTE",
+    "เฉียง 45°": "Diagonal 45°", "แนวนอน 0°": "Horizontal 0°", "เฉียง -45°": "Diagonal -45°", "แนวตั้ง 90°": "Vertical 90°",
+    "ทับบนเนื้อหา (เห็นแน่นอน แม้เป็นไฟล์สแกน)": "On top of content (always visible, even on scans)",
+    "อยู่ใต้เนื้อหา": "Behind content", "กลาง": "Centre",
+    "รหัสพิเศษ: {page} เลขหน้า • {total} จำนวนหน้า • {date} วันที่ (พ.ศ.) • {date_en} วันที่ (ค.ศ.) • {file} ชื่อไฟล์ • {bates} เลข Bates":
+        "Codes: {page} page number • {total} page count • {date} date (Buddhist year) • {date_en} date (AD) • {file} file name • {bates} Bates number",
+    "เลขหน้า กลางล่าง": "Page number, bottom centre", "Bates ขวาล่าง": "Bates, bottom right", "วันที่ ขวาบน": "Date, top right",
+    "เช่น RCL-": "e.g. RCL-", "ใส่": "Apply", "หัวซ้าย": "Header left", "หัวกลาง": "Header centre", "หัวขวา": "Header right",
+    "ท้ายซ้าย": "Footer left", "ท้ายกลาง": "Footer centre", "ท้ายขวา": "Footer right",
+    "ลากเพื่อเรียงลำดับหน้า:": "Drag to reorder pages:", "A4 (วางรูปพอดีกระดาษ)": "A4 (fit image to page)",
+    "ขนาดเท่ารูป": "Same as image", "สร้าง PDF": "Create PDF", "ยังไม่ได้วาด": "Nothing drawn yet", "ลายเซ็น": "Signature",
+    "เพิ่มรูป": "Add images", "รหัสเปิดไฟล์ต้องยาวอย่างน้อย 4 ตัว": "The open password must be at least 4 characters",
+    "ยืนยัน": "Confirm", "พิมพ์รหัสเปิดไฟล์อีกครั้ง:": "Type the open password again:", "หัวกระดาษ": "Header",
+    "ท้ายกระดาษ": "Footer", "ตัวอย่างหน้าแรก: ": "First page preview: ",
+    "รหัสเจ้าของต้องยาวอย่างน้อย 4 ตัว": "The owner password must be at least 4 characters",
+    "รหัสเจ้าของต้องไม่ซ้ำกับรหัสเปิดไฟล์": "The owner password must differ from the open password",
+    "รหัสเปิดไฟล์ไม่ตรงกัน": "Open passwords do not match", "(ยังไม่มีข้อความ)": "(no text yet)",
+    # ---- inlineedit.py
+    "ฟอนต์: {}  •  {} pt": "Font: {}  •  {} pt", "{}ฟอนต์: {}  •  {} pt": "{}Font: {}  •  {} pt",
+    "[ผิดพลาด] พรีวิวไม่ได้: {}": "[Error] Preview failed: {}",
+    "[เตือน: ล้นขอบกระดาษ {} มม.] ตัดข้อความหรือติ๊ก 'ย่อให้พอดี'": "[Warning: {} mm off the page] Shorten the text or tick 'Shrink to fit'",
+    "[ดันลง {} pt] {} บรรทัด — เนื้อหาด้านล่างเลื่อนตาม": "[Pushed down {} pt] {} lines — content below moves too",
+    "[ย่อ {}] {} บรรทัด": "[Shrunk {}] {} lines", "[พอดี] {} บรรทัด": "[Fits] {} lines", "✓ ตกลง": "✓ OK",
+    "Ctrl+Enter หรือคลิกที่อื่นบนหน้า": "Ctrl+Enter or click elsewhere on the page", "✕ ยกเลิก": "✕ Cancel",
+    "ลบย่อหน้า": "Delete paragraph", "ดันเนื้อหาด้านล่างลง": "Push content below down", "ย่อให้พอดีที่เดิม": "Shrink to fit",
+    "ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun":
+        "Font: Auto = font embedded in the file → same font on this PC → font with matching widths → Sarabun",
+    "ฟอนต์: อัตโนมัติ (แนะนำ)": "Font: Auto (recommended)",
+    "[แก้ไข] พิมพ์ได้เลย — หน้าจะแสดงผลจริงขณะพิมพ์": "[Editing] Type — the page updates live",
+    "[ฟอนต์แทน] ": "[Substitute font] ",
+    "[เตือน: ทับเนื้อหาด้านล่าง] ติ๊ก 'ดันเนื้อหาด้านล่างลง' หรือ 'ย่อให้พอดี'":
+        "[Warning: overlaps content below] Tick 'Push content below down' or 'Shrink to fit'",
+    # ---- printdialog.py / printjob.py
+    "ทุกหน้า ({} หน้า)": "All pages ({} pages)", "หน้าปัจจุบัน (หน้า {})": "Current page (page {})",
+    "หน้าที่เลือกในแถบหน้า ({} หน้า)": "Pages selected in thumbnails ({} pages)",
+    "แผ่นที่ {} / {}  (หน้า {} ของเอกสาร)": "Sheet {} / {}  (document page {})", "จะพิมพ์ {} หน้า": "{} pages will print",
+    "เครื่องพิมพ์": "Printer", "ตั้งค่าขั้นสูงของเครื่องพิมพ์…": "Advanced printer settings…", "จำนวนชุด:": "Copies:",
+    "หน้าที่จะพิมพ์": "Pages to print", "กำหนดเอง:": "Custom:", "กระดาษและขนาด": "Paper and scaling", "กระดาษ:": "Paper:",
+    "พอดีกระดาษ": "Fit to paper", "ขนาดจริง (100%)": "Actual size (100%)", "ย่อเฉพาะหน้าที่ใหญ่เกินกระดาษ": "Shrink oversized pages only",
+    "ขนาด:": "Scale:", "พิมพ์หน้าเดียว": "One-sided", "สองหน้า — พลิกด้านยาว": "Two-sided — flip on long edge",
+    "สองหน้า — พลิกด้านสั้น": "Two-sided — flip on short edge", "สองหน้า:": "Duplex:",
+    "หมุนหน้าแนวนอนให้พอดีกระดาษอัตโนมัติ": "Auto-rotate landscape pages to fit the paper",
+    "พิมพ์ไฮไลต์ / โน้ต / คอมเมนต์": "Print highlights / notes / comments", "พิมพ์ขาวดำ (ประหยัดหมึกสี)": "Print in black and white (saves colour ink)",
+    "◀ ก่อนหน้า": "◀ Previous", "ถัดไป ▶": "Next ▶", "ตั้งค่าเครื่องพิมพ์": "Printer settings",
+    "ไม่พบเครื่องพิมพ์ในเครื่องนี้": "No printer found on this computer", "เช่น 1-3, 5, 8": "e.g. 1-3, 5, 8",
+    "ตัวอย่างก่อนพิมพ์": "Print preview", "ไม่มีหน้าที่จะพิมพ์": "No pages to print", "  (ค่าเริ่มต้น)": "  (default)",
+    "รูปแบบไม่ถูกต้อง: '{}' (ตัวอย่าง: 1-3, 5, 8)": "Invalid format: '{}' (example: 1-3, 5, 8)",
+    "ช่วงหน้า '{}' อยู่นอก 1–{}": "Page range '{}' is outside 1–{}", "ยังไม่ได้ระบุหน้า": "No pages specified",
+    "เปิดเครื่องพิมพ์ไม่ได้ (เครื่องพิมพ์ออฟไลน์หรือถูกยกเลิก)": "Could not open the printer (offline or cancelled)",
+    # ---- textedit.py / fontdb.py
+    "Sarabun{} (แทน {} — ไม่มีในเครื่อง)": "Sarabun{} (instead of {} — not installed)", "{} บรรทัด": "{} lines",
+    "ข้อความยาวกว่าที่ว่าง — ย่อตัวอักษรเหลือ {}": "Text is longer than the space — shrunk to {}",
+    "{} (ฟอนต์เดิมในไฟล์)": "{} (font in the file)", "ย่อตัวอักษรเหลือ {}": "text shrunk to {}",
+    "ดันเนื้อหาด้านล่างลง {} pt": "pushed content below down {} pt", "ล้นขอบกระดาษ {} มม.": "{} mm off the page",
+    "{} (ฟอนต์ในเครื่อง)": "{} (installed font)", "{} (ฟอนต์ในเครื่อง — ความกว้างตรงกับ {})": "{} (installed font — widths match {})",
+    "{} (แทน {} — ไม่มีในเครื่อง)": "{} (instead of {} — not installed)", "{} (เลือกเอง)": "{} (chosen)",
+    "{} — ความกว้างตรงกับฟอนต์เดิม": "{} — widths match the original font", " ปรับขนาด {} ให้กว้างเท่าเดิม": " scaled {} to keep the original width",
+    " (ไทย {})": " (Thai {})", "ลบข้อความทั้งบรรทัดแล้ว": "Deleted the whole line", "วางข้อความไม่สำเร็จ (พื้นที่ไม่พอ)": "Could not place the text (not enough space)",
+    "ไม่มีในเครื่อง": "not installed", "ลบทั้งย่อหน้าแล้ว": "Deleted the whole paragraph", "ทับเนื้อหาด้านล่าง": "overlaps content below",
+    " + Sarabun เฉพาะคำไทย": " + Sarabun for Thai words only",
+    "Helvetica (ฟอนต์มาตรฐาน PDF)": "Helvetica (standard PDF font)", "Helvetica Bold (ฟอนต์มาตรฐาน PDF)": "Helvetica Bold (standard PDF font)",
+    "Times (ฟอนต์มาตรฐาน PDF)": "Times (standard PDF font)", "Times Bold (ฟอนต์มาตรฐาน PDF)": "Times Bold (standard PDF font)",
+    "Courier (ฟอนต์มาตรฐาน PDF)": "Courier (standard PDF font)", "Courier Bold (ฟอนต์มาตรฐาน PDF)": "Courier Bold (standard PDF font)",
+    # ---- updater / repair / ocr / pagetools
+    "โหลด {}/{}: {}": "Downloading {}/{}: {}", "กำลังอ่านรายการไฟล์บนเซิร์ฟเวอร์…": "Reading the file list on the server…",
+    "กำลังเทียบไฟล์กับเครื่องนี้…": "Comparing files with this PC…", "โหลดเสร็จ": "Download complete", "ยกเลิกโดยผู้ใช้": "Cancelled by user",
+    "โหลดทั้งไฟล์ (เครือข่ายไม่รองรับการโหลดบางส่วน)…": "Downloading the whole file (network does not support partial downloads)…",
+    "เซิร์ฟเวอร์ไม่รองรับการโหลดบางส่วน": "The server does not support partial downloads", "กำลังโหลดทั้งไฟล์…": "Downloading the whole file…",
+    "ซ่อมด้วย qpdf สำเร็จ ได้ {} หน้า": "Repaired with qpdf: {} pages", "อ่านไฟล์ไม่ได้: {}": "Cannot read file: {}",
+    "MuPDF เปิดไม่ได้: {}": "MuPDF cannot open it: {}", "qpdf ซ่อมไม่ได้: {}": "qpdf cannot repair it: {}", "หน้า {}: {}": "Page {}: {}",
+    "MuPDF เปิดได้แต่ไม่พบหน้า — ลองซ่อมด้วย qpdf": "MuPDF opened it but found no pages — trying qpdf",
+    "ไฟล์มีรหัสผ่าน — ต้องใส่รหัสก่อน": "The file has a password — enter it first",
+    "ไฟล์เสีย — MuPDF สร้างโครงสร้างใหม่ให้แล้ว": "File was damaged — MuPDF rebuilt its structure",
+    "เครื่องยนต์ OCR: {}": "OCR engine: {}", "หน้า {}: OCR แล้ว ({} ตัวอักษร)": "Page {}: OCR done ({} characters)",
+    "หน้า {}: มีข้อความอยู่แล้ว — ข้าม": "Page {}: already has text — skipped", "หน้า {}/{}": "Page {}/{}",
+    "หน้า {}: OCR ล้มเหลว ({}) — คงหน้าเดิมไว้": "Page {}: OCR failed ({}) — page kept as is", "เสร็จ": "Done",
+    "ฝังใน MuPDF (สำรอง)": "built into MuPDF (fallback)",
+    "ลายน้ำ": "Watermark", "รหัสผ่าน/สิทธิ์": "Password / permissions", "หัว-ท้ายกระดาษ / เลขหน้า": "Header and footer / page numbers",
+    "แยกหน้าที่เลือก": "Extract selected pages", "{}: {} หน้า": "{}: {} pages",
+    "ข้ามไฟล์ {}: เปิดไม่ได้ ({})": "Skipped {}: cannot open ({})",
+}
+
+_templates: list = []
+
+
+def _compile():
+    for th, en in EN.items():
+        if "{}" not in th:
+            continue
+        lit = th.replace("{{", "\x00").replace("}}", "\x01")
+        parts = [re.escape(p.replace("\x00", "{").replace("\x01", "}")) for p in lit.split("{}")]
+        rx = re.compile("^" + "(.*?)".join(parts) + "$", re.S)
+        _templates.append((len(th) - 2 * th.count("{}"), rx, en))
+    _templates.sort(key=lambda t: -t[0])
+
+
+_compile()
+_WRAP = re.compile(r"^(\s*(?:✓\s*)?)(\S.*?)(\s*)$", re.S)
+_TAG = re.compile(r"^(\[[^\]]{1,40}\])(\s*)(.*)$", re.S)
+
+
+def tr(s, _depth: int = 0):
+    """แปลข้อความไทยเป็นอังกฤษ (ถ้าตั้งเป็น English). ข้อความอื่นคืนตามเดิม."""
+    if LANG != "en" or not isinstance(s, str) or not s or not _THAI.search(s) or _depth > 4:
+        return s
+    if s in EN:
+        return EN[s]
+    m = _WRAP.match(s)   # ช่องว่าง/เครื่องหมาย ✓ หัวท้าย
+    if m and (m.group(1) or m.group(3)):
+        return m.group(1) + tr(m.group(2), _depth + 1) + m.group(3)
+    for _, rx, en in _templates:
+        m = rx.match(s)
+        if m:
+            try:
+                return en.format(*(tr(g, _depth + 1) for g in m.groups()))
+            except (IndexError, KeyError, ValueError):
+                continue
+    m = _TAG.match(s)
+    if m and (m.group(1) in EN or m.group(3)):
+        return tr(m.group(1), _depth + 1) + m.group(2) + tr(m.group(3), _depth + 1)
+    for sep in ("\n", " • ", "  •  ", " | "):
+        if sep in s:
+            return sep.join(tr(p, _depth + 1) for p in s.split(sep))
+    return s
+
+
+# ------------------------------------------------------------------ ติดตั้งกับ Qt
+def install(app):
+    """แปลหน้าจอทั้งหมดตอนแสดงผล (ทำเฉพาะเมื่อเลือก English)."""
+    if LANG != "en":
+        return
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFileDialog, QGroupBox, QInputDialog, QLabel,
+                                   QLineEdit, QListWidget, QMenu, QPlainTextEdit, QProgressDialog, QSpinBox,
+                                   QTabWidget, QToolButton, QWidget, QDoubleSpinBox)
+
+    def wrap(cls, name, idx=0):
+        orig = getattr(cls, name)
+
+        def f(self, *a, **k):
+            a = list(a)
+            if len(a) > idx:
+                a[idx] = tr(a[idx])
+            return orig(self, *a, **k)
+        setattr(cls, name, f)
+
+    for cls, name, idx in [(QLabel, "setText", 0), (QAbstractButton, "setText", 0), (QAction, "setText", 0),
+                           (QAction, "setToolTip", 0), (QAction, "setStatusTip", 0), (QWidget, "setToolTip", 0),
+                           (QWidget, "setWindowTitle", 0), (QTabWidget, "setTabText", 1), (QTabWidget, "addTab", 1),
+                           (QTabWidget, "insertTab", 2), (QPlainTextEdit, "appendPlainText", 0),
+                           (QProgressDialog, "setLabelText", 0), (QGroupBox, "setTitle", 0),
+                           (QLineEdit, "setPlaceholderText", 0), (QComboBox, "setItemText", 1), (QMenu, "setTitle", 0)]:
+        wrap(cls, name, idx)
+
+    _add_item = QComboBox.addItem
+
+    def add_item(self, *a, **k):
+        a = [tr(x) if isinstance(x, str) else x for x in a]
+        return _add_item(self, *a, **k)
+    QComboBox.addItem = add_item
+    _add_items = QComboBox.addItems
+    QComboBox.addItems = lambda self, items: _add_items(self, [tr(x) for x in items])
+
+    for name in ("getOpenFileName", "getOpenFileNames", "getSaveFileName"):
+        orig = getattr(QFileDialog, name)
+
+        def fd(*a, _o=orig, **k):
+            a = list(a)
+            for i in (1, 3):           # parent, caption, dir, filter
+                if len(a) > i:
+                    a[i] = tr(a[i])
+            for key in ("caption", "filter"):
+                if key in k:
+                    k[key] = tr(k[key])
+            return _o(*a, **k)
+        setattr(QFileDialog, name, staticmethod(fd))
+    _gdir = QFileDialog.getExistingDirectory
+    QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: _gdir(*[tr(x) if i == 1 else x for i, x in enumerate(a)], **k))
+
+    _get_item = QInputDialog.getItem
+
+    def get_item(parent, title, label, items, *a, **k):
+        items = list(items)
+        shown = [tr(x) for x in items]
+        val, ok = _get_item(parent, tr(title), tr(label), shown, *a, **k)
+        return (items[shown.index(val)] if val in shown else val), ok   # คืนค่าเดิม (ไทย) ให้โค้ดเทียบได้
+    QInputDialog.getItem = staticmethod(get_item)
+
+    def one(w):
+        if isinstance(w, QAction):
+            for g, s in (("text", "setText"), ("toolTip", "setToolTip"), ("statusTip", "setStatusTip"), ("iconText", "setIconText")):
+                v = getattr(w, g)()
+                t = tr(v)
+                if t != v:
+                    getattr(w, s)(t)
+            return
+        if not isinstance(w, QWidget):
+            return
+        t = w.windowTitle()
+        if t and _THAI.search(t):
+            w.setWindowTitle(t)
+        t = w.toolTip()
+        if t and _THAI.search(t):
+            w.setToolTip(t)
+        if isinstance(w, QMenu):
+            if _THAI.search(w.title()):
+                w.setTitle(w.title())
+            for a in w.actions():
+                one(a)
+        elif isinstance(w, QToolButton) and w.defaultAction() is not None:
+            one(w.defaultAction())
+        if isinstance(w, (QLabel, QAbstractButton)) and _THAI.search(w.text()):
+            w.setText(w.text())
+        elif isinstance(w, QGroupBox) and _THAI.search(w.title()):
+            w.setTitle(w.title())
+        elif isinstance(w, QLineEdit):
+            if _THAI.search(w.placeholderText()):
+                w.setPlaceholderText(w.placeholderText())
+            if w.text() in EN and not w.isModified():
+                w.setText(EN[w.text()])
+        elif isinstance(w, QComboBox):
+            for i in range(w.count()):
+                if _THAI.search(w.itemText(i)):
+                    w.setItemText(i, w.itemText(i))
+        elif isinstance(w, QTabWidget):
+            for i in range(w.count()):
+                if _THAI.search(w.tabText(i)):
+                    w.setTabText(i, w.tabText(i))
+        elif isinstance(w, (QSpinBox, QDoubleSpinBox)):
+            w.setSuffix(tr(w.suffix())); w.setPrefix(tr(w.prefix()))
+        elif isinstance(w, QListWidget):
+            for i in range(w.count()):
+                it = w.item(i)
+                if _THAI.search(it.text()):
+                    it.setText(tr(it.text()))
+
+    def tree(root):
+        one(root)
+        for c in root.findChildren(QObject):
+            one(c)
+
+    class Filter(QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type() == QEvent.Show and isinstance(obj, QWidget):
+                try:
+                    tree(obj)
+                except RuntimeError:
+                    pass
+            return False
+
+    app._i18n_filter = Filter(app)
+    app.installEventFilter(app._i18n_filter)
+    app._i18n_tree = tree

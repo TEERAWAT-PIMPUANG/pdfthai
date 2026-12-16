@@ -153,10 +153,12 @@ class PrintDialog(QDialog):
     def _refresh(self, *_):
         try:
             pages = self._pages()
+            self._range_ok = True
             self.lb_range.setText(f"จะพิมพ์ {len(pages)} หน้า")
             self.btn_print.setEnabled(bool(self.printers) and bool(pages))
         except ValueError as e:
             pages = []
+            self._range_ok = False
             self.lb_range.setText(f"[ผิดพลาด] {e}")
             self.btn_print.setEnabled(False)
         if not pages:
@@ -178,7 +180,7 @@ class PrintDialog(QDialog):
         canvas = QImage(W, H, QImage.Format_RGB32); canvas.fill(QColor("white"))
         p = QPainter(canvas)
         area = QRectF(margin * k, margin * k, W - 2 * margin * k, H - 2 * margin * k)
-        opts = self.options() if self.lb_range.text().startswith("จะ") else PrintOptions(pages=[i])
+        opts = self.options() if getattr(self, "_range_ok", False) else PrintOptions(pages=[i])
         page = self.doc[i]
         pw, ph = page.rect.width, page.rect.height
         rotate = opts.auto_rotate and ((pw > ph) == (area.height() >= area.width())) and abs(pw - ph) > 1

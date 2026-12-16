@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
 from core.ocr import ocr_document
 from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
 from core.inlineedit import InlineTextEditor
-from core.objects import delete_object, image_objects, object_at, place_object
+from core.objects import delete_object, fit_rect, image_objects, object_at, paste_image, place_object, render_object
+from core import i18n
+from core.i18n import tr
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, html_escape, insert_text_box, search_page
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
@@ -42,7 +44,7 @@ SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลา
 MODES = {
     "select": "เลือก/เลื่อน",
     "edittext": "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
-                "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวาที่รูป = ไว้หน้า/หลังข้อความ",
+                "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวา = เมนูเครื่องมือ",
     "highlight": "ไฮไลต์ — ลากคลุมข้อความ",
     "note": "โน้ต — คลิกตำแหน่งที่ต้องการ",
     "textbox": "เพิ่มข้อความ — ลากกรอบที่ต้องการ",
@@ -95,7 +97,8 @@ class PageWidget(QLabel):
         self.rendered_zoom = None
         self.drag_start: QPoint | None = None
         self.drag_rect: QRect | None = None
-        self.obj_drag: dict | None = None   # กำลังลากรูป: {"obj", "kind": move|tl|tr|bl|br, "start", "orig", "cur", "pix"}
+        self.obj_drag: dict | None = None
+        self.last_pt: pymupdf.Point | None = None   # กำลังลากรูป: {"obj", "kind": move|tl|tr|bl|br, "start", "orig", "cur", "pix"}
         self.setAlignment(Qt.AlignCenter)
         self.setFocusPolicy(Qt.ClickFocus)
         self.setStyleSheet("background:white;")
@@ -153,6 +156,7 @@ class PageWidget(QLabel):
             on = self.viewer.widget_at(self.index, self.to_pdf(e.position().toPoint())) is not None
             self.setCursor(Qt.PointingHandCursor if on else Qt.ArrowCursor)
             return
+        self.last_pt = self.to_pdf(e.position().toPoint())
         if self.viewer.mode == "edittext" and self.obj_drag:
             self._drag_obj(e.position(), bool(e.modifiers() & Qt.ShiftModifier))
             return
@@ -240,33 +244,48 @@ class PageWidget(QLabel):
         self.viewer.request_action.emit("objmove", self.index, (obj, dst))
 
     def contextMenuEvent(self, e):
-        """คลิกขวาที่รูป (แม้มีข้อความทับอยู่) -> เมนูจัดชั้น/ลบ."""
+        """คลิกขวาในโหมดแก้ไข = เมนูเครื่องมือ: รูป (แม้มีข้อความทับ), ข้อความ, วางรูป."""
         if self.viewer.mode != "edittext" or self.viewer.inline_active():
             return super().contextMenuEvent(e)
-        ob = self.viewer.obj_at(self.index, self.to_pdf(e.pos()))
-        if ob is None:
-            return super().contextMenuEvent(e)
-        self.viewer.select_obj(self.index, ob.rect)
-        layer = self.viewer.layer_of(self.index, ob)
+        pt = self.to_pdf(e.pos())
+        ob = self.viewer.obj_at(self.index, pt)
+        pa = self.viewer.para_at(self.index, pt)
+        emit = lambda mode, arg: self.viewer.request_action.emit(mode, self.index, arg)
         m = QMenu(self)
-        a1 = m.addAction(("✓ " if layer == "front" else "    ") + "ไว้หน้าข้อความ (Ctrl+])")
-        a2 = m.addAction(("✓ " if layer == "back" else "    ") + "ไว้หลังข้อความ (Ctrl+[)")
-        m.addSeparator()
-        a3 = m.addAction("ลบรูป (Delete)")
-        got = m.exec(e.globalPos())
-        if got is a1:
-            self.viewer.request_action.emit("objlayer", self.index, (ob, True))
-        elif got is a2:
-            self.viewer.request_action.emit("objlayer", self.index, (ob, False))
-        elif got is a3:
-            self.viewer.request_action.emit("objdelete", self.index, (ob, None))
+        if ob is not None:
+            self.viewer.select_obj(self.index, ob.rect)
+            layer = self.viewer.layer_of(self.index, ob)
+            sub = m.addMenu("จัดชั้น")
+            sub.addAction(("✓ " if layer == "front" else "    ") + "ไว้หน้าข้อความ (Ctrl+])",
+                          lambda: emit("objlayer", (ob, True)))
+            sub.addAction(("✓ " if layer == "back" else "    ") + "ไว้หลังข้อความ (Ctrl+[)",
+                          lambda: emit("objlayer", (ob, False)))
+            m.addAction("คัดลอกรูป (Ctrl+C)", lambda: emit("objcopy", (ob, None)))
+            m.addAction("บันทึกรูปเป็นไฟล์…", lambda: emit("objsave", (ob, None)))
+            m.addAction("แทนที่รูป…", lambda: emit("objreplace", (ob, None)))
+            m.addSeparator()
+            m.addAction("ลบรูป (Delete)", lambda: emit("objdelete", (ob, None)))
+            m.addSeparator()
+        if pa is not None:
+            m.addAction("แก้ข้อความย่อหน้านี้", lambda: self.viewer.request_action.emit("edittext", self.index, pymupdf.Rect(pt, pt)))
+            m.addAction("คัดลอกข้อความย่อหน้านี้", lambda: emit("paracopy", (pa, None)))
+            m.addSeparator()
+        has = not QApplication.clipboard().image().isNull()
+        a = m.addAction("วางรูป (Ctrl+V)" if has else "วางรูป (ไม่มีรูปในคลิปบอร์ด)", lambda: emit("objpaste", (None, pt)))
+        a.setEnabled(has)
+        m.exec(e.globalPos())
 
     def keyPressEvent(self, e):
         sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
+        k, ctrl = e.key(), bool(e.modifiers() & Qt.ControlModifier)
+        if self.viewer.mode == "edittext" and ctrl and k == Qt.Key_V:
+            pt = self.last_pt or pymupdf.Point(self.viewer.doc[self.index].rect.width / 3, self.viewer.doc[self.index].rect.height / 3)
+            self.viewer.request_action.emit("objpaste", self.index, (None, pt)); e.accept(); return
         if sel is None:
             return super().keyPressEvent(e)
-        k = e.key()
-        if k in (Qt.Key_Delete, Qt.Key_Backspace):
+        if ctrl and k == Qt.Key_C:
+            self.viewer.request_action.emit("objcopy", self.index, (sel, None))
+        elif k in (Qt.Key_Delete, Qt.Key_Backspace):
             self.viewer.request_action.emit("objdelete", self.index, (sel, None))
         elif k == Qt.Key_Escape:
             self.viewer.select_obj(None)
@@ -604,7 +623,7 @@ class ThumbList(QListWidget):
             s = 120 / max(page.rect.width, page.rect.height) * 1.3
             pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
             img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-            it = QListWidgetItem(QIcon(QPixmap.fromImage(img)), f"หน้า {i + 1}")
+            it = QListWidgetItem(QIcon(QPixmap.fromImage(img)), tr(f"หน้า {i + 1}"))
             it.setData(Qt.UserRole, i)
             it.setTextAlignment(Qt.AlignHCenter)
             self.addItem(it)
@@ -721,7 +740,6 @@ class MainWindow(QMainWindow):
         self._report_engines()
         self._build_update_bar()
         self._build_edit_bar()
-        self._build_obj_bar()
         self._update_ui()
         QTimer.singleShot(2500, lambda: self.check_update(manual=False))
         # สแกนฟอนต์ในเครื่องล่วงหน้า (ครั้งแรกอาจใช้หลายวินาที ครั้งต่อไปใช้แคช) — ใช้ตอนแก้ข้อความ
@@ -751,7 +769,6 @@ class MainWindow(QMainWindow):
         v, th = t.viewer, t.thumbs
         v.current_changed.connect(lambda i, v=v: v is self.viewer and self._on_page_changed(i))
         v.request_action.connect(self._on_page_action)
-        v.obj_selected.connect(lambda v=v: self._update_obj_bar(v))
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.reordered.connect(self.reorder_pages)
         th.customContextMenuRequested.connect(self._thumb_menu)
@@ -769,8 +786,6 @@ class MainWindow(QMainWindow):
             except RuntimeError:   # แท็บถูกปิดไปแล้ว
                 pass
         self._last_viewer = self.viewer if self.cur else None
-        if hasattr(self, "obj_bar"):
-            self._update_obj_bar(self.viewer)
         if not self.cur:
             self.central.setCurrentWidget(self.home)
             self.thumb_stack.setCurrentWidget(self.home_thumbs)
@@ -816,7 +831,7 @@ class MainWindow(QMainWindow):
                       (self.style().standardIcon(icon) if isinstance(icon, QStyle.StandardPixmap) else glyph_icon(icon)))
         if shortcut:
             a.setShortcut(QKeySequence(shortcut))
-        a.setToolTip((tip or text) + (f"  ({shortcut})" if shortcut else ""))
+        a.setToolTip(tr(tip or text) + (f"  ({shortcut})" if shortcut else ""))
         a.setCheckable(checkable)
         if slot:
             a.triggered.connect(slot)
@@ -898,6 +913,14 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.dock_thumbs.toggleViewAction())
         m.addAction(self.dock_log.toggleViewAction())
+        m.addSeparator()
+        lm = m.addMenu("ภาษา / Language")
+        grp = QActionGroup(self)
+        for code, label in (("th", "ไทย"), ("en", "English")):
+            a = QAction(label, self, checkable=True)
+            a.setChecked(i18n.LANG == code)
+            a.triggered.connect(lambda _=False, c=code: self.set_language(c))
+            grp.addAction(a); lm.addAction(a)
         m = mb.addMenu("จัดระเบียบหน้า")
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
@@ -949,7 +972,7 @@ class MainWindow(QMainWindow):
             lab = QLabel(title); lab.setStyleSheet("font-weight:bold; margin-top:8px;")
             v.addWidget(lab)
             for a in acts:
-                b = QPushButton(a.icon(), "  " + a.text().rstrip("…"))
+                b = QPushButton(a.icon(), "  " + tr(a.text().rstrip("…")))
                 b.setStyleSheet("text-align:left; padding:5px 8px;")
                 b.setToolTip(a.toolTip())
                 b.clicked.connect(a.trigger)
@@ -1063,11 +1086,25 @@ class MainWindow(QMainWindow):
             self.log(TAG_INFO, f"รูปนี้ยังไม่ทับข้อความ — จำไว้ว่า '{'ไว้หน้าข้อความ' if arg else 'ไว้หลังข้อความ'}' "
                                "จะมีผลเมื่อย้ายไปทับข้อความ")
             return
+        stream = None
+        if mode == "objreplace":
+            f, _ = QFileDialog.getOpenFileName(self, "เลือกรูปใหม่", "", IMAGE_FILTER)
+            if not f:
+                return
+            stream = Path(f).read_bytes()
+            try:
+                im = pymupdf.Pixmap(stream)
+            except Exception as ex:
+                return self.log(TAG_ERR, f"แก้รูปไม่สำเร็จ หน้า {index + 1}: {ex}")
+            arg = fit_rect(obj.rect, im.width, im.height)
         self._snapshot()
         res = None
         try:
             if mode == "objdelete":
                 ok = delete_object(page, obj)
+            elif mode == "objreplace":
+                dst = arg
+                ok, res = place_object(page, obj, obj.rect, pref != "back", stream=stream)
             else:
                 dst = arg if mode == "objmove" else obj.rect
                 front = (pref != "back") if mode == "objmove" else arg
@@ -1089,11 +1126,49 @@ class MainWindow(QMainWindow):
         mm = lambda x: x * 25.4 / 72
         where = {"front": "อยู่หน้าข้อความ", "back": "อยู่หลังข้อความ", "hidden": "อยู่หน้าข้อความ", None: "ไม่ทับข้อความ"}[res]
         msg = (f"ย้าย/ปรับขนาดรูป หน้า {index + 1} → {mm(dst.width):.0f}×{mm(dst.height):.0f} มม. ({where})"
-               if mode == "objmove" else f"จัดชั้นรูป หน้า {index + 1}: {where}")
+               if mode == "objmove" else f"แทนที่รูป หน้า {index + 1}" if mode == "objreplace"
+               else f"จัดชั้นรูป หน้า {index + 1}: {where}")
         self._changed(msg, rebuild=False, pages=[index])
         if res == "hidden":
             self.log(TAG_WARN, "ไว้หลังข้อความไม่ได้: ข้อความกับพื้นหลังทึบอยู่ในชั้นเดียวกัน รูปจะถูกบังมิด — คงไว้หน้าข้อความ")
-        v.obj_selected.emit()
+
+    def _obj_export(self, mode, index, obj):
+        try:
+            pix = render_object(self.doc[index], obj, 300)
+        except Exception as ex:
+            return self.log(TAG_ERR, f"แก้รูปไม่สำเร็จ หน้า {index + 1}: {ex}")
+        mm = lambda x: x * 25.4 / 72
+        if mode == "objsave":
+            f, _ = QFileDialog.getSaveFileName(self, "บันทึกรูป", str(Path.home() / "image.png"), "รูป PNG (*.png)")
+            if f:
+                pix.save(f)
+                self.log(TAG_OK, f"บันทึกรูปแล้ว: {f}")
+            return
+        fmt = QImage.Format_RGBA8888 if pix.alpha else QImage.Format_RGB888
+        img = QImage(pix.samples, pix.width, pix.height, pix.stride, fmt).copy()
+        img.setDotsPerMeterX(round(300 / 0.0254)); img.setDotsPerMeterY(round(300 / 0.0254))
+        QApplication.clipboard().setImage(img)
+        self.log(TAG_OK, f"คัดลอกรูปแล้ว ({mm(obj.rect.width):.0f}×{mm(obj.rect.height):.0f} มม.)")
+
+    def _obj_paste(self, index, pt):
+        img = QApplication.clipboard().image()
+        if img.isNull():
+            return self.state_label.setText("วางรูป (ไม่มีรูปในคลิปบอร์ด)")
+        from PySide6.QtCore import QBuffer, QIODevice
+        buf = QBuffer(); buf.open(QIODevice.WriteOnly); img.save(buf, "PNG")
+        dpi = img.dotsPerMeterX() * 0.0254 or 96
+        if dpi < 50:
+            dpi = 96
+        w, h = img.width() * 72 / dpi, img.height() * 72 / dpi
+        pr = self.doc[index].rect
+        s = min(1, pr.width * 0.8 / w, pr.height * 0.8 / h)
+        w, h = w * s, h * s
+        x0 = min(max(pt.x, 0), pr.width - w); y0 = min(max(pt.y, 0), pr.height - h)
+        dst = pymupdf.Rect(x0, y0, x0 + w, y0 + h)
+        self._snapshot()
+        paste_image(self.doc[index], bytes(buf.data()), dst)
+        self.viewer.select_obj(index, dst)
+        self._changed(f"วางรูป หน้า {index + 1}", rebuild=False, pages=[index])
 
     def _snapshot(self, st: DocTab | None = None):
         st = st or self.cur
@@ -1281,12 +1356,28 @@ class MainWindow(QMainWindow):
             return not self.dirty
         return r == QMessageBox.Discard
 
+    def set_language(self, code):
+        if code == i18n.LANG:
+            return
+        i18n.set_lang(code)
+        r = QMessageBox.question(self, APP_NAME, "ต้องเปิดโปรแกรมใหม่เพื่อเปลี่ยนภาษา — เปิดใหม่เลยไหม?\n"
+                                 "Restart PDFThai now to change the language?")
+        if r == QMessageBox.Yes:
+            self._restart = True
+            self.close()
+
     def closeEvent(self, e):
         if self.cur:
             self.viewer.finish_inline()
         if not self._confirm_all():
-            e.ignore(); return
+            e.ignore(); self._restart = False; return
         e.accept()
+        if getattr(self, "_restart", False):
+            from PySide6.QtCore import QProcess
+            files = [str(self.tabs.widget(i).state.path) for i in range(self.tabs.count())
+                     if self.tabs.widget(i).state.path]
+            args = files if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())] + files
+            QProcess.startDetached(sys.executable, args)
         if getattr(self, "_install_on_exit", False):
             from core.updater import apply_and_restart
             apply_and_restart(restart=False)
@@ -1398,7 +1489,14 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ comments / edit
     def _on_page_action(self, mode, index, rect):
-        if mode in ("objmove", "objdelete", "objlayer"):  # ก่อนเปิดหน้า: MuPDF โหลดหน้าใหม่ไม่ได้ถ้ามีตัวอ้างอิงหน้าซ้อน
+        if mode == "paracopy":
+            QApplication.clipboard().setText(rect[0].text)
+            return self.log(TAG_OK, f"คัดลอกข้อความแล้ว ({len(rect[0].text)} ตัวอักษร)")
+        if mode in ("objcopy", "objsave"):
+            return self._obj_export(mode, index, rect[0])
+        if mode == "objpaste":
+            return self._obj_paste(index, rect[1])
+        if mode in ("objmove", "objdelete", "objlayer", "objreplace"):  # ก่อนเปิดหน้า: MuPDF โหลดหน้าใหม่ไม่ได้ถ้ามีตัวอ้างอิงหน้าซ้อน
             return self._obj_action(mode, index, *rect)
         page = self.doc[index]
         if mode == "form":
@@ -1706,39 +1804,6 @@ class MainWindow(QMainWindow):
         bar.hide()
         self.edit_bar = bar
 
-    def _build_obj_bar(self):
-        bar = QToolBar("รูปภาพ"); bar.setMovable(False)
-        bar.setStyleSheet("QToolBar{background:#eef2f8; border-top:1px solid #8a9bb8; border-bottom:1px solid #8a9bb8;}")
-        self.addToolBar(Qt.TopToolBarArea, bar)
-        self.obj_label = QLabel(""); self.obj_label.setStyleSheet("padding:4px 8px; font-weight:bold;")
-        bar.addWidget(self.obj_label)
-        acts = [("ไว้หน้าข้อความ", "Ctrl+]", lambda: self._obj_cmd("objlayer", True)),
-                ("ไว้หลังข้อความ", "Ctrl+[", lambda: self._obj_cmd("objlayer", False)),
-                ("ลบรูป", "Delete", lambda: self._obj_cmd("objdelete", None)),
-                ("ยกเลิกเลือก", "Esc", lambda: self.viewer.select_obj(None))]
-        for text, key, fn in acts:
-            b = QPushButton(text); b.setToolTip(key); b.clicked.connect(fn)
-            bar.addWidget(b)
-        bar.hide()
-        self.obj_bar = bar
-
-    def _update_obj_bar(self, v):
-        if v is not self.viewer:
-            return
-        sel = v.selected_obj(v.sel_obj[0]) if v.sel_obj else None
-        if sel is None:
-            self.obj_bar.hide(); return
-        r = sel.rect
-        self.obj_label.setText(f"รูปที่เลือก (หน้า {v.sel_obj[0] + 1}) {r.width * 25.4 / 72:.0f}×{r.height * 25.4 / 72:.0f} มม. • "
-                               f"ตอนนี้: {v.layer_text(v.sel_obj[0], sel)}")
-        self.obj_bar.show()
-
-    def _obj_cmd(self, mode, arg):
-        v = self.viewer
-        sel = v.selected_obj(v.sel_obj[0]) if v.sel_obj else None
-        if sel is not None:
-            self._on_page_action(mode, v.sel_obj[0], (sel, arg))
-
     def _build_update_bar(self):
         bar = QToolBar("อัปเดต"); bar.setMovable(False)
         self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
@@ -1965,6 +2030,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
+    i18n.install(app)
     w = MainWindow(); w.show()
     for a in sys.argv[1:]:
         if not a.startswith("--") and a.lower().endswith(".pdf"):

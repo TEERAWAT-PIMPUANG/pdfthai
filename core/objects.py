@@ -290,16 +290,34 @@ def _send_back(page, dst):
     return build(lo)
 
 
-def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool | None = None):
-    """ย้าย/ย่อ/ขยายรูปไปที่ dst และจัดชั้น (front=None คงชั้นเดิม).
+def fit_rect(box: pymupdf.Rect, w: float, h: float) -> pymupdf.Rect:
+    """กรอบขนาดสัดส่วน w:h ที่ใหญ่สุดในกล่อง box (กึ่งกลาง)."""
+    s = min(box.width / w, box.height / h)
+    cx, cy = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    return pymupdf.Rect(cx - w * s / 2, cy - h * s / 2, cx + w * s / 2, cy + h * s / 2)
+
+
+def render_object(page: pymupdf.Page, obj: ImgObj, dpi: int = 300) -> pymupdf.Pixmap:
+    """ภาพของรูปนี้อย่างเดียว (ไม่มีข้อความ/เส้นทับ) พื้นโปร่งใส — ใช้คัดลอก/บันทึกเป็นไฟล์."""
+    return _render_parts(page, obj, dpi)
+
+
+def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool | None = None,
+                 stream: bytes | None = None):
+    """ย้าย/ย่อ/ขยายรูปไปที่ dst และจัดชั้น (front=None คงชั้นเดิม). stream = แทนที่ด้วยรูปใหม่ (พอดีกรอบเดิม คงสัดส่วน).
     คืน (หน้าที่โหลดใหม่ หรือ None ถ้าทำไม่ได้, ผล: "front" | "back" | "hidden" | None ไม่ทับข้อความ)."""
     if front is None:
         front = obj.layer != "back"
-    pix = None if obj.xref else _render_parts(page, obj)
+    if stream is not None:
+        im = pymupdf.Pixmap(stream)
+        dst = fit_rect(dst, im.width, im.height)
+    pix = None if (obj.xref or stream is not None) else _render_parts(page, obj)
     if remove_images(page, obj.parts) == 0:
         return None, None
     page = _reload(page)
-    if obj.xref:
+    if stream is not None:
+        page.insert_image(dst, stream=stream, keep_proportion=False)
+    elif obj.xref:
         page.insert_image(dst, xref=obj.xref, keep_proportion=False)
     else:
         page.insert_image(dst, pixmap=pix, keep_proportion=False)
@@ -316,6 +334,12 @@ def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool
     objs = image_objects(page)
     me = next((o for o in objs if _near(tuple(o.rect), tuple(dst), 1.0)), None)
     return page, me.layer if me else None
+
+
+def paste_image(page: pymupdf.Page, stream: bytes, dst: pymupdf.Rect):
+    """วางรูปใหม่ (หน้าข้อความ). คืนหน้าที่โหลดใหม่."""
+    page.insert_image(dst, stream=stream, keep_proportion=False)
+    return _reload(page)
 
 
 def _visible(page, obj) -> bool:

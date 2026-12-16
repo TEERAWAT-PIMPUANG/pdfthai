@@ -154,6 +154,18 @@ def run() -> int:
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] image layer: {o1.layer} -> {r_back} -> {r_front}, "
                                       f"solid background case: {r_hid}")
 
+        # ภาษาอังกฤษ: แปลข้อความที่มีตัวแปร/แท็กได้ และสลับภาษาได้
+        from . import i18n
+        old_lang = i18n.LANG; i18n.LANG = "en"
+        try:
+            t1 = i18n.tr("[สำเร็จ] ย้าย/ปรับขนาดรูป หน้า 2 → 33×14 มม. (อยู่หลังข้อความ)")
+            t2 = i18n.tr("    ไว้หน้าข้อความ (Ctrl+])")
+        finally:
+            i18n.LANG = old_lang
+        ok = t1 == "[OK] Moved/resized image, page 2 → 33×14 mm (behind text)" and t2 == "    In front of text (Ctrl+])" \
+            and i18n.tr("บันทึก") == "บันทึก"
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] english ui: {t1}")
+
         add_watermark(b, [0], Watermark("สำเนา"))
         n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))
         t = b[0].get_text()

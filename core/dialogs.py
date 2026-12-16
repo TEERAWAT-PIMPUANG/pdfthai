@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pymupdf
+
+from .i18n import tr
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -308,7 +310,7 @@ class HeaderFooterDialog(QDialog):
         quick = QHBoxLayout(); v.addLayout(quick)
         for text, slot, val in (("เลขหน้า กลางล่าง", "fc", "หน้า {page} / {total}"),
                                 ("Bates ขวาล่าง", "fr", "{bates}"), ("วันที่ ขวาบน", "hr", "{date}")):
-            b = QPushButton("+ " + text); b.clicked.connect(lambda _=False, s=slot, x=val: self.eds[s].setText(x))
+            b = QPushButton("+ " + tr(text)); b.clicked.connect(lambda _=False, s=slot, x=val: self.eds[s].setText(x))
             quick.addWidget(b)
         f = QFormLayout(); v.addLayout(f)
         self.sp_size = QSpinBox(); self.sp_size.setRange(6, 36); self.sp_size.setValue(10); f.addRow("ขนาดตัวอักษร:", self.sp_size)
@@ -343,8 +345,8 @@ class HeaderFooterDialog(QDialog):
             hf, pages = self.value()
             n = len(pages)
             names = {"hl": "หัวซ้าย", "hc": "หัวกลาง", "hr": "หัวขวา", "fl": "ท้ายซ้าย", "fc": "ท้ายกลาง", "fr": "ท้ายขวา"}
-            parts = [f"{names[k]} = '{pt.expand(t, hf, 0, n)}'" for k, t in hf.slots.items()]
-            self.preview.setText("ตัวอย่างหน้าแรก: " + (" • ".join(parts) or "(ยังไม่มีข้อความ)"))
+            parts = [f"{tr(names[k])} = '{pt.expand(t, hf, 0, n)}'" for k, t in hf.slots.items()]
+            self.preview.setText(tr("ตัวอย่างหน้าแรก: ") + (" • ".join(parts) or tr("(ยังไม่มีข้อความ)")))
         except ValueError as e:
             self.preview.setText(f"[ผิดพลาด] {e}")
 

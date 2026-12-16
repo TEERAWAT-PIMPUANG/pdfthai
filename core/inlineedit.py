@@ -106,8 +106,10 @@ class InlineTextEditor(QObject):
         self.font_box.currentIndexChanged.connect(self._on_font)
         self.status = QLabel("")
         self.status.setStyleSheet("font-weight:bold;")
+        self.status.setMaximumWidth(380)   # ข้อความยาว (เช่นภาษาอังกฤษ) ไม่ดันแถบทั้งแถบไปซ่อน
         self.font_label = QLabel(f"ฟอนต์: {editor.fonts_for(self.original).label}  •  {self.size:.1f} pt")
         self.font_label.setStyleSheet("color:#333;")
+        self.font_label.setMaximumWidth(320)
         for w in (b_ok, b_no, b_del, self.ck_push, self.ck_fit, self.font_box, self.status, self.font_label):
             h.addWidget(w)
         h.addStretch(1)
@@ -141,6 +143,7 @@ class InlineTextEditor(QObject):
 
     def _set_status(self, text: str):
         self.status.setText(text)
+        self.status.setToolTip(self.status.text())  # ข้อความเต็มเมื่อถูกตัด
 
     # ---------------------------------------------------------------- events
     def _on_text(self):
