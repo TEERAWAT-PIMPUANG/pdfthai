@@ -33,7 +33,7 @@ jobs:
       - name: Set version
         shell: pwsh
         run: |
-          $v = "0.5.${{ github.run_number }}"
+          $v = "0.6.${{ github.run_number }}"
           "VERSION = `"$v`"" | Out-File -Encoding ascii core\_version.py
           "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           git log -1 --pretty=%B | Out-File -Encoding utf8 notes.txt
@@ -44,6 +44,7 @@ jobs:
           --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick
           --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia
           --exclude-module pandas --exclude-module numpy --exclude-module pymupdf4llm
+          --collect-data pythainlp --hidden-import pythainlp.tokenize.newmm
           app.py
 
       - name: Assemble portable folder

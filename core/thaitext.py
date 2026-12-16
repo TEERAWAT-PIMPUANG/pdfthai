@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 
 import pymupdf
@@ -153,3 +154,56 @@ def insert_text_box(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str,
 
 def html_escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# ------------------------------------------------------------------ ตัดบรรทัดภาษาไทย
+_THAI_RE = re.compile(r"[฀-๿]")
+
+
+def tokenize(text: str) -> list[str]:
+    """ตัดคำ (ไทยใช้พจนานุกรม PyThaiNLP; ถ้าไม่มี -> ตัดตามช่องว่าง)."""
+    try:
+        os.environ.setdefault("PYTHAINLP_READ_ONLY", "1")  # ไม่สร้างโฟลเดอร์ใน home
+        from pythainlp.tokenize import word_tokenize
+        return word_tokenize(text, engine="newmm", keep_whitespace=True)
+    except Exception:
+        return re.findall(r"\S+|\s+", text)
+
+
+def wrap_text(text: str, font_bytes: bytes, size: float, width: float) -> list[str]:
+    """ตัดข้อความเป็นบรรทัดที่กว้างไม่เกิน width (pt) — คำไทยไม่ถูกหั่นกลางคำ."""
+    font = pymupdf.Font(fontbuffer=font_bytes)
+    meas = lambda s: font.text_length(s, fontsize=size) * 1.02  # เผื่อ 2%
+    out: list[str] = []
+    for para in text.split("\n"):
+        line = ""
+        for tok in tokenize(para):
+            if tok.isspace() and not line:
+                continue
+            cand = line + tok
+            if meas(cand.rstrip()) <= width or not line:
+                if meas(tok) > width and not line:  # คำเดียวยาวกว่าบรรทัด -> หั่นทีละตัว
+                    for ch in tok:
+                        if meas(line + ch) > width and line:
+                            out.append(line); line = ""
+                        line += ch
+                else:
+                    line = cand
+            else:
+                out.append(line.rstrip())
+                line = "" if tok.isspace() else tok
+        out.append(line.rstrip())
+    return out
+
+
+def join_lines(lines: list[str]) -> str:
+    """รวมบรรทัดเป็นย่อหน้า: ไทยต่อไทยไม่เว้นวรรค, อย่างอื่นเว้น 1 ช่อง."""
+    out = ""
+    for ln in lines:
+        ln = ln.strip()
+        if not ln:
+            continue
+        if out and not (_THAI_RE.match(out[-1]) and _THAI_RE.match(ln[0])):
+            out += " "
+        out += ln
+    return out

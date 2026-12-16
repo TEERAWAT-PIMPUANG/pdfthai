@@ -35,6 +35,7 @@ pyinstaller --noconfirm --clean --windowed --name PDFThai ^
   --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick ^
   --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia ^
   --exclude-module pandas --exclude-module numpy --exclude-module pymupdf4llm ^
+  --collect-data pythainlp --hidden-import pythainlp.tokenize.newmm ^
   app.py >> build_log.txt 2>&1 || goto :err
 
 echo [4/4] Copying OCR data...

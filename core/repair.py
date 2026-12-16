@@ -85,6 +85,6 @@ def open_pdf(path: str) -> OpenResult:
     return res
 
 
-def save_clean(doc: pymupdf.Document, out_path: str) -> None:
+def save_clean(doc: pymupdf.Document, out_path: str, **kw) -> None:
     """บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง (เขียน xref ใหม่ ลบ object ที่ไม่ใช้)."""
-    doc.save(out_path, garbage=4, deflate=True, clean=True)
+    doc.save(out_path, garbage=4, deflate=True, clean=True, **kw)

@@ -51,6 +51,34 @@ def run() -> int:
         fails += not ok
         lines.append(f"[{'PASS' if ok else 'FAIL'}] edit thai text: {got.text if got else None!r} font={er.font_label}")
 
+        # v0.6: ตัดคำไทย / แก้ทั้งย่อหน้า / ลายน้ำ+หัวท้าย+Bates / รหัสผ่าน
+        from .thaitext import tokenize
+        from .textedit import block_lines, replace_block
+        from .pagetools import Watermark, HeaderFooter, add_watermark, add_header_footer
+        toks = tokenize("บริษัทตัวอย่างจำกัด")
+        ok = len(toks) >= 3
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] thai word tokenize: {toks}")
+        b = pymupdf.open(); bp = b.new_page()
+        bp.insert_font(fontname="th", fontfile=str(font))
+        bp.insert_text((72, 100), "ย่อหน้าแรก บรรทัดหนึ่ง", fontname="th", fontsize=14)
+        bp.insert_text((72, 118), "บรรทัดสอง", fontname="th", fontsize=14)
+        bp.insert_text((72, 300), "ย่อหน้าถัดไปต้องอยู่ครบ", fontname="th", fontsize=14)
+        bl = block_lines(bp, find_line(bp, pymupdf.Point(90, 96)))
+        para = "ข้อความใหม่ที่ยาวมากสำหรับทดสอบการตัดบรรทัดภาษาไทยอัตโนมัติ " * 4
+        rb = replace_block(b, bl, para.strip())
+        t = b[0].get_text()
+        ok = rb.ok and "ย่อหน้าถัดไปต้องอยู่ครบ" in t and bool(search_page(b[0], "อัตโนมัติ"))
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] paragraph edit: {rb.message}")
+        add_watermark(b, [0], Watermark("สำเนา"))
+        n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))
+        t = b[0].get_text()
+        ok = n_hf == 1 and "RCL-000001" in t
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] watermark + bates: {n_hf}")
+        enc = b.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="1234", owner_pw="own-9876")
+        x = pymupdf.open("pdf", enc)
+        ok = x.needs_pass and x.authenticate("1234") > 0 and "RCL-000001" in x[0].get_text()
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] password AES-256")
+
         # พิมพ์ (ส่งออกเป็น PDF ผ่านระบบพิมพ์ของ Qt) — 2 หน้า: แนวตั้ง + แนวนอน
         from PySide6.QtWidgets import QApplication
         from PySide6.QtPrintSupport import QPrinter

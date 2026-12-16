@@ -18,7 +18,7 @@ from pathlib import Path
 import pymupdf
 
 from .paths import app_dir
-from .thaitext import FLAGS_TEXT, html_escape, insert_text_box, normalize_thai
+from .thaitext import FLAGS_TEXT, html_escape, insert_text_box, join_lines, normalize_thai, wrap_text
 
 _THAI = re.compile(r"[\u0e00-\u0e7f]")
 
@@ -48,6 +48,7 @@ class LineInfo:
     bold: bool
     italic: bool
     span_bboxes: list = field(default_factory=list)
+    block: int = -1
 
 
 @dataclass
@@ -62,7 +63,7 @@ class EditResult:
 def lines_on_page(page: pymupdf.Page) -> list[LineInfo]:
     out = []
     d = page.get_text("dict", flags=FLAGS_TEXT)
-    for b in d["blocks"]:
+    for bi, b in enumerate(d["blocks"]):
         for ln in b.get("lines", []):
             spans = [s for s in ln["spans"] if s["text"].strip()]
             if not spans or abs(ln["dir"][1]) > 0.01:
@@ -77,7 +78,7 @@ def lines_on_page(page: pymupdf.Page) -> list[LineInfo]:
                 origin=pymupdf.Point(spans[0]["origin"]),
                 bold=bool(main["flags"] & 16) or "bold" in main["font"].lower(),
                 italic=bool(main["flags"] & 2) or "italic" in main["font"].lower(),
-                span_bboxes=[pymupdf.Rect(s["bbox"]) for s in spans],
+                span_bboxes=[pymupdf.Rect(s["bbox"]) for s in spans], block=bi,
             ))
     return out
 
@@ -240,40 +241,96 @@ def _room_right(page, line: LineInfo) -> float:
     return max(limit, line.bbox.x1)
 
 
+def _erase(page, lines: list[LineInfo]) -> None:
+    """ลบตัวอักษรของบรรทัดที่ระบุ — แถบแคบรอบ baseline (ไม่โดนบรรทัดข้างเคียง/เส้นตาราง/รูป)."""
+    for ln in lines:
+        y, s = ln.origin.y, ln.size
+        for r in ln.span_bboxes:
+            page.add_redact_annot(pymupdf.Rect(r.x0, y - s * 0.55, r.x1, y + s * 0.05), fill=False)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+
+
+def _place(page, x: float, baseline: float, text: str, font_bytes, ext, size, color, room) -> bool:
+    """วางข้อความ 1 บรรทัดให้ baseline ตรงตำแหน่งที่กำหนดพอดี."""
+    base, ox, _w = _layout(text, font_bytes, ext, size, color, room)
+    x0, top = x - ox, baseline - base
+    rect = pymupdf.Rect(x0, top, x0 + room + ox + 5, top + size * 4)
+    spare, _ = _insert(page, rect, text, font_bytes, ext, size, color)
+    return spare >= 0
+
+
+def block_lines(page: pymupdf.Page, line: LineInfo) -> list[LineInfo]:
+    """บรรทัดทั้งหมดในย่อหน้าเดียวกัน (ตามที่ MuPDF จัดกลุ่ม) เรียงบนลงล่าง."""
+    same = [l for l in lines_on_page(page) if l.block == line.block]
+    return sorted(same, key=lambda l: (round(l.origin.y, 1), l.origin.x)) or [line]
+
+
+def block_text(lines: list[LineInfo]) -> str:
+    return join_lines([l.text for l in lines])
+
+
+def replace_block(doc: pymupdf.Document, lines: list[LineInfo], new_text: str) -> EditResult:
+    """แก้ทั้งย่อหน้า: ตัดบรรทัดใหม่อัตโนมัติ (ตัดคำไทยถูก) ภายในกรอบเดิม.
+    ถ้ายาวกว่าที่ว่างด้านล่าง จะย่อตัวอักษรลง — ย่อหน้าอื่นไม่ถูกดัน."""
+    first = lines[0]
+    page = doc[first.page_no]
+    if page.rotation:
+        return EditResult(False, message="หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ")
+    new_text = new_text.strip()
+    font_bytes, ext, label, kind = choose_font(doc, page, first, new_text.replace("\n", "") or " ")
+    x0 = min(l.origin.x for l in lines)
+    # ย่อหน้าหลายบรรทัด: คงความกว้างเดิม / บรรทัดเดียว: ใช้ที่ว่างทางขวาได้
+    right = max(l.bbox.x1 for l in lines) if len(lines) > 1 else _room_right(page, first)
+    width = right - x0
+    gaps = [b.origin.y - a.origin.y for a, b in zip(lines, lines[1:]) if b.origin.y - a.origin.y > 1]
+    lh_ratio = (sorted(gaps)[len(gaps) // 2] / first.size) if gaps else 1.35
+    # พื้นที่ด้านล่างจนถึงย่อหน้าถัดไป (ที่ซ้อนแนวนอนกับย่อหน้านี้)
+    last_y = max(l.bbox.y1 for l in lines)
+    limit = page.rect.y1 - 18
+    for o in lines_on_page(page):
+        if o.block != first.block and o.bbox.y0 >= last_y - 1 and o.bbox.x1 > x0 and o.bbox.x0 < right:
+            limit = min(limit, o.bbox.y0)
+    _erase(page, lines)
+    if not new_text:
+        return EditResult(True, label, kind, 1.0, "ลบทั้งย่อหน้าแล้ว")
+    size, scale = first.size, 1.0
+    while True:
+        wrapped = wrap_text(new_text, font_bytes, size, width)
+        bottom = first.origin.y + (len(wrapped) - 1) * size * lh_ratio + size * 0.3
+        if bottom <= limit or scale <= 0.6:
+            break
+        scale -= 0.05
+        size = first.size * scale
+    for k, text in enumerate(wrapped):
+        if text and not _place(page, x0, first.origin.y + k * size * lh_ratio, text,
+                               font_bytes, ext, size, first.color, width + 5):
+            return EditResult(False, label, kind, scale, "วางข้อความไม่สำเร็จ")
+    msg = f"จัดเป็น {len(wrapped)} บรรทัด"
+    if scale < 0.999:
+        msg += f" — ยาวกว่าที่ว่าง ย่อตัวอักษรเหลือ {scale:.0%}"
+        if bottom > limit:
+            msg += " (ยังล้นไปทับย่อหน้าถัดไป — โปรดตัดข้อความให้สั้นลง)"
+    return EditResult(True, label, kind, scale, msg)
+
+
 def replace_line(doc: pymupdf.Document, line: LineInfo, new_text: str) -> EditResult:
     page = doc[line.page_no]
     if page.rotation:
         return EditResult(False, message="หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ")
     new_text = new_text.replace("\n", " ").strip()
     font_bytes, ext, label, kind = choose_font(doc, page, line, new_text or " ")
-
-    # 1) ลบตัวอักษรเดิม: แถบแคบรอบ baseline ของแต่ละช่วงข้อความ (ไม่โดนบรรทัดข้างเคียง)
-    y, s = line.origin.y, line.size
-    for r in line.span_bboxes:
-        page.add_redact_annot(pymupdf.Rect(r.x0, y - s * 0.55, r.x1, y + s * 0.05), fill=False)
-    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
-                          graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    _erase(page, [line])
     if not new_text:
         return EditResult(True, label, kind, 1.0, "ลบข้อความทั้งบรรทัดแล้ว")
-
-    # 2) วัดขนาด แล้วย่อถ้ายาวเกินที่ว่าง (บรรทัดอื่นไม่ขยับ)
+    # วัดขนาด แล้วย่อถ้ายาวเกินที่ว่าง (บรรทัดอื่นไม่ขยับ)
     room = _room_right(page, line) - line.origin.x
-    size = s
-    base, ox, w = _layout(new_text, font_bytes, ext, size, line.color, room)
-    scale = 1.0
+    size, scale = line.size, 1.0
+    _b, _ox, w = _layout(new_text, font_bytes, ext, size, line.color, room)
     if w > room > 0:
         scale = room / w
-        size = s * scale
-        base, ox, w = _layout(new_text, font_bytes, ext, size, line.color, room)
-
-    # 3) วางที่ baseline เดิม
-    x0 = line.origin.x - ox
-    top = line.origin.y - base
-    rect = pymupdf.Rect(x0, top, x0 + room + ox + 5, top + size * 4)
-    spare, _ = _insert(page, rect, new_text, font_bytes, ext, size, line.color)
-    if spare < 0:
+        size = line.size * scale
+    if not _place(page, line.origin.x, line.origin.y, new_text, font_bytes, ext, size, line.color, room):
         return EditResult(False, label, kind, scale, "วางข้อความไม่สำเร็จ (พื้นที่ไม่พอ)")
-    msg = ""
-    if scale < 0.999:
-        msg = f"ข้อความยาวกว่าที่ว่าง — ย่อตัวอักษรเหลือ {scale:.0%}"
+    msg = f"ข้อความยาวกว่าที่ว่าง — ย่อตัวอักษรเหลือ {scale:.0%}" if scale < 0.999 else ""
     return EditResult(True, label, kind, scale, msg)
