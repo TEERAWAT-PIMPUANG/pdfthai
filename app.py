@@ -16,7 +16,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
-    QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QScrollArea,
     QSpinBox, QStyle, QToolBar, QVBoxLayout, QWidget, QAbstractItemView,
 )
@@ -28,7 +28,7 @@ from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core.repair import open_pdf, save_clean
 
 APP_NAME = "PDFThai"
-VERSION = "0.3"
+VERSION = "0.4"
 # สถานะบอกด้วยข้อความเสมอ (ไม่ใช้สีอย่างเดียว)
 TAG_OK, TAG_WARN, TAG_ERR, TAG_INFO = "[สำเร็จ]", "[เตือน]", "[ผิดพลาด]", "[ข้อมูล]"
 HIT_PEN = QColor(0, 90, 255)        # กรอบผลค้นหา: น้ำเงิน
@@ -401,6 +401,7 @@ class MainWindow(QMainWindow):
         self.a_save = self._act("บันทึก", self.save, "Ctrl+S", S.SP_DialogSaveButton)
         self.a_saveas = self._act("บันทึกเป็น…", self.save_as, "Ctrl+Shift+S")
         self.a_close = self._act("ปิดไฟล์", self.close_doc, "Ctrl+W")
+        self.a_print = self._act("พิมพ์…", self.print_doc, "Ctrl+P", "⎙", "พิมพ์เอกสาร")
         self.a_merge = self._act("รวมไฟล์", self.merge_files, None, "⧉", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้")
         self.a_insert = self._act("แทรกหน้าจากไฟล์…", self.insert_from_file, None, "⤓")
         self.a_extract = self._act("แยกหน้าที่เลือก…", self.extract_pages, None, "⤴")
@@ -434,7 +435,7 @@ class MainWindow(QMainWindow):
             self.mode_actions[key] = a
         self.mode_actions["select"].setChecked(True)
 
-        self.doc_actions = [self.a_save, self.a_saveas, self.a_close, self.a_merge, self.a_insert,
+        self.doc_actions = [self.a_print, self.a_save, self.a_saveas, self.a_close, self.a_merge, self.a_insert,
                             self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
                             self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
                             self.a_props, self.a_prev, self.a_next, self.a_zin, self.a_zout, self.a_fit,
@@ -443,7 +444,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self):
         mb = self.menuBar()
         m = mb.addMenu("ไฟล์")
-        for a in (self.a_open, None, self.a_save, self.a_saveas, None, self.a_merge, None,
+        for a in (self.a_open, None, self.a_save, self.a_saveas, None, self.a_print, None, self.a_merge, None,
                   self.a_txt, self.a_img, None, self.a_props, None, self.a_close):
             m.addSeparator() if a is None else m.addAction(a)
         m.addAction(self._act("ออก", self.close, "Ctrl+Q"))
@@ -475,7 +476,7 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
         tb.setIconSize(QSize(24, 24))
         self.addToolBar(tb)
-        for a in (self.a_open, self.a_save, self.a_undo, None, *self.mode_actions.values(), None,
+        for a in (self.a_open, self.a_save, self.a_print, self.a_undo, None, *self.mode_actions.values(), None,
                   self.a_rot_l, self.a_rot_r, self.a_delete, None, self.a_ocr):
             tb.addSeparator() if a is None else tb.addAction(a)
         spacer = QWidget(); spacer.setSizePolicy(spacer.sizePolicy().horizontalPolicy().Expanding,
@@ -494,7 +495,7 @@ class MainWindow(QMainWindow):
     def _build_tools_panel(self):
         panel = QWidget(); v = QVBoxLayout(panel); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(4)
         groups = [
-            ("ไฟล์", [self.a_open, self.a_saveas, self.a_merge]),
+            ("ไฟล์", [self.a_open, self.a_saveas, self.a_print, self.a_merge]),
             ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
             ("แก้ไขและคอมเมนต์", [self.mode_actions[k] for k in ("edittext", "textbox", "highlight", "note")]),
             ("ปกป้องข้อมูล", [self.mode_actions["redact"]]),
@@ -949,6 +950,37 @@ class MainWindow(QMainWindow):
             nxt = [i for i in pages if i > self.viewer.current] or pages
             self.viewer.goto(nxt[0])
         self.viewer.rerender([])
+
+    # ------------------------------------------------------------ print
+    def print_doc(self):
+        from core.printdialog import PrintDialog
+        from core.printjob import paint_pages
+        dlg = PrintDialog(self, self.doc, self.viewer.current, self.thumbs.selected_pages())
+        if not dlg.printers:
+            self.log(TAG_WARN, "ไม่พบเครื่องพิมพ์ในเครื่องนี้ — ติดตั้งเครื่องพิมพ์ใน Windows ก่อน")
+        if dlg.exec() != QDialog.Accepted:
+            return
+        opts, printer = dlg.opts, dlg.printer
+        prog = QProgressDialog("กำลังส่งงานพิมพ์…", "ยกเลิก", 0, len(opts.pages), self)
+        prog.setWindowTitle("พิมพ์"); prog.setWindowModality(Qt.WindowModal); prog.setMinimumDuration(300)
+
+        def cb(n, total):
+            prog.setValue(n); prog.setLabelText(f"กำลังส่งหน้า {min(n + 1, total)} / {total} ไปที่ {printer.printerName()}")
+            QApplication.processEvents()
+            return not prog.wasCanceled()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            done = paint_pages(self.doc, printer, opts, cb)
+        except Exception as e:
+            self.log(TAG_ERR, f"พิมพ์ไม่สำเร็จ: {e}")
+            QMessageBox.critical(self, APP_NAME, f"พิมพ์ไม่สำเร็จ:\n{e}"); return
+        finally:
+            QApplication.restoreOverrideCursor(); prog.close()
+        if done < len(opts.pages):
+            self.log(TAG_WARN, f"ยกเลิกการพิมพ์ (ส่งไปแล้ว {done} หน้า)")
+        else:
+            self.log(TAG_OK, f"ส่งงานพิมพ์ {done} หน้า × {printer.copyCount()} ชุด ไปที่ {printer.printerName()}")
+            self.state_label.setText(f"[สำเร็จ] ส่งงานพิมพ์แล้ว {done} หน้า")
 
     # ------------------------------------------------------------ tools
     def run_ocr(self):

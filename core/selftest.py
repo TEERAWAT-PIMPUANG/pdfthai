@@ -50,6 +50,23 @@ def run() -> int:
               and bool(search_page(e2[0], "ทั้งสิ้น")) and "บรรทัดถัดไป" in e2[0].get_text())
         fails += not ok
         lines.append(f"[{'PASS' if ok else 'FAIL'}] edit thai text: {got.text if got else None!r} font={er.font_label}")
+
+        # พิมพ์ (ส่งออกเป็น PDF ผ่านระบบพิมพ์ของ Qt) — 2 หน้า: แนวตั้ง + แนวนอน
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtPrintSupport import QPrinter
+        from PySide6.QtGui import QPageSize
+        from .printjob import PrintOptions, paint_pages
+        _app = QApplication.instance() or QApplication([])
+        pd = pymupdf.open(); pd.new_page(); lp = pd.new_page(width=842, height=595)
+        lp.insert_font(fontname="th", fontfile=str(font)); lp.insert_text((50, 80), "ทดสอบพิมพ์", fontname="th", fontsize=20)
+        outp = app_dir() / "_selftest_print.pdf"
+        pr = QPrinter(QPrinter.HighResolution); pr.setOutputFormat(QPrinter.PdfFormat)
+        pr.setOutputFileName(str(outp)); pr.setPageSize(QPageSize(QPageSize.A4))
+        n = paint_pages(pd, pr, PrintOptions(pages=[0, 1]))
+        po = pymupdf.open(str(outp)); cnt = po.page_count; po.close(); outp.unlink()
+        ok = n == 2 and cnt == 2
+        fails += not ok
+        lines.append(f"[{'PASS' if ok else 'FAIL'}] print 2 pages -> {cnt} sheets")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())
