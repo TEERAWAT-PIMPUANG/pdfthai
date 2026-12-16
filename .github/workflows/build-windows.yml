@@ -39,13 +39,19 @@ jobs:
           git log -1 --pretty=%B | Out-File -Encoding utf8 notes.txt
 
       - name: Build exe
-        run: >
-          pyinstaller --noconfirm --clean --windowed --name PDFThai
-          --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick
-          --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia
-          --exclude-module pandas --exclude-module numpy --exclude-module pymupdf4llm
-          --collect-data pythainlp --hidden-import pythainlp.tokenize.newmm
-          app.py
+        shell: pwsh
+        run: |
+          $c = python -c "import pythainlp,os;print(os.path.join(os.path.dirname(pythainlp.__file__),'corpus'))"
+          pyinstaller --noconfirm --clean --windowed --name PDFThai `
+            --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick `
+            --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia `
+            --exclude-module pandas --exclude-module numpy --exclude-module pymupdf4llm `
+            --exclude-module onnxruntime `
+            --hidden-import pythainlp.tokenize.newmm `
+            --add-data "$c\words_th.txt;pythainlp\corpus" `
+            --add-data "$c\stopwords_th.txt;pythainlp\corpus" `
+            app.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Assemble portable folder
         shell: pwsh
