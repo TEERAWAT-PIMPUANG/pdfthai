@@ -2983,6 +2983,10 @@ class MainWindow(QMainWindow):
         k = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
         k = max(0, k - 10)  # แสดงช่วงที่เปลี่ยน
         old_s, new_s = ("…" if k else "") + old[k:k + 40], ("…" if k else "") + new[k:k + 40]
+        if old == new:   # เปลี่ยนแค่ขนาด/ฟอนต์
+            old_s = new_s = (new[:40] + ("…" if len(new) > 40 else ""))
+        if abs(opts.size_k - 1) > 1e-3:
+            r.message += f" • ขนาด {para.first.size * opts.size_k:.1f} pt"
         self._changed(f"แก้ข้อความ หน้า {idx + 1}: '{old_s}' → '{new_s}' ({r.message})",
                       rebuild=False, pages=[idx], st=st)
         if r.font_kind in ("fallback", "substitute"):
@@ -3190,15 +3194,21 @@ class MainWindow(QMainWindow):
             bar.hide(); return
         lab = QLabel("  แก้ข้อความ:  "); lab.setStyleSheet("font-weight:bold;")
         bar.addWidget(lab)
-        f = QFrame(); h = QHBoxLayout(f); h.setContentsMargins(4, 0, 4, 0); h.setSpacing(8)
+        from PySide6.QtWidgets import QSizePolicy
+        f = QFrame(); f.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        h = QHBoxLayout(f); h.setContentsMargins(4, 0, 4, 0); h.setSpacing(8)
         for w in (QPushButton("✓ ตกลง"), QPushButton("✕ ยกเลิก"), QPushButton("ลบย่อหน้า"),
                   QCheckBox("ดันเนื้อหาด้านล่างลง"), QCheckBox("ย่อให้พอดีที่เดิม")):
             w.setEnabled(False); h.addWidget(w)
-        fb = QComboBox(); fb.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)"); fb.setMinimumWidth(190); fb.setEnabled(False)
+        fb = QComboBox(); fb.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)"); fb.setMinimumWidth(170); fb.setEnabled(False)
         h.addWidget(fb)
+        from PySide6.QtWidgets import QDoubleSpinBox
+        sz = QDoubleSpinBox(); sz.setMinimumWidth(120); sz.setSpecialValueText("ขนาด — pt"); sz.setEnabled(False)
+        h.addWidget(sz)
         hint = QLabel("[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข")
         hint.setStyleSheet("font-weight:bold;")
-        h.addWidget(hint); h.addStretch(1)
+        hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); hint.setToolTip(hint.text())
+        h.addWidget(hint, 1)
         bar.addWidget(f)
         bar.show()
 

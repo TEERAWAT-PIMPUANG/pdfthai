@@ -443,6 +443,9 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- ขนาดตัวอักษรในโหมดแก้ข้อความ (v0.6.24)
+    "ขนาดตัวอักษร (ทั้งย่อหน้า) — Ctrl+] ขยาย, Ctrl+[ ย่อ": "Font size (whole paragraph) — Ctrl+] bigger, Ctrl+[ smaller",
+    "ขนาด ": "Size ", "ขนาด — pt": "Size — pt", "ขนาด {} pt": "size {} pt", "ย่อเหลือ {} pt": "shrunk to {} pt",
     # ---- เครื่องมือชี้ / ลบคอมเมนต์ / ไอคอน / เปิดไฟล์ PDF (v0.6.22)
     "ชี้": "Pointer",
     "ชี้ — คลิกที่ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้/คอมเมนต์/โน้ต เพื่อเลือก แล้วกด Delete = ลบ (กล่องข้อความลากย้ายได้, คลิกขวา = เมนู)":
@@ -633,6 +636,7 @@ def install(app):
                     w.setTabText(i, w.tabText(i))
         elif isinstance(w, (QSpinBox, QDoubleSpinBox)):
             w.setSuffix(tr(w.suffix())); w.setPrefix(tr(w.prefix()))
+            if w.specialValueText(): w.setSpecialValueText(tr(w.specialValueText()))
         elif isinstance(w, QListWidget):
             for i in range(w.count()):
                 it = w.item(i)

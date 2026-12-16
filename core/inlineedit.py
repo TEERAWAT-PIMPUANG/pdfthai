@@ -9,7 +9,8 @@ from __future__ import annotations
 import pymupdf
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPixmap, QTextBlockFormat, QTextCursor
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QSizePolicy, QTextEdit)
 
 from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, block_geometry
 
@@ -28,8 +29,11 @@ def _qt_family(font_bytes: bytes, fallback: str) -> str:
 class _Edit(QTextEdit):
     submit = Signal()
     cancel = Signal()
+    size_step = Signal(float)
 
     def keyPressEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier and e.key() in (Qt.Key_Greater, Qt.Key_Less, Qt.Key_BracketRight, Qt.Key_BracketLeft):
+            self.size_step.emit(1.0 if e.key() in (Qt.Key_Greater, Qt.Key_BracketRight) else -1.0); return   # Ctrl+] / Ctrl+[ = ขยาย/ย่อ
         if e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier:
             self.submit.emit(); return
         if e.key() == Qt.Key_Escape:
@@ -60,7 +64,9 @@ class InlineTextEditor(QObject):
         fam = _qt_family(fb, "Times New Roman" if first.font.lower().startswith("times") else "Arial")
         qf = QFont(fam)
         dpi = page_widget.logicalDpiY() or 96
-        qf.setPointSizeF(max(1.0, self.size * z * 72 / dpi))   # ขนาดเศษส่วนได้ ให้ตัดบรรทัดตรงกับผลจริง
+        self.base_pt = max(1.0, self.size * z * 72 / dpi)
+        self.uk = 1.0   # ขนาดที่ผู้ใช้เลือก (เท่าของขนาดเดิม)
+        qf.setPointSizeF(self.base_pt)   # ขนาดเศษส่วนได้ ให้ตัดบรรทัดตรงกับผลจริง
         qf.setHintingPreference(QFont.PreferNoHinting)
         qf.setBold(first.bold); qf.setItalic(first.italic)
 
@@ -79,11 +85,13 @@ class InlineTextEditor(QObject):
         self.edit.setPlainText(self.original)
         self._apply_line_height()
         self.edit.submit.connect(self.commit)
+        self.edit.size_step.connect(lambda d: self.size_box.setValue(self.size_box.value() + d))
         self.edit.cancel.connect(self.cancel)
         self.edit.textChanged.connect(self._on_text)
 
         # แถบควบคุม — MainWindow นำไปใส่แถบเครื่องมือ "แก้ข้อความ" (ไม่บังเนื้อหาบนหน้า)
         self.bar = QFrame()
+        self.bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)  # ใช้ความกว้างที่เหลือของแถบ (ป้ายไม่ซ้อนกัน)
         h = QHBoxLayout(self.bar); h.setContentsMargins(4, 0, 4, 0); h.setSpacing(8)
         b_ok = QPushButton("✓ ตกลง"); b_ok.setToolTip("Ctrl+Enter หรือคลิกที่อื่นบนหน้า"); b_ok.clicked.connect(self.commit)
         b_no = QPushButton("✕ ยกเลิก"); b_no.setToolTip("Esc"); b_no.clicked.connect(self.cancel)
@@ -94,7 +102,7 @@ class InlineTextEditor(QObject):
         self.font_box = QComboBox()
         self.font_box.setEditable(True)
         self.font_box.setInsertPolicy(QComboBox.NoInsert)
-        self.font_box.setMinimumWidth(190)
+        self.font_box.setMinimumWidth(170)
         self.font_box.setToolTip("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun")
         self.font_box.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)", None)
         try:
@@ -104,15 +112,25 @@ class InlineTextEditor(QObject):
         except Exception:
             pass
         self.font_box.currentIndexChanged.connect(self._on_font)
+        self.size_box = QDoubleSpinBox()
+        self.size_box.setDecimals(1); self.size_box.setRange(4.0, 96.0); self.size_box.setSingleStep(0.5)
+        self.size_box.setPrefix("ขนาด "); self.size_box.setSuffix(" pt")
+        self.size_box.setValue(round(self.size, 1))
+        self.size_box.setToolTip("ขนาดตัวอักษร (ทั้งย่อหน้า) — Ctrl+] ขยาย, Ctrl+[ ย่อ")
+        self.size_box.setMinimumWidth(120)
+        self.size_box.valueChanged.connect(self._on_size)
         self.status = QLabel("")
         self.status.setStyleSheet("font-weight:bold;")
         self.status.setMaximumWidth(380)   # ข้อความยาว (เช่นภาษาอังกฤษ) ไม่ดันแถบทั้งแถบไปซ่อน
-        self.font_label = QLabel(f"ฟอนต์: {editor.fonts_for(self.original).label}  •  {self.size:.1f} pt")
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # จอแคบ: ตัดข้อความแทน (ดูเต็มที่ tooltip)
+        self.status.setMinimumWidth(0)
+        self.font_label = QLabel(f"ฟอนต์: {editor.fonts_for(self.original).label}")
         self.font_label.setStyleSheet("color:#333;")
         self.font_label.setMaximumWidth(320)
-        for w in (b_ok, b_no, b_del, self.ck_push, self.ck_fit, self.font_box, self.status, self.font_label):
-            h.addWidget(w)
-        h.addStretch(1)
+        self.font_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.font_label.setMinimumWidth(0)
+        for w in (b_ok, b_no, b_del, self.ck_push, self.ck_fit, self.font_box, self.size_box, self.status, self.font_label):
+            h.addWidget(w, 2 if w is self.status else (1 if w is self.font_label else 0))
 
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(300)
         self.timer.timeout.connect(self._preview)
@@ -126,7 +144,7 @@ class InlineTextEditor(QObject):
     def _apply_line_height(self):
         self._busy = True
         cur = QTextCursor(self.edit.document()); cur.select(QTextCursor.Document)
-        fmt = QTextBlockFormat(); fmt.setLineHeight(self.lh * self.zoom, 2)  # 2 = FixedHeight
+        fmt = QTextBlockFormat(); fmt.setLineHeight(self.lh * self.uk * self.zoom, 2)  # 2 = FixedHeight
         cur.mergeBlockFormat(fmt)
         self._busy = False
 
@@ -141,7 +159,7 @@ class InlineTextEditor(QObject):
         para_w = (self.para.bbox.x1 - self.x0) * z
         ideal = self.edit.document().idealWidth()
         w = int(min(wrap, max(para_w, ideal))) + 8
-        h = int((max(n_lines, 1) * self.lh + self.size * 0.4) * z) + 6
+        h = int((max(n_lines, 1) * self.lh * self.uk + self.size * self.uk * 0.4) * z) + 6
         doc_h = int(self.edit.document().size().height()) + 6
         self.edit.setGeometry(x, y, w, max(h, doc_h))
 
@@ -162,7 +180,17 @@ class InlineTextEditor(QObject):
             self.ck_push.setChecked(False)
         elif self.sender() is self.ck_push and self.ck_push.isChecked():
             self.ck_fit.setChecked(False)
-        self.opts = BlockOptions(push=self.ck_push.isChecked(), fit=self.ck_fit.isChecked())
+        self.opts = BlockOptions(push=self.ck_push.isChecked(), fit=self.ck_fit.isChecked(), size_k=self.uk)
+        self.timer.start(10)
+
+    def _on_size(self, v):
+        self.uk = v / self.size if self.size else 1.0
+        if abs(v - round(self.size, 1)) < 0.05:   # กลับมาขนาดเดิม = ขนาดเดิมเป๊ะ
+            self.uk = 1.0
+        f = self.edit.font(); f.setPointSizeF(self.base_pt * self.uk); self.edit.setFont(f)
+        self._apply_line_height()
+        self.opts = BlockOptions(push=self.opts.push, fit=self.opts.fit, size_k=self.uk)
+        self._place(self.result.lines if self.result else len(self.para.lines))
         self.timer.start(10)
 
     def _on_font(self, i):
@@ -202,7 +230,10 @@ class InlineTextEditor(QObject):
         else:
             self._set_status(f"[พอดี] {res.lines} บรรทัด")
         warn = "[ฟอนต์แทน] " if res.font_kind in ("fallback", "substitute") else ""
-        self.font_label.setText(f"{warn}ฟอนต์: {res.font_label}  •  {self.size * res.scale:.1f} pt")
+        self.font_label.setText(f"{warn}ฟอนต์: {res.font_label}")
+        if res.scale < 0.999:   # ย่อให้พอดี: บอกขนาดจริงที่ได้
+            self.font_label.setText(f"{warn}ฟอนต์: {res.font_label} • ย่อเหลือ {self.size * self.uk * res.scale:.1f} pt")
+        self.font_label.setToolTip(self.font_label.text())
 
     def _delete(self):
         self.edit.blockSignals(True); self.edit.setPlainText(""); self.edit.blockSignals(False)
@@ -213,7 +244,8 @@ class InlineTextEditor(QObject):
             return
         text = self.text()
         self.close()
-        if text.strip() == self.original.strip():
+        same_style = abs(self.uk - 1) < 1e-3 and self.font_box.currentIndex() == 0
+        if text.strip() == self.original.strip() and same_style:
             self.cancelled.emit()
         else:
             self.committed.emit(text, self.opts)

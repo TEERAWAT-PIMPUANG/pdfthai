@@ -471,6 +471,7 @@ def block_text(lines: list[LineInfo]) -> str:
 class BlockOptions:
     push: bool = True     # ข้อความยาวขึ้น -> ดันเนื้อหาด้านล่างลง
     fit: bool = False     # ย่อตัวอักษรให้พอดีที่ว่างเดิม (แทนการดัน)
+    size_k: float = 1.0   # ผู้ใช้เปลี่ยนขนาดตัวอักษร: เท่าของขนาดเดิม (ระยะบรรทัดปรับตาม)
 
 
 @dataclass
@@ -826,6 +827,9 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
         x0 = first.bbox.x0 + first.bbox.width / 2 - half
         right = x0 + 2 * half
     width = right - x0
+    uk = max(0.2, min(opts.size_k, 8.0))
+    lh = lh * uk                                   # ตัวใหญ่ขึ้น ระยะบรรทัดห่างขึ้นตาม
+    oy = first.origin.y + first.size * (uk - 1) * 0.8   # ขอบบนของข้อความอยู่ที่เดิม (ไม่ล้ำขึ้นไปทับบรรทัดบน)
     lh_ratio = lh / first.size
     old_bottom = lines[-1].origin.y + first.size * 0.25
     pb = para.bbox
@@ -838,7 +842,7 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
     if not new_text:
         return BlockResult(True, 0, 1.0, font_label=label, font_kind=kind, message="ลบทั้งย่อหน้าแล้ว",
                            bottom=first.origin.y)
-    size, scale = first.size * size_k, 1.0
+    size, scale = first.size * size_k * uk, 1.0
     limit = next_top if below else page_limit
     while True:
         line_h = lh * scale            # ระยะบรรทัดคงเดิม (ไม่เปลี่ยนตามการปรับขนาดฟอนต์แทน)
@@ -848,11 +852,11 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
                           first_width=(width - indent) if hi == 0 else None)
             wrapped += w
             ends += [False] * (len(w) - 1) + [True]
-        bottom = first.origin.y + (len(wrapped) - 1) * line_h + size * 0.25
+        bottom = oy + (len(wrapped) - 1) * line_h + size * 0.25
         if not opts.fit or bottom <= limit or scale <= 0.6:
             break
         scale -= 0.05
-        size = first.size * size_k * scale
+        size = first.size * size_k * uk * scale
     res = BlockResult(True, len(wrapped), scale, font_label=label, font_kind=kind, bottom=bottom)
     grow = bottom - old_bottom
     if grow > 0.5 and below and bottom > next_top - 1 and opts.push and not opts.fit:
@@ -892,7 +896,7 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
             if natural < (width - ind) * 0.75 or natural > width - ind:
                 continue
             extra = (width - ind - natural) / (len(words) - 1)
-            x, y = x0 + ind, first.origin.y + k * line_h
+            x, y = x0 + ind, oy + k * line_h
             for w, wd in zip(words, ws):
                 if w:
                     tw.append((x, y), w, font=jf, fontsize=size)
@@ -902,7 +906,7 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
         if used_tw:
             tw.write_text(page, color=first.color)
     base, ox = _baseline_offset(font_bytes, ext, size, first.color, line_h)
-    top = first.origin.y - base
+    top = oy - base
     if len(wrapped) == 1 and para.align in ("right", "center"):
         f_main = pymupdf.Font(fontbuffer=font_bytes)
         f_th = pymupdf.Font(fontbuffer=thai_fb) if thai_fb else None
