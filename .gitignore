@@ -1,0 +1,8 @@
+__pycache__/
+build/
+dist/
+.venv/
+*.spec
+*.zip
+selftest.txt
+build_log.txt
