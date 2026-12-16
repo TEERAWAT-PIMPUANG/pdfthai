@@ -1,0 +1,262 @@
+"""ซ่อมชั้นข้อความที่ถอดออกมาเพี้ยน (เช่น 'เรืÉอง', 'ŚŝŞš') ของไฟล์จาก Microsoft Print to PDF ฯลฯ.
+
+สาเหตุ: ไฟล์ไม่มีตาราง ToUnicode ให้รูปอักษรบางตัว (วรรณยุกต์ที่ถูกขยับตำแหน่ง, ตัวเลขแบบอื่น)
+โปรแกรมอ่าน PDF จึงเดาเป็นรหัสรูปอักษรตรงๆ -> ได้ตัวละตินแปลกๆ.
+
+วิธีซ่อม: วาดรูปอักษรที่ไม่รู้ค่า เทียบรูปร่างกับรูปอักษรที่รู้ค่าในฟอนต์เดียวกัน
+(วรรณยุกต์ที่ถูกยกขึ้นมีรูปเหมือนตัวปกติ แค่ตำแหน่งต่าง) แล้วเติมลงตาราง ToUnicode.
+"""
+from __future__ import annotations
+
+import io
+import re
+
+import pymupdf
+
+from .thaitext import FLAGS_TEXT, _fix_tounicode, _parse_cmap
+
+_N = 32  # ขนาดภาพที่ใช้เทียบ
+
+
+class _Flatten:
+    """เก็บโครงรูปอักษรเป็นเส้นหลายเหลี่ยม (โค้งถูกแบ่งเป็นเส้นตรงสั้นๆ)."""
+
+    def __init__(self, glyphset):
+        from fontTools.pens.basePen import BasePen
+
+        polys = self.polys = []
+
+        class Pen(BasePen):
+            def _moveTo(self, p):
+                polys.append([p])
+
+            def _lineTo(self, p):
+                polys[-1].append(p)
+
+            def _curveToOne(self, p1, p2, p3):
+                p0 = polys[-1][-1]
+                for i in range(1, 9):
+                    t = i / 8
+                    a = (1 - t) ** 3; b = 3 * (1 - t) ** 2 * t; c = 3 * (1 - t) * t ** 2; d = t ** 3
+                    polys[-1].append((a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0],
+                                      a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
+
+            def _qCurveToOne(self, p1, p2):
+                p0 = polys[-1][-1]
+                for i in range(1, 7):
+                    t = i / 6
+                    polys[-1].append(((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * p2[0],
+                                      (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * p2[1]))
+
+            def _closePath(self):
+                pass
+
+        self.pen = Pen(glyphset)
+
+
+def _glyph_shape(tt, gid: int):
+    """(ภาพขาวดำ _N×_N ของรูปอักษรที่ย่อให้พอดีกรอบ, กว้าง, สูง) — None ถ้าไม่มีเส้น."""
+    try:
+        name = tt.getGlyphName(gid)
+        gs = tt.getGlyphSet()
+        fl = _Flatten(gs)
+        gs[name].draw(fl.pen)
+    except Exception:
+        return None
+    pts = [p for poly in fl.polys for p in poly]
+    if len(pts) < 3:
+        return None
+    x0 = min(p[0] for p in pts); x1 = max(p[0] for p in pts)
+    y0 = min(p[1] for p in pts); y1 = max(p[1] for p in pts)
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return None
+    s = (_N - 2) / max(w, h)
+    doc = pymupdf.open(); page = doc.new_page(width=_N, height=_N)
+    sh = page.new_shape()
+    for poly in fl.polys:
+        if len(poly) >= 3:
+            sh.draw_polyline([pymupdf.Point(1 + (x - x0) * s, _N - 1 - (y - y0) * s) for x, y in poly] + [
+                pymupdf.Point(1 + (poly[0][0] - x0) * s, _N - 1 - (poly[0][1] - y0) * s)])
+    sh.finish(color=None, fill=(0, 0, 0), even_odd=True, closePath=True)
+    sh.commit()
+    pix = page.get_pixmap(alpha=False, colorspace=pymupdf.csGRAY)
+    bits = bytes(1 if v < 128 else 0 for v in pix.samples)
+    return bits, w, h
+
+
+def _iou(a: bytes, b: bytes) -> float:
+    inter = sum(1 for x, y in zip(a, b) if x and y)
+    union = sum(1 for x, y in zip(a, b) if x or y)
+    return inter / union if union else 0.0
+
+
+def repair_text_layer(doc: pymupdf.Document) -> int:
+    """เติมค่าตัวอักษรที่หายไปใน ToUnicode. คืนจำนวนรูปอักษรที่ซ่อม."""
+    try:
+        import logging
+        from fontTools.ttLib import TTFont
+        logging.getLogger("fontTools").setLevel(logging.ERROR)
+    except ImportError:
+        return 0
+    # ตัวอักษรที่ถอดได้จริงต่อฟอนต์ (ชื่อ span)
+    seen: dict[str, set] = {}
+    for page in doc:
+        for b in page.get_text("rawdict", flags=FLAGS_TEXT)["blocks"]:
+            for ln in b.get("lines", []):
+                for s in ln["spans"]:
+                    seen.setdefault(s["font"], set()).update(c["c"] for c in s["chars"])
+    fixed_total, done = 0, set()
+    for page in doc:
+        for xref, ext, ftype, basefont, *_ in page.get_fonts():
+            if xref in done or ftype != "Type0" or ext not in ("ttf",):
+                continue
+            done.add(xref)
+            obj = doc.xref_object(xref, compressed=True)
+            m = re.search(r"/ToUnicode (\d+) 0 R", obj)
+            if not m or "/Identity-H" not in obj:
+                continue
+            chars = seen.get(basefont.split("+", 1)[-1], set()) | seen.get(basefont, set())
+            cmap_xref = int(m.group(1))
+            old = _parse_cmap(doc.xref_stream(cmap_xref))
+            values = set("".join(old.values()))
+            try:
+                buf = doc.extract_font(xref)[3]
+                tt = TTFont(io.BytesIO(buf), lazy=True)
+                nglyphs = tt["maxp"].numGlyphs
+            except Exception:
+                continue
+            # รูปอักษรที่ไม่มีค่า: MuPDF ให้รหัสรูปอักษรออกมาเป็นตัวอักษรตรงๆ
+            unknown = sorted({ord(c) for c in chars if ord(c) not in old and c not in values
+                              and 0x80 <= ord(c) < nglyphs and not (0x0E00 <= ord(c) <= 0x0E7F)})
+            if not unknown:
+                continue
+            refs = []
+            for gid, u in old.items():
+                if len(u) == 1 and not u.isspace():
+                    shp = _glyph_shape(tt, gid)
+                    if shp:
+                        refs.append((u, shp))
+            add = {}
+            for gid in unknown:
+                shp = _glyph_shape(tt, gid)
+                if not shp:
+                    continue
+                scores = []
+                for u, (bits, w, h) in refs:
+                    # วรรณยุกต์ที่ถูกยก/หลบ มักเป็นรูปย่อ (~0.75-0.8 เท่า) -> ยอมให้ขนาดต่างได้พอสมควร
+                    if not (0.68 < shp[1] / w < 1.45 and 0.68 < shp[2] / h < 1.45):
+                        continue
+                    scores.append((_iou(shp[0], bits), u))
+                scores.sort(reverse=True)
+                if scores and scores[0][0] >= 0.72 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.15):
+                    add[gid] = scores[0][1]
+            if add:
+                _fix_tounicode(doc, cmap_xref, add)
+                fixed_total += len(add)
+    return fixed_total
+
+
+# ------------------------------------------------------------------ แก้บั๊ก MuPDF: ฟอนต์ใหญ่มาก + ตัวคูณเล็กมาก
+_BIG_TF = re.compile(rb"\s\d{3,}(\.\d+)?\s+Tf")
+
+
+def needs_text_scale_fix(page: pymupdf.Page) -> bool:
+    """หน้าที่ใช้ Tf ขนาดหลักร้อย + Tm ย่อเล็ก (แบบ Microsoft Print to PDF) — MuPDF ลบข้อความแล้ว
+    ระยะห่างตัวอักษร (TJ) หาย ทำให้คำอื่นในหน้าขยับ."""
+    try:
+        return bool(_BIG_TF.search(page.read_contents()))
+    except Exception:
+        return False
+
+
+def normalize_text_scale(page: pymupdf.Page) -> bool:
+    """เขียน content stream ใหม่ให้ขนาดฟอนต์เป็นค่าปกติ (ผลการแสดงผลเหมือนเดิมทุกจุด).
+    Tm ถูกหารด้วยตัวคูณ k, ส่วน Tf/Td/TD/TL/Tc/Tw/Ts/" คูณด้วย k — TJ ไม่ต้องเปลี่ยน."""
+    import pikepdf
+    raw = page.read_contents()
+    pdf = pikepdf.new()
+    try:
+        ops = pikepdf.parse_content_stream(pikepdf.Stream(pdf, raw))
+    except Exception:
+        return False
+    out = []
+    num = float
+    k_cur = 1.0       # ตัวคูณของ BT ปัจจุบัน
+    k_emit = 1.0      # ค่าใน graphics state ปัจจุบันถูกเขียนด้วยตัวคูณเท่าไร
+    orig: dict = {}   # ค่าต้นฉบับของ text state: Tf=(font,size), Tc, Tw, TL, Ts
+    stack = []
+    changed = False
+
+    def emit_state(k):
+        if "Tf" in orig:
+            out.append(([orig["Tf"][0], round(orig["Tf"][1] * k, 6)], pikepdf.Operator("Tf")))
+        for op in ("Tc", "Tw", "TL", "Ts"):
+            if op in orig:
+                out.append(([round(orig[op] * k, 6)], pikepdf.Operator(op)))
+
+    for operands, op in ops:
+        name = str(op)
+        try:
+            if name == "q":
+                stack.append((dict(orig), k_emit))
+            elif name == "Q" and stack:
+                orig, k_emit = stack.pop()
+            elif name == "BT":
+                out.append((operands, op))
+                k_cur = 1.0
+                if k_emit != 1.0:
+                    emit_state(1.0); k_emit = 1.0
+                continue
+            elif name == "Tm":
+                a, b, c, d, e, f = (num(x) for x in operands)
+                det = abs(a * d - b * c) ** 0.5
+                k = det if 0 < det < 0.5 else 1.0
+                if k != 1.0:
+                    out.append(([round(a / k, 9), round(b / k, 9), round(c / k, 9), round(d / k, 9), e, f], op))
+                    changed = True
+                else:
+                    out.append((operands, op))
+                k_cur = k
+                if k_emit != k_cur:
+                    emit_state(k_cur); k_emit = k_cur
+                continue
+            elif name == "Tf":
+                orig["Tf"] = (operands[0], num(operands[1]))
+                if k_emit != 1.0:
+                    out.append(([operands[0], round(num(operands[1]) * k_emit, 6)], op)); continue
+            elif name in ("Tc", "Tw", "TL", "Ts"):
+                orig[name] = num(operands[0])
+                if k_emit != 1.0:
+                    out.append(([round(num(operands[0]) * k_emit, 6)], op)); continue
+            elif name in ("Td", "TD") and k_emit != 1.0:
+                if name == "TD":
+                    orig["TL"] = -num(operands[1])
+                out.append(([round(num(operands[0]) * k_emit, 6), round(num(operands[1]) * k_emit, 6)], op)); continue
+            elif name == '"' and k_emit != 1.0:
+                orig["Tw"], orig["Tc"] = num(operands[0]), num(operands[1])
+                out.append(([round(num(operands[0]) * k_emit, 6), round(num(operands[1]) * k_emit, 6), operands[2]], op)); continue
+            elif name == "TD":
+                orig["TL"] = -num(operands[1])
+        except Exception:
+            return False
+        out.append((operands, op))
+    if not changed:
+        return False
+    data = pikepdf.unparse_content_stream(out)
+    doc = page.parent
+    x = doc.get_new_xref()
+    doc.update_object(x, "<<>>")
+    doc.update_stream(x, data)
+    page.set_contents(x)
+    return True
+
+
+def fix_document(doc: pymupdf.Document) -> tuple[int, int]:
+    """ซ่อมสิ่งที่มองไม่เห็นแต่ทำให้แก้/ค้นหาไม่ได้. คืน (รูปอักษรที่เติมค่า, หน้าที่ปรับรูปแบบ)."""
+    glyphs = repair_text_layer(doc)
+    pages = 0
+    for page in doc:
+        if needs_text_scale_fix(page) and normalize_text_scale(page):
+            pages += 1
+    return glyphs, pages

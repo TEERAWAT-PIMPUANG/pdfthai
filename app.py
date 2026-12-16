@@ -9,9 +9,9 @@ import sys
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import QItemSelectionModel, QPoint, QRect, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
-    QAction, QActionGroup, QColor, QFont, QIcon, QImage, QKeySequence, QPainter,
+    QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QPainter,
     QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from core.ocr import ocr_document
 from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
 from core.inlineedit import InlineTextEditor
+from core.objects import delete_object, image_objects, move_object, object_at
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, html_escape, insert_text_box, search_page
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
@@ -39,7 +40,8 @@ HIT_PEN = QColor(0, 90, 255)        # กรอบผลค้นหา: น้�
 SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
 MODES = {
     "select": "เลือก/เลื่อน",
-    "edittext": "แก้ข้อความ — คลิกย่อหน้าที่ต้องการ แก้บนหน้าได้เลย (Ctrl+Enter = ตกลง, Esc = ยกเลิก)",
+    "edittext": "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
+                "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ",
     "highlight": "ไฮไลต์ — ลากคลุมข้อความ",
     "note": "โน้ต — คลิกตำแหน่งที่ต้องการ",
     "textbox": "เพิ่มข้อความ — ลากกรอบที่ต้องการ",
@@ -92,7 +94,9 @@ class PageWidget(QLabel):
         self.rendered_zoom = None
         self.drag_start: QPoint | None = None
         self.drag_rect: QRect | None = None
+        self.obj_drag: dict | None = None   # กำลังลากรูป: {"obj", "kind": move|tl|tr|bl|br, "start", "orig", "cur", "pix"}
         self.setAlignment(Qt.AlignCenter)
+        self.setFocusPolicy(Qt.ClickFocus)
         self.setStyleSheet("background:white;")
         self.setMouseTracking(True)
 
@@ -118,7 +122,24 @@ class PageWidget(QLabel):
         if e.button() != Qt.LeftButton or mode == "select":
             return super().mousePressEvent(e)
         if mode == "edittext":
-            self.viewer.request_action.emit("edittext", self.index, pymupdf.Rect(self.to_pdf(e.position().toPoint()), self.to_pdf(e.position().toPoint())))
+            pos = e.position()
+            pt = self.to_pdf(pos.toPoint())
+            sel = self.viewer.selected_obj(self.index)
+            kind = self._obj_hit(sel, pos) if sel else None
+            if kind is None:  # ข้อความมาก่อน ถ้าไม่ได้คลิกบนรูปที่เลือกอยู่
+                pa = self.viewer.para_at(self.index, pt)
+                ob = None if pa else self.viewer.obj_at(self.index, pt)
+                if ob is None:
+                    self.viewer.select_obj(None)
+                    self.viewer.request_action.emit("edittext", self.index, pymupdf.Rect(pt, pt))
+                    return
+                self.viewer.select_obj(self.index, ob.rect)
+                sel, kind = ob, "move"
+            r = self.disp_rect(sel.rect)
+            self.obj_drag = {"obj": sel, "kind": kind, "start": pos, "orig": r, "cur": QRectF(r),
+                             "pix": self.pixmap().copy(r.toAlignedRect()) if self.pixmap() else None}
+            self.setFocus()
+            self.update()
             return
         if mode == "note":
             self.viewer.request_action.emit("note", self.index, pymupdf.Rect(self.to_pdf(e.position().toPoint()), self.to_pdf(e.position().toPoint())))
@@ -131,7 +152,18 @@ class PageWidget(QLabel):
             on = self.viewer.widget_at(self.index, self.to_pdf(e.position().toPoint())) is not None
             self.setCursor(Qt.PointingHandCursor if on else Qt.ArrowCursor)
             return
+        if self.viewer.mode == "edittext" and self.obj_drag:
+            self._drag_obj(e.position(), bool(e.modifiers() & Qt.ShiftModifier))
+            return
         if self.viewer.mode == "edittext":
+            pos = e.position()
+            sel = self.viewer.selected_obj(self.index)
+            kind = self._obj_hit(sel, pos) if sel else None
+            if kind is None and not self.viewer.inline_active() and not self.viewer.para_at(self.index, self.to_pdf(pos.toPoint())) \
+                    and self.viewer.obj_at(self.index, self.to_pdf(pos.toPoint())):
+                kind = "move"
+            self.setCursor({None: Qt.CrossCursor, "move": Qt.SizeAllCursor, "tl": Qt.SizeFDiagCursor, "br": Qt.SizeFDiagCursor,
+                            "tr": Qt.SizeBDiagCursor, "bl": Qt.SizeBDiagCursor}[kind])
             pa = self.viewer.para_at(self.index, self.to_pdf(e.position().toPoint()))
             key = (self.index, tuple(pa.bbox)) if pa else None
             if key != self.viewer.hover:
@@ -143,6 +175,14 @@ class PageWidget(QLabel):
             self.update()
 
     def mouseReleaseEvent(self, e):
+        if self.obj_drag:
+            d, self.obj_drag = self.obj_drag, None
+            cur, orig = d["cur"], d["orig"]
+            if max(abs(cur.left() - orig.left()), abs(cur.top() - orig.top()),
+                   abs(cur.right() - orig.right()), abs(cur.bottom() - orig.bottom())) >= 1.5:
+                self._emit_move(d["obj"], cur)
+            self.update()
+            return
         if self.drag_start is None:
             return
         r = self.drag_rect
@@ -153,6 +193,68 @@ class PageWidget(QLabel):
         elif r and self.viewer.mode == "stamp":  # คลิกเฉยๆ = วางขนาดมาตรฐาน
             p = self.to_pdf(r.topLeft())
             self.viewer.request_action.emit("stamp", self.index, pymupdf.Rect(p, p))
+
+    # ---------------------------------------------------------------- รูปภาพ (โหมดแก้ไข)
+    HANDLE = 5
+
+    def disp_rect(self, r: pymupdf.Rect) -> QRectF:
+        z = self.viewer.zoom
+        rr = r * self.viewer.doc[self.index].rotation_matrix
+        return QRectF(rr.x0 * z, rr.y0 * z, rr.width * z, rr.height * z)
+
+    def _corners(self, r: QRectF):
+        return {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight()}
+
+    def _obj_hit(self, obj, pos: QPointF):
+        r = self.disp_rect(obj.rect)
+        for k, c in self._corners(r).items():
+            if abs(c.x() - pos.x()) <= self.HANDLE + 2 and abs(c.y() - pos.y()) <= self.HANDLE + 2:
+                return k
+        return "move" if r.adjusted(-2, -2, 2, 2).contains(pos) else None
+
+    def _drag_obj(self, pos: QPointF, free: bool):
+        d = self.obj_drag
+        o, dx, dy = d["orig"], pos.x() - d["start"].x(), pos.y() - d["start"].y()
+        if d["kind"] == "move":
+            d["cur"] = o.translated(dx, dy)
+        else:
+            k = d["kind"]
+            anchor = {"tl": o.bottomRight(), "tr": o.bottomLeft(), "bl": o.topRight(), "br": o.topLeft()}[k]
+            corner = self._corners(o)[k] + QPointF(dx, dy)
+            w, h = abs(corner.x() - anchor.x()), abs(corner.y() - anchor.y())
+            if not free:  # ล็อกสัดส่วน: ใช้ด้านที่ขยับมากกว่า
+                s = max(w / max(o.width(), 1e-6), h / max(o.height(), 1e-6))
+                w, h = o.width() * s, o.height() * s
+            w, h = max(w, 6), max(h, 6)
+            x = anchor.x() if k in ("tr", "br") else anchor.x() - w
+            y = anchor.y() if k in ("bl", "br") else anchor.y() - h
+            d["cur"] = QRectF(x, y, w, h)
+        self.update()
+
+    def _emit_move(self, obj, cur: QRectF):
+        dst = pymupdf.Rect(self.to_pdf(cur.topLeft().toPoint()), self.to_pdf(cur.bottomRight().toPoint())).normalize()
+        z = self.viewer.zoom  # ใช้ค่าทศนิยมเต็ม ไม่ปัดเป็นพิกเซล
+        if not self.viewer.doc[self.index].rotation:
+            dst = pymupdf.Rect(cur.left() / z, cur.top() / z, cur.right() / z, cur.bottom() / z)
+        self.viewer.request_action.emit("objmove", self.index, (obj, dst))
+
+    def keyPressEvent(self, e):
+        sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
+        if sel is None:
+            return super().keyPressEvent(e)
+        k = e.key()
+        if k in (Qt.Key_Delete, Qt.Key_Backspace):
+            self.viewer.request_action.emit("objdelete", self.index, (sel, None))
+        elif k == Qt.Key_Escape:
+            self.viewer.select_obj(None)
+        elif k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+            step = 10 if e.modifiers() & Qt.ShiftModifier else 1  # pt
+            dx = {Qt.Key_Left: -step, Qt.Key_Right: step}.get(k, 0)
+            dy = {Qt.Key_Up: -step, Qt.Key_Down: step}.get(k, 0)
+            self.viewer.request_action.emit("objmove", self.index, (sel, sel.rect + (dx, dy, dx, dy)))
+        else:
+            return super().keyPressEvent(e)
+        e.accept()
 
     def paintEvent(self, e):
         super().paintEvent(e)
@@ -174,6 +276,37 @@ class PageWidget(QLabel):
                 rr = pymupdf.Rect(self.viewer.hover[1]) * page.rotation_matrix
                 p.setPen(QPen(HIT_PEN, 2, Qt.DashLine))
                 p.drawRect(QRect(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4))
+        if self.viewer.mode == "edittext" and not self.viewer.inline_active():
+            # รูปภาพ: กรอบเส้นประยาว-สั้น + ป้าย "รูป" (ไม่ใช้สีอย่างเดียวบอกสถานะ)
+            sel = self.viewer.selected_obj(self.index)
+            f = p.font(); f.setPointSizeF(8); p.setFont(f)
+            for ob in self.viewer.objs_on(self.index):
+                if ob is sel:
+                    continue
+                r = self.disp_rect(ob.rect)
+                p.setPen(QPen(QColor(110, 110, 110), 1, Qt.DashDotLine)); p.setBrush(Qt.NoBrush)
+                p.drawRect(r)
+                self._tag(p, r, "รูป")
+            if sel is not None:
+                d = self.obj_drag
+                r = d["cur"] if d else self.disp_rect(sel.rect)
+                if d and d["cur"] != d["orig"]:
+                    p.fillRect(d["orig"], QColor(255, 255, 255, 170))  # ตำแหน่งเดิมจางลง
+                    p.setPen(QPen(QColor(110, 110, 110), 1, Qt.DotLine)); p.drawRect(d["orig"])
+                    if d["pix"] is not None:
+                        p.setOpacity(0.85); p.drawPixmap(r, d["pix"], QRectF(d["pix"].rect())); p.setOpacity(1)
+                p.setPen(QPen(HIT_PEN, 2, Qt.SolidLine)); p.setBrush(Qt.NoBrush)
+                p.drawRect(r)
+                p.setPen(QPen(QColor(0, 0, 0), 1)); p.setBrush(QBrush(QColor(255, 255, 255)))
+                for c in self._corners(r).values():
+                    p.drawRect(QRectF(c.x() - self.HANDLE, c.y() - self.HANDLE, self.HANDLE * 2, self.HANDLE * 2))
+                p.setBrush(Qt.NoBrush)
+                pr = self.viewer.doc[self.index].rect
+                z = self.viewer.zoom
+                label = f"รูปที่เลือก {r.width() / z * 25.4 / 72:.0f}×{r.height() / z * 25.4 / 72:.0f} มม."
+                if r.left() < 0 or r.top() < 0 or r.right() > pr.width * z or r.bottom() > pr.height * z:
+                    label += " [เตือน: เกินขอบกระดาษ]"
+                self._tag(p, r, label)
         if self.viewer.mode == "select":  # ช่องฟอร์ม: กรอบน้ำเงินเส้นประ
             fields = self.viewer.widgets_on(self.index)
             if fields:
@@ -185,6 +318,17 @@ class PageWidget(QLabel):
             p.setPen(QPen(SEL_PEN, 1, Qt.DashLine))
             p.drawRect(self.drag_rect)
         p.end()
+
+    @staticmethod
+    def _tag(p: QPainter, r: QRectF, text: str):
+        fm = p.fontMetrics()
+        w, h = fm.horizontalAdvance(text) + 8, fm.height() + 2
+        y = r.top() - h if r.top() - h >= 0 else r.top()
+        box = QRectF(r.left(), y, w, h)
+        p.fillRect(box, QColor(255, 255, 255, 230))
+        p.setPen(QPen(QColor(0, 0, 0), 1))
+        p.drawRect(box)
+        p.drawText(box, Qt.AlignCenter, text)
 
 
 class DocViewer(QScrollArea):
@@ -201,6 +345,8 @@ class DocViewer(QScrollArea):
         self.hover = None
         self._lines: dict[int, list] = {}
         self._fields: dict[int, list] = {}
+        self._objs: dict[int, list] = {}
+        self.sel_obj: tuple | None = None   # (หน้า, กรอบ) ของรูปที่เลือก
         self.inline: InlineTextEditor | None = None
         self.state = None   # DocTab ที่เป็นเจ้าของ
         self.pages: list[PageWidget] = []
@@ -235,6 +381,33 @@ class DocViewer(QScrollArea):
             self._lines[index] = paragraphs_on_page(self.doc[index])
         return self._lines[index]
 
+    def objs_on(self, index: int) -> list:
+        if index not in self._objs:
+            try:
+                self._objs[index] = image_objects(self.doc[index])
+            except Exception:
+                self._objs[index] = []
+        return self._objs[index]
+
+    def obj_at(self, index: int, pt):
+        return object_at(self.objs_on(index), pt)
+
+    def select_obj(self, index, rect=None):
+        self.sel_obj = None if index is None else (index, pymupdf.Rect(rect))
+        for w in self.pages:
+            w.update()
+
+    def selected_obj(self, index: int):
+        if not self.sel_obj or self.sel_obj[0] != index:
+            return None
+        want = self.sel_obj[1]
+        best = min(self.objs_on(index), default=None,
+                   key=lambda o: max(abs(o.rect.x0 - want.x0), abs(o.rect.y0 - want.y0), abs(o.rect.x1 - want.x1), abs(o.rect.y1 - want.y1)))
+        if best is None or max(abs(best.rect.x0 - want.x0), abs(best.rect.y0 - want.y0),
+                               abs(best.rect.x1 - want.x1), abs(best.rect.y1 - want.y1)) > 2:
+            return None
+        return best
+
     def para_at(self, index: int, pt):
         for pa in self.paras_on(index):
             for ln in pa.lines:
@@ -257,6 +430,8 @@ class DocViewer(QScrollArea):
         self.doc = doc
         self._lines = {}
         self._fields = {}
+        self._objs = {}
+        self.sel_obj = None
         self.hover = None
         for w in self.pages:
             self.vbox.removeWidget(w)
@@ -341,9 +516,10 @@ class DocViewer(QScrollArea):
             self.current_changed.emit(i)
 
     def rerender(self, indexes=None):
-        for i in (indexes if indexes is not None else list(self._lines)):
+        for i in (indexes if indexes is not None else set(self._lines) | set(self._objs) | set(self._fields)):
             self._lines.pop(i, None)
             self._fields.pop(i, None)
+            self._objs.pop(i, None)
         for w in self.pages:
             if indexes is None or w.index in indexes:
                 w.rendered_zoom = None
@@ -812,6 +988,7 @@ class MainWindow(QMainWindow):
     def set_mode(self, key):
         if key != "edittext":
             self.viewer.finish_inline()
+            self.viewer.select_obj(None)
         self.mode = key
         self.viewer.mode = key
         if key in self.mode_actions:
@@ -918,6 +1095,18 @@ class MainWindow(QMainWindow):
             if not ok or not res.doc.authenticate(pw):
                 self.log(TAG_ERR, "รหัสผ่านไม่ถูกต้อง"); return
             res.pdf_password = pw
+        if res.doc is not None and res.doc.page_count and not getattr(res, "pdf_password", None) and not res.doc.needs_pass:
+            try:  # ซ่อมสิ่งที่มองไม่เห็น: ตัวอักษรที่ถอดเพี้ยน, รูปแบบข้อความที่ทำให้แก้แล้วคำอื่นขยับ
+                from core.textfix import fix_document
+                g, pg = fix_document(res.doc)
+                if g or pg:
+                    res.doc = pymupdf.open("pdf", res.doc.tobytes())
+                if g:
+                    self.log(TAG_INFO, f"ซ่อมการอ่านตัวอักษรที่เพี้ยน {g} รูปอักษร (เช่น วรรณยุกต์/ตัวเลข) — ค้นหา/คัดลอกได้ถูกต้องแล้ว")
+                if pg:
+                    self.log(TAG_INFO, f"ปรับรูปแบบข้อความ {pg} หน้า ให้แก้ข้อความได้โดยคำอื่นไม่ขยับ (หน้าตาเหมือนเดิม)")
+            except Exception as e:
+                self.log(TAG_WARN, f"ซ่อมชั้นข้อความไม่สำเร็จ: {e}")
         if res.doc is None or res.doc.page_count == 0:
             self.log(TAG_ERR, "เปิดไฟล์ไม่ได้ — ไฟล์เสียเกินกว่าจะกู้")
             QMessageBox.critical(self, APP_NAME, "เปิดไฟล์ไม่ได้: ไฟล์เสียเกินกว่าจะกู้\nดูรายละเอียดในบันทึกการทำงาน")
@@ -1129,6 +1318,27 @@ class MainWindow(QMainWindow):
             self._snapshot()
             r = pagetools.place_stamp(page, self.stamp_path, rect)
             self._changed(f"วาง '{self.stamp_path.stem}' หน้า {index + 1}", rebuild=False, pages=[index])
+            return
+        if mode in ("objmove", "objdelete"):
+            obj, dst = rect
+            self._snapshot()
+            try:
+                ok = move_object(page, obj, dst) if mode == "objmove" else delete_object(page, obj)
+            except Exception as ex:
+                ok, err = None, ex
+            else:
+                err = "หาคำสั่งวาดรูปนี้ในหน้าไม่พบ (รูปอาจอยู่ในกลุ่มวัตถุซ้อน)"
+            if not ok:
+                self.history.pop()
+                self.log(TAG_ERR, f"ย้าย/ลบรูปไม่สำเร็จ หน้า {index + 1}: {err}")
+                return
+            if mode == "objmove":
+                self.viewer.select_obj(index, dst)
+                mm = lambda v: v * 25.4 / 72
+                self._changed(f"ย้าย/ปรับขนาดรูป หน้า {index + 1} → {mm(dst.width):.0f}×{mm(dst.height):.0f} มม.", rebuild=False, pages=[index])
+            else:
+                self.viewer.select_obj(None)
+                self._changed(f"ลบรูป หน้า {index + 1}", rebuild=False, pages=[index])
             return
         if mode == "edittext":
             pa = self.viewer.para_at(index, rect.tl)

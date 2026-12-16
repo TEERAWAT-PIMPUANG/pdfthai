@@ -96,6 +96,45 @@ def run() -> int:
         ok = len(fontdb.database()) > 0 and hit is not None and hit[2] < 0.004
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] font identify: {len(fontdb.database())} fonts, match={hit and hit[1]}")
 
+        # ไฟล์แบบ Microsoft Print to PDF: Tf ใหญ่มาก + Tm เล็กมาก -> ต้องแก้ก่อน ไม่งั้น MuPDF ทำระยะ TJ หายตอนแก้ไข
+        from .textfix import needs_text_scale_fix, normalize_text_scale
+        g = pymupdf.open(); gp = g.new_page(width=400, height=200)
+        gp.insert_text((10, 190), ".", fontname="helv", fontsize=1)
+        fn = next(f[4] for f in gp.get_fonts())
+        x = g.get_new_xref(); g.update_object(x, "<<>>")
+        g.update_stream(x, f"BT /{fn} 655.36 Tf 0.0183 0 0 0.0183 40 120 Tm [(Freight) -4000 (Rate) -6000 (USD)] TJ ET "
+                           f"0 0 1 rg 300 20 40 20 re f".encode())
+        gp.set_contents(x); gp = g.reload_page(gp)
+        need = needs_text_scale_fix(gp)
+        before = [(w[4], round(w[0], 1)) for w in gp.get_text("words")]
+        normalize_text_scale(gp); gp = g.reload_page(gp)
+        gp.add_redact_annot(pymupdf.Rect(295, 165, 345, 185)); gp.apply_redactions(images=0, graphics=1, text=0)
+        after = [(w[4], round(w[0], 1)) for w in gp.get_text("words")]
+        ok = need and before == after and len(before) == 3
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] print-to-pdf text scale: {before} -> {after}")
+
+        # รูปภาพ: ตรายางที่ถูกหั่นเป็นชิ้นเล็ก 120 ชิ้น + ลายเซ็นรูปเดียว -> ต้องเห็นเป็น 2 รูป ย้าย/ย่อได้ ไม่เหลือเศษ
+        from .objects import delete_object, image_objects, move_object
+        m = pymupdf.open(); mp = m.new_page(width=400, height=300)
+        mp.insert_text((40, 40), "Authorized signature", fontname="helv", fontsize=11)
+        tile = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 2), False); tile.set_rect(tile.irect, (30, 60, 200))
+        for i in range(12):
+            for j in range(10):
+                mp.insert_image(pymupdf.Rect(200 + i * 4, 100 + j * 2, 204 + i * 4, 102 + j * 2), pixmap=tile)
+        sig = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 20), False); sig.set_rect(sig.irect, (20, 20, 120))
+        mp.insert_image(pymupdf.Rect(60, 100, 150, 130), pixmap=sig)
+        objs = image_objects(mp)
+        stamp = max(objs, key=lambda o: len(o.parts))
+        mp = move_object(mp, stamp, pymupdf.Rect(220, 200, 316, 240))
+        left = [i for i in mp.get_image_info() if pymupdf.Rect(i["bbox"]).intersects(pymupdf.Rect(199, 99, 249, 121))]
+        objs2 = image_objects(mp)
+        mp = delete_object(mp, min(objs2, key=lambda o: o.rect.x0))
+        objs3 = image_objects(mp)
+        ok = (len(objs) == 2 and len(stamp.parts) == 120 and not left and len(objs2) == 2 and len(objs3) == 1
+              and abs(objs3[0].rect.x0 - 220) < 0.5 and "Authorized signature" in mp.get_text())
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] image move/resize/delete: {len(objs)} objs, "
+                                      f"{len(stamp.parts)} tiles, leftover {len(left)}, after delete {len(objs3)}")
+
         add_watermark(b, [0], Watermark("สำเนา"))
         n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))
         t = b[0].get_text()

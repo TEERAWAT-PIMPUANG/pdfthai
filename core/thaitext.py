@@ -220,16 +220,18 @@ def thai_runs(text: str):
 
 
 def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font_bytes: bytes | None = None,
-              slack: float = 1.005) -> list[str]:
+              slack: float = 1.005, thai_scale: float = 1.0, first_width: float | None = None) -> list[str]:
     """ตัดข้อความเป็นบรรทัดที่กว้างไม่เกิน width (pt) — คำไทยไม่ถูกหั่นกลางคำ.
     thai_font_bytes = ฟอนต์ที่ใช้กับตัวอักษรไทย (ถ้าฟอนต์หลักไม่มีอักษรไทย)."""
     font = pymupdf.Font(fontbuffer=font_bytes)
     tfont = pymupdf.Font(fontbuffer=thai_font_bytes) if thai_font_bytes else None
     if tfont:
-        meas = lambda s: sum((tfont if th else font).text_length(r, fontsize=size) for r, th in thai_runs(s)) * slack
+        meas = lambda s: sum((tfont.text_length(r, fontsize=size * thai_scale) if th else font.text_length(r, fontsize=size))
+                             for r, th in thai_runs(s)) * slack
     else:
         meas = lambda s: font.text_length(s, fontsize=size) * slack  # เผื่อเล็กน้อย
     out: list[str] = []
+    lw = lambda: first_width if (first_width is not None and not out) else width  # บรรทัดแรกอาจย่อหน้า
     for para in text.split("\n"):
         stripped = para.lstrip()
         line = re.sub(r"\s", "\u00a0", para[:len(para) - len(stripped)])  # คงช่องว่างย่อหน้าไว้
@@ -238,10 +240,10 @@ def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font
             if tok.isspace() and not line:
                 continue
             cand = line + tok
-            if meas(cand.rstrip()) <= width or not line:
-                if meas(tok) > width and not line:  # คำเดียวยาวกว่าบรรทัด -> หั่นทีละตัว
+            if meas(cand.rstrip()) <= lw() or not line:
+                if meas(tok) > lw() and not line:  # คำเดียวยาวกว่าบรรทัด -> หั่นทีละตัว
                     for ch in tok:
-                        if meas(line + ch) > width and line:
+                        if meas(line + ch) > lw() and line:
                             out.append(line); line = ""
                         line += ch
                 else:
