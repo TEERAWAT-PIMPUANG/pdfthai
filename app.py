@@ -176,6 +176,8 @@ class PageWidget(QLabel):
 
     def mousePressEvent(self, e):
         mode = self.viewer.mode
+        if e.button() == Qt.MiddleButton:   # กดล้อเมาส์ค้างแล้วลาก = มือจับเลื่อนหน้า
+            self.viewer.pan_start(e.globalPosition(), self); e.accept(); return
         if self.viewer.finish_inline():  # คลิกที่อื่นระหว่างแก้ข้อความ = ตกลง
             return
         if e.button() == Qt.LeftButton and mode in ("select", "area"):
@@ -239,6 +241,8 @@ class PageWidget(QLabel):
         self.drag_path = [self.drag_start]
 
     def mouseMoveEvent(self, e):
+        if self.viewer.panning:
+            self.viewer.pan_move(e.globalPosition()); return
         mode = self.viewer.mode
         pt = self.to_pdf(e.position().toPoint())
         self.last_pt = pt
@@ -298,6 +302,8 @@ class PageWidget(QLabel):
             self.update()
 
     def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MiddleButton and self.viewer.panning:
+            self.viewer.pan_end(); return
         if self.ann_drag is not None:
             d, self.ann_drag = self.ann_drag, None
             dx, dy = d["cur"].left() - d["orig"].left(), d["cur"].top() - d["orig"].top()
@@ -834,6 +840,8 @@ class DocViewer(QScrollArea):
         self._annots: dict = {}
         self.sel_ann: tuple | None = None   # (หน้า, xref) ของคอมเมนต์ที่เลือก
         self.bar = SelBar(self)
+        self._pan = None
+        self.container.installEventFilter(self)   # พื้นที่เทารอบหน้ากระดาษ: กดล้อเมาส์ลากได้เหมือนกัน
         self._render_timer = QTimer(self); self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self.render_visible)
 
@@ -922,6 +930,41 @@ class DocViewer(QScrollArea):
         for r in rects[1:]:
             u = u.united(r)
         self.bar.show_for(pw, u, s["area"] is not None, bool(s["idx"]))
+
+    # ---------------------------------------------------------------- กดล้อเมาส์ค้าง = มือจับเลื่อนหน้า
+    @property
+    def panning(self) -> bool:
+        return self._pan is not None
+
+    def pan_start(self, gpos, w):
+        self._pan = (QPointF(gpos), self.horizontalScrollBar().value(), self.verticalScrollBar().value(), w,
+                     w.cursor() if w.testAttribute(Qt.WA_SetCursor) else None)
+        w.setCursor(Qt.ClosedHandCursor)
+
+    def pan_move(self, gpos):
+        p0, h0, v0, _w, _c = self._pan
+        self.horizontalScrollBar().setValue(int(h0 - (gpos.x() - p0.x())))
+        self.verticalScrollBar().setValue(int(v0 - (gpos.y() - p0.y())))
+
+    def pan_end(self):
+        _p, _h, _v, w, c = self._pan
+        self._pan = None
+        if c is not None:
+            w.setCursor(c)
+        else:
+            w.unsetCursor()
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if obj is self.container:
+            t = e.type()
+            if t == QEvent.MouseButtonPress and e.button() == Qt.MiddleButton:
+                self.pan_start(e.globalPosition(), self.container); return True
+            if t == QEvent.MouseMove and self.panning:
+                self.pan_move(e.globalPosition()); return True
+            if t == QEvent.MouseButtonRelease and e.button() == Qt.MiddleButton and self.panning:
+                self.pan_end(); return True
+        return super().eventFilter(obj, e)
 
     # ---------------------------------------------------------------- Ctrl + ล้อเมาส์ = ซูม
     def wheelEvent(self, e):
@@ -1467,6 +1510,7 @@ class MainWindow(QMainWindow):
         if self.cur:
             self.viewer.ann_color, self.viewer.ann_width = self.ann_color, self.ann_width
         if not self.cur:
+            self._edit_bar_idle()
             self.central.setCurrentWidget(self.home)
             self.thumb_stack.setCurrentWidget(self.home_thumbs)
             self.state_label.setText("")
@@ -1822,6 +1866,8 @@ class MainWindow(QMainWindow):
             self.viewer.select_obj(None)
         self.mode = key
         self.viewer.mode = key
+        if hasattr(self, "edit_bar") and not self.viewer.inline_active():
+            self._edit_bar_idle()
         self.viewer.ann_color, self.viewer.ann_width = self.ann_color, self.ann_width
         if key in DRAW_MODES and hasattr(self, "draw_btn"):
             self.draw_btn.setDefaultAction(self.mode_actions[key])
@@ -2908,7 +2954,7 @@ class MainWindow(QMainWindow):
         self.edit_bar.addWidget(lab)
         self.edit_bar.addWidget(ie.bar)
         self.edit_bar.show()
-        ie.finished.connect(lambda: (self.edit_bar.hide(), self.edit_bar.clear(), ie.bar.deleteLater()))
+        ie.finished.connect(lambda: (self._edit_bar_idle(), ie.bar.deleteLater()))
         ie.committed.connect(lambda text, opts: self._inline_commit(viewer, ed, para, text, opts))
         ie.cancelled.connect(lambda: (viewer.rerender([index]), self.state_label.setText("ยกเลิกการแก้ข้อความ")))
         self.state_label.setText(f"กำลังแก้ข้อความหน้า {index + 1} — Ctrl+Enter หรือคลิกที่อื่น = ตกลง, Esc = ยกเลิก")
@@ -3135,6 +3181,26 @@ class MainWindow(QMainWindow):
         self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
         bar.hide()
         self.edit_bar = bar
+
+    def _edit_bar_idle(self):
+        """แถบแก้ข้อความค้างไว้ตลอดโหมดแก้ไข (ไม่โผล่-หาย หน้ากระดาษไม่กระตุก): ปุ่มเหมือนตอนแก้ แต่กดไม่ได้จนกว่าจะคลิกย่อหน้า."""
+        bar = self.edit_bar
+        bar.clear()
+        if self.mode != "edittext" or not self.cur:
+            bar.hide(); return
+        lab = QLabel("  แก้ข้อความ:  "); lab.setStyleSheet("font-weight:bold;")
+        bar.addWidget(lab)
+        f = QFrame(); h = QHBoxLayout(f); h.setContentsMargins(4, 0, 4, 0); h.setSpacing(8)
+        for w in (QPushButton("✓ ตกลง"), QPushButton("✕ ยกเลิก"), QPushButton("ลบย่อหน้า"),
+                  QCheckBox("ดันเนื้อหาด้านล่างลง"), QCheckBox("ย่อให้พอดีที่เดิม")):
+            w.setEnabled(False); h.addWidget(w)
+        fb = QComboBox(); fb.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)"); fb.setMinimumWidth(190); fb.setEnabled(False)
+        h.addWidget(fb)
+        hint = QLabel("[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข")
+        hint.setStyleSheet("font-weight:bold;")
+        h.addWidget(hint); h.addStretch(1)
+        bar.addWidget(f)
+        bar.show()
 
     def _build_update_bar(self):
         bar = QToolBar("อัปเดต"); bar.setMovable(False)

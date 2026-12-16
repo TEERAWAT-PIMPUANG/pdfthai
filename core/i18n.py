@@ -441,6 +441,8 @@ EN: dict[str, str] = {
     "ขั้นที่เก่ากว่านี้ถูกล้างแล้ว (เก็บย้อนหลังได้ {} ขั้น)": "Older steps were cleared (up to {} steps are kept)",
     "เปิดไฟล์": "Opened file", "เปิดไฟล์ {}": "Opened {}", "สร้าง PDF จากรูป {} หน้า": "Created PDF from {} images",
     "เครื่องมือ": "Tools",
+    "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
+        "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
     # ---- เครื่องมือชี้ / ลบคอมเมนต์ / ไอคอน / เปิดไฟล์ PDF (v0.6.22)
     "ชี้": "Pointer",
     "ชี้ — คลิกที่ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้/คอมเมนต์/โน้ต เพื่อเลือก แล้วกด Delete = ลบ (กล่องข้อความลากย้ายได้, คลิกขวา = เมนู)":
