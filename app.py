@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
     QCheckBox, QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QScrollArea,
-    QSpinBox, QStackedWidget, QStyle, QTabWidget, QToolBar, QVBoxLayout, QWidget, QAbstractItemView,
+    QSpinBox, QStackedWidget, QStyle, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
 )
 
 from core.ocr import ocr_document
@@ -594,7 +594,10 @@ class DocViewer(QScrollArea):
 
 # ---------------------------------------------------------------- thumbnails
 class ThumbList(QListWidget):
+    """แถบหน้า: ลากภาพย่อเพื่อเรียงหน้า, ลากไฟล์ PDF/รูปมาวางเพื่อรวม (แทรกตรงจุดที่วาง), ปุ่มหมุนบนภาพย่อ."""
     reordered = Signal(list)
+    files_dropped = Signal(list, int)      # ไฟล์, ตำแหน่งที่แทรก (index ของหน้าใหม่หน้าแรก)
+    rotate_page = Signal(int, int)         # หน้า, องศา
 
     def __init__(self):
         super().__init__()
@@ -604,16 +607,123 @@ class ThumbList(QListWidget):
         self.setIconSize(QSize(120, 160))
         self.setSpacing(6)
         self.setMovement(QListWidget.Snap)
-        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setAcceptDrops(True)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setFixedWidth(170)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.setToolTip("ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\n"
+                        "ลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า")
+        self._drop_at: int | None = None
+        self.viewport().setMouseTracking(True)
+        self._hover_row = -1
+        self.rot_bar = QWidget(self.viewport())
+        hb = QHBoxLayout(self.rot_bar); hb.setContentsMargins(0, 0, 0, 0); hb.setSpacing(2)
+        for text, tip, deg in (("⟲", "หมุนซ้าย", -90), ("⟳", "หมุนขวา", 90)):
+            b = QToolButton(self.rot_bar); b.setText(text); b.setToolTip(tip); b.setAutoRaise(False)
+            b.setFixedSize(26, 24)
+            b.setStyleSheet("QToolButton{background:white; border:1px solid #444; border-radius:3px; font-size:15px;}"
+                            "QToolButton:hover{background:#dde6f5;}")
+            b.clicked.connect(lambda _=False, d=deg: self._rot_clicked(d))
+            hb.addWidget(b)
+        self.rot_bar.hide()
+
+    # ---------------------------------------------------------------- ปุ่มหมุนบนภาพย่อ
+    def _rot_clicked(self, deg):
+        if 0 <= self._hover_row < self.count():
+            self.rotate_page.emit(self._hover_row, deg)
+
+    def mouseMoveEvent(self, e):
+        super().mouseMoveEvent(e)
+        it = self.itemAt(e.position().toPoint())
+        row = self.row(it) if it else -1
+        if row != self._hover_row:
+            self._hover_row = row
+            if row < 0:
+                self.rot_bar.hide()
+            else:
+                r = self.visualItemRect(it)
+                self.rot_bar.adjustSize()
+                self.rot_bar.move(r.center().x() - self.rot_bar.width() // 2, r.top() + 6)
+                self.rot_bar.show(); self.rot_bar.raise_()
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        if not self.rot_bar.geometry().contains(self.viewport().mapFromGlobal(self.cursor().pos())):
+            self.rot_bar.hide(); self._hover_row = -1
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self.rot_bar.hide(); self._hover_row = -1
+
+    # ---------------------------------------------------------------- ลากไฟล์จาก Explorer มาวาง
+    @staticmethod
+    def _files(md):
+        out = []
+        for u in md.urls() if md.hasUrls() else []:
+            f = u.toLocalFile()
+            if f and Path(f).suffix.lower() in (".pdf", *pagetools.IMAGE_EXT):
+                out.append(f)
+        return out
+
+    def _insert_index(self, pos) -> int:
+        it = self.itemAt(pos)
+        if it is None:
+            return self.count() if self.count() == 0 or pos.y() > self.visualItemRect(self.item(self.count() - 1)).bottom() else 0
+        r = self.visualItemRect(it)
+        return self.row(it) + (1 if pos.y() > r.center().y() else 0)
+
+    def dragEnterEvent(self, e):
+        if self._files(e.mimeData()):
+            e.acceptProposedAction(); return
+        super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        if self._files(e.mimeData()):
+            self._drop_at = self._insert_index(e.position().toPoint())
+            self.viewport().update()
+            e.acceptProposedAction(); return
+        super().dragMoveEvent(e)
+
+    def dragLeaveEvent(self, e):
+        self._drop_at = None; self.viewport().update()
+        super().dragLeaveEvent(e)
 
     def dropEvent(self, e):
+        files = self._files(e.mimeData())
+        if files:
+            at = self._insert_index(e.position().toPoint())
+            self._drop_at = None; self.viewport().update()
+            e.acceptProposedAction()
+            self.files_dropped.emit(files, at)
+            return
+        if e.source() is not self:
+            e.ignore(); return
         super().dropEvent(e)
         order = [self.item(r).data(Qt.UserRole) for r in range(self.count())]
         if order != sorted(order):
             self.reordered.emit(order)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self._drop_at is None:
+            return
+        if self.count() == 0:
+            y = 20
+        elif self._drop_at >= self.count():
+            y = self.visualItemRect(self.item(self.count() - 1)).bottom() + 3
+        else:
+            y = self.visualItemRect(self.item(self._drop_at)).top() - 3
+        p = QPainter(self.viewport())
+        p.setPen(QPen(QColor(0, 0, 0), 3)); p.drawLine(8, y, self.viewport().width() - 8, y)
+        f = p.font(); f.setBold(True); p.setFont(f)
+        txt = tr(f"แทรกที่นี่ (ก่อนหน้า {self._drop_at + 1})") if self._drop_at < self.count() else tr("ต่อท้ายไฟล์")
+        w = p.fontMetrics().horizontalAdvance(txt) + 10
+        box = QRect(10, y - 22 if y > 24 else y + 4, w, 18)
+        p.fillRect(box, QColor(255, 255, 255)); p.setPen(QPen(QColor(0, 0, 0), 1)); p.drawRect(box)
+        p.drawText(box, Qt.AlignCenter, txt)
+        p.end()
 
     def load(self, doc):
         self.clear()
@@ -710,6 +820,7 @@ class MainWindow(QMainWindow):
 
         self.home = DocViewer()            # หน้าว่าง (ตอนไม่มีไฟล์เปิดอยู่)
         self.home_thumbs = ThumbList()
+        self.home_thumbs.files_dropped.connect(lambda files, at: [self.load(f) for f in files])
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True); self.tabs.setMovable(True); self.tabs.setDocumentMode(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
@@ -771,6 +882,8 @@ class MainWindow(QMainWindow):
         v.request_action.connect(self._on_page_action)
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.reordered.connect(self.reorder_pages)
+        th.files_dropped.connect(lambda files, at: self._merge(files, at=at))
+        th.rotate_page.connect(self._rotate_from_thumb)
         th.customContextMenuRequested.connect(self._thumb_menu)
         self.thumb_stack.addWidget(th)
         v.mode = self.mode
@@ -1402,11 +1515,19 @@ class MainWindow(QMainWindow):
         return sel if sel else [self.viewer.current]
 
     def rotate(self, deg):
-        pages = self._target_pages()
+        self._rotate_pages(self._target_pages(), deg)
+
+    def _rotate_pages(self, pages, deg):
         self._snapshot()
         for i in pages:
             self.doc[i].set_rotation((self.doc[i].rotation + deg) % 360)
-        self._changed(f"หมุน{'ขวา' if deg > 0 else 'ซ้าย'} หน้า {self._fmt(pages)}")
+        self._changed(f"หมุน{'ขวา' if deg > 0 else 'ซ้าย'} หน้า {self._fmt(pages)}", rebuild=False, pages=pages)
+        self.viewer.relayout()   # ขนาดหน้าเปลี่ยน (แนวตั้ง/แนวนอน) — ภาพย่อและที่เลือกไว้คงอยู่
+
+    def _rotate_from_thumb(self, row, deg):
+        """ปุ่มหมุนบนภาพย่อ: ถ้าหน้านั้นอยู่ในกลุ่มที่เลือกไว้ หมุนทั้งกลุ่ม ไม่งั้นหมุนหน้าเดียว."""
+        sel = self.thumbs.selected_pages()
+        self._rotate_pages(sel if row in sel else [row], deg)
 
     def delete_pages(self):
         pages = self._target_pages()

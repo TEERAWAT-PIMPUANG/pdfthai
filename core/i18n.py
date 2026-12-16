@@ -355,7 +355,11 @@ EN: dict[str, str] = {
     "หน้า {}: OCR ล้มเหลว ({}) — คงหน้าเดิมไว้": "Page {}: OCR failed ({}) — page kept as is", "เสร็จ": "Done",
     "ฝังใน MuPDF (สำรอง)": "built into MuPDF (fallback)",
     "ลายน้ำ": "Watermark", "รหัสผ่าน/สิทธิ์": "Password / permissions", "หัว-ท้ายกระดาษ / เลขหน้า": "Header and footer / page numbers",
-    "แยกหน้าที่เลือก": "Extract selected pages", "{}: {} หน้า": "{}: {} pages",
+    "แยกหน้าที่เลือก": "Extract selected pages",
+    "ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\nลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า":
+        "Drop PDF/image files here = combine into one file (inserted where you drop)\n"
+        "Drag thumbnails = reorder pages • ⟲ ⟳ buttons on a thumbnail = rotate • right-click = page menu",
+    "แทรกที่นี่ (ก่อนหน้า {})": "Insert here (before page {})", "ต่อท้ายไฟล์": "Append to end", "{}: {} หน้า": "{}: {} pages",
     "ข้ามไฟล์ {}: เปิดไม่ได้ ({})": "Skipped {}: cannot open ({})",
 }
 
