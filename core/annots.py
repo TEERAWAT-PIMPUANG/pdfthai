@@ -10,6 +10,7 @@ import pymupdf
 
 # คอมเมนต์ที่ลากย้ายได้ (ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้ ผูกกับข้อความ — ไม่ย้าย)
 MOVABLE = {"FreeText", "Text", "Square", "Circle", "Ink", "Line", "Polygon", "PolyLine", "Stamp", "Caret"}
+MARKUP = {"Highlight", "Underline", "StrikeOut", "Squiggly"}   # เลือก/ลบได้ด้วยเครื่องมือ 'ชี้' (ย้ายไม่ได้)
 
 
 def _rc_xml(text: str) -> str:
@@ -64,6 +65,15 @@ class AnnItem:
     box: pymupdf.Rect              # ส่วนที่คลิก/ลากได้ (กล่องข้อความ ไม่รวมเส้นชี้)
     tip: pymupdf.Point | None = None   # ปลายเส้นชี้ (ชี้ไปที่ข้อความ)
     content: str = ""
+    parts: list | None = None          # ไฮไลต์/ขีดฆ่า: กรอบแต่ละบรรทัด (ใช้คลิกให้ตรงข้อความ)
+
+    @property
+    def movable(self) -> bool:
+        return self.kind in MOVABLE
+
+    def hit(self, pt, pad: float = 2) -> bool:
+        rs = self.parts or [self.box if self.box.width >= 8 and self.box.height >= 8 else self.box + (-4, -4, 4, 4)]
+        return any((r + (-pad, -pad, pad, pad)).contains(pt) for r in rs)
 
 
 def _num_array(doc, xref, key):
@@ -96,14 +106,47 @@ def annot_items(page) -> list[AnnItem]:
     out = []
     for a in page.annots() or []:
         t = a.type[1]
-        if t not in MOVABLE:
+        if t not in MOVABLE and t not in MARKUP:
             continue
+        parts = None
         if t == "FreeText":
             box, tip = freetext_geometry(page, a)
         else:
             box, tip = pymupdf.Rect(a.rect), None
-        out.append(AnnItem(a.xref, t, box, tip, (a.info.get("content") or "")))
+        if t in MARKUP:
+            v = a.vertices or []
+            parts = [pymupdf.Quad(*v[i:i + 4]).rect for i in range(0, len(v) - 3, 4)] or None
+        out.append(AnnItem(a.xref, t, box, tip, (a.info.get("content") or ""), parts))
     return out
+
+
+def group_of(page, xref: int) -> list[int]:
+    """คอมเมนต์ที่ผูกกันเป็นชุด (ขีดฆ่า + กล่องข้อความ): ลบ/เลือกพร้อมกัน."""
+    doc = page.parent
+    out = {xref}
+    for a in page.annots() or []:
+        irt = doc.xref_get_key(a.xref, "IRT")
+        rt = doc.xref_get_key(a.xref, "RT")
+        if irt[0] == "xref" and rt[1] == "/Group":
+            parent = int(irt[1].split()[0])
+            if parent == xref or a.xref == xref:
+                out |= {parent, a.xref}
+    return sorted(out)
+
+
+def link_group(doc, child_xref: int, parent_xref: int):
+    doc.xref_set_key(child_xref, "IRT", f"{parent_xref} 0 R")
+    doc.xref_set_key(child_xref, "RT", "/Group")
+
+
+def delete_group(page, xref: int) -> int:
+    xs = group_of(page, xref)
+    n = 0
+    for x in xs:   # MuPDF ลบอันที่ตอบกลับ (IRT) ไปด้วยเอง: หาใหม่ทุกรอบ
+        a = next((k for k in page.annots() or [] if k.xref == x), None)
+        if a is not None:
+            page.delete_annot(a); n += 1
+    return n
 
 
 def border_rgb(doc, a, default=(0, 0, 0)):
@@ -152,8 +195,12 @@ def move_annot(page, xref: int, dx: float, dy: float, text: str | None = None,
         title = a.info.get("title") or None
         border = border_rgb(page.parent, a)
         callout = (tip, _clamp(tip, box)) if tip is not None and not box.contains(tip) else None
+        irt, rt = page.parent.xref_get_key(a.xref, "IRT"), page.parent.xref_get_key(a.xref, "RT")
         page.delete_annot(a)
-        return add_freetext(page, box, txt, border, callout, title=title).xref
+        new = add_freetext(page, box, txt, border, callout, title=title).xref
+        if irt[0] == "xref" and rt[1] == "/Group":   # คงการผูกกับขีดฆ่าไว้
+            link_group(page.parent, new, int(irt[1].split()[0]))
+        return new
     if t in ("Line", "Ink"):   # ไม่มี Rect ให้ตั้ง: สร้างใหม่ตรงตำแหน่งใหม่
         info, colors, border, op = dict(a.info), dict(a.colors), dict(a.border), a.opacity
         if t == "Line":

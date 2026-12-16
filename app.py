@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from core.ocr import ocr_document
 from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
 from core.inlineedit import InlineTextEditor
-from core.annots import add_freetext, annot_items, free_spot, move_annot, set_freetext
+from core.annots import add_freetext, annot_items, delete_group, free_spot, group_of, link_group, move_annot, set_freetext
 from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, range_sel, sel_text, word_sel
 from core.objects import delete_object, fit_rect, image_objects, object_at, paste_image, place_object, render_object
 from core import i18n
@@ -60,6 +60,7 @@ ANN_TYPES = {"Highlight": "ไฮไลต์", "Underline": "ขีดเส้
              "Stamp": "ตรา", "FileAttachment": "ไฟล์แนบ", "Caret": "แทรกข้อความ", "Sound": "เสียง"}        # กรอบผลค้นหา: น้ำเงิน
 SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
 MODES = {
+    "pointer": "ชี้ — คลิกที่ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้/คอมเมนต์/โน้ต เพื่อเลือก แล้วกด Delete = ลบ (กล่องข้อความลากย้ายได้, คลิกขวา = เมนู)",
     "area": "เลือกพื้นที่ — ลากกรอบคลุมส่วนที่ต้องการ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก)",
     "select": "เลือกข้อความ — ลากคลุมข้อความ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก, ดับเบิลคลิก = เลือกคำ)",
     "edittext": "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
@@ -99,6 +100,12 @@ QStatusBar { background:#ffffff; border-top:1px solid #d3d7de; }
 QListWidget { background:#ffffff; border:1px solid #d3d7de; }
 QLineEdit, QComboBox, QSpinBox { border:1px solid #c3c8d0; border-radius:4px; padding:2px 5px; background:#ffffff; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border:2px solid #1f3f99; }
+QMenu { background:#ffffff; color:#1f2328; border:1px solid #9aa1ab; padding:3px; }
+QMenu::item { padding:5px 26px 5px 22px; border:1px solid transparent; color:#1f2328; background:transparent; }
+QMenu::item:selected { background:#dce7ff; border:1px solid #1f3f99; color:#000000; }
+QMenu::item:disabled { color:#9aa0a6; }
+QMenu::separator { height:1px; background:#d3d7de; margin:4px 8px; }
+QMenu::right-arrow { width:8px; height:8px; }
 """
 
 
@@ -179,16 +186,19 @@ class PageWidget(QLabel):
         if e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
         self.setFocus()
-        if mode in ("select", "area"):   # คลิกบนคอมเมนต์ (กล่องข้อความ/โน้ต/รูปวาด) = เลือก แล้วลากย้ายได้
+        if mode in ("select", "area", "pointer"):   # คลิกบนคอมเมนต์ = เลือก (กล่องข้อความ/โน้ต/รูปวาด ลากย้ายได้)
             it = self.viewer.annot_at(self.index, self.to_pdf(e.position().toPoint()))
             if it is not None:
                 self.viewer.clear_sel()
                 self.viewer.select_ann(self.index, it.xref)
-                r = self.disp_rect(it.box)
-                self.ann_drag = {"item": it, "start": e.position(), "orig": r, "cur": QRectF(r),
-                                 "pix": self.pixmap().copy(r.toAlignedRect()) if self.pixmap() else None}
+                if it.movable:
+                    r = self.disp_rect(it.box)
+                    self.ann_drag = {"item": it, "start": e.position(), "orig": r, "cur": QRectF(r),
+                                     "pix": self.pixmap().copy(r.toAlignedRect()) if self.pixmap() else None}
                 return
             self.viewer.select_ann(None)
+            if mode == "pointer":
+                return
         if mode in ("select", "area") or mode in TEXT_MARK_MODES:
             self.viewer.clear_sel()
             pt = self.to_pdf(e.position().toPoint())
@@ -237,10 +247,14 @@ class PageWidget(QLabel):
             d["cur"] = d["orig"].translated(e.position().x() - d["start"].x(), e.position().y() - d["start"].y())
             self.update()
             return
-        if mode in ("select", "area") and self.drag_start is None and self.text_anchor is None \
-                and self.viewer.annot_at(self.index, pt) is not None:
-            self.setCursor(Qt.SizeAllCursor)
-            return
+        if mode in ("select", "area", "pointer") and self.drag_start is None and self.text_anchor is None:
+            it = self.viewer.annot_at(self.index, pt)
+            if it is not None:
+                self.setCursor(Qt.SizeAllCursor if it.movable else Qt.PointingHandCursor)
+                return
+            if mode == "pointer":
+                self.setCursor(Qt.ArrowCursor)
+                return
         if self.text_anchor is not None:
             b = caret_at(self.viewer.ptext(self.index), pt)
             if b is not None:
@@ -387,12 +401,14 @@ class PageWidget(QLabel):
 
     def mouseDoubleClickEvent(self, e):
         """ดับเบิลคลิกรูปในโหมดแก้ไข = แปลงตัวอักษรในรูปเป็นข้อความ, โหมดเลือกข้อความ = เลือกคำ."""
-        if self.viewer.mode in ("select", "area") and e.button() == Qt.LeftButton:
+        if self.viewer.mode in ("select", "area", "pointer") and e.button() == Qt.LeftButton:
             it = self.viewer.annot_at(self.index, self.to_pdf(e.position().toPoint()))
             if it is not None:
                 self.ann_drag = None
                 if it.kind in ("FreeText", "Text"):
                     self.viewer.request_action.emit("annotedit", self.index, (it, None, None))
+                return
+            if self.viewer.mode == "pointer":
                 return
             idx = word_sel(self.viewer.ptext(self.index), self.to_pdf(e.position().toPoint()))
             self.text_anchor = None
@@ -411,16 +427,22 @@ class PageWidget(QLabel):
 
     def contextMenuEvent(self, e):
         """คลิกขวาในโหมดแก้ไข = เมนูเครื่องมือ: รูป (แม้มีข้อความทับ), ข้อความ, วางรูป."""
-        if self.viewer.mode in ("select", "area") and not self.viewer.inline_active():
+        if self.viewer.mode in ("select", "area", "pointer") and not self.viewer.inline_active():
             m = QMenu(self)
             it = self.viewer.annot_at(self.index, self.to_pdf(e.pos()))
             if it is not None:
                 self.viewer.select_ann(self.index, it.xref)
-                emit = lambda mode: self.viewer.request_action.emit(mode, self.index, (it, None, None))
+                emit = lambda mode, arg=None: self.viewer.request_action.emit(mode, self.index, (it, arg, None))
                 if it.kind in ("FreeText", "Text"):
                     m.addAction("แก้ข้อความคอมเมนต์ (ดับเบิลคลิก)", lambda: emit("annotedit"))
-                m.addAction("ลบคอมเมนต์ (Delete)", lambda: emit("annotdelete"))
+                if it.kind == "Highlight":
+                    sub = m.addMenu("เปลี่ยนสีไฮไลต์")
+                    for name, rgb in HL_COLORS:
+                        sub.addAction(name, lambda n=name, c=rgb: emit("annotcolor", (n, c)))
+                m.addAction(f"ลบ{ANN_TYPES.get(it.kind, it.kind)}นี้ (Delete)", lambda: emit("annotdelete"))
                 m.exec(e.globalPos())
+                return
+            if self.viewer.mode == "pointer":
                 return
             sel = self.viewer.sel
             if sel and sel["page"] == self.index:
@@ -467,14 +489,14 @@ class PageWidget(QLabel):
     def keyPressEvent(self, e):
         sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
         k, ctrl = e.key(), bool(e.modifiers() & Qt.ControlModifier)
-        if self.viewer.mode in ("select", "area"):
+        if self.viewer.mode in ("select", "area", "pointer"):
             it = self.viewer.selected_ann(self.index)
             if it is not None:
                 if k in (Qt.Key_Delete, Qt.Key_Backspace):
                     self.viewer.request_action.emit("annotdelete", self.index, (it, None, None)); e.accept(); return
                 if k == Qt.Key_Escape:
                     self.viewer.select_ann(None); e.accept(); return
-                if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+                if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down) and it.movable:
                     step = 10 if e.modifiers() & Qt.ShiftModifier else 1
                     dx = {Qt.Key_Left: -step, Qt.Key_Right: step}.get(k, 0)
                     dy = {Qt.Key_Up: -step, Qt.Key_Down: step}.get(k, 0)
@@ -571,12 +593,17 @@ class PageWidget(QLabel):
                 if d["pix"] is not None:
                     p.setOpacity(0.85); p.drawPixmap(r, d["pix"], QRectF(d["pix"].rect())); p.setOpacity(1)
             p.setPen(QPen(HIT_PEN, 2, Qt.DashLine)); p.setBrush(Qt.NoBrush)
-            p.drawRect(r.adjusted(-2, -2, 2, 2))
+            for pr in (it.parts or []):   # ไฮไลต์/ขีดฆ่า: กรอบทุกบรรทัด
+                p.drawRect(self.disp_rect(pr).adjusted(-2, -2, 2, 2))
+            if not it.parts:
+                p.drawRect(r.adjusted(-2, -2, 2, 2))
             f = p.font(); f.setPointSizeF(8); p.setFont(f)
-            tip = "ลากเพื่อย้าย • Delete = ลบ"
+            tip = "Delete = ลบ"
+            if it.movable:
+                tip = "ลากเพื่อย้าย • Delete = ลบ"
             if it.kind in ("FreeText", "Text"):
                 tip = "ลากเพื่อย้าย • ดับเบิลคลิก = แก้ข้อความ • Delete = ลบ"
-            self._tag(p, r.adjusted(-2, -2, 2, 2), f"คอมเมนต์ที่เลือก — {tip}")
+            self._tag(p, r.adjusted(-2, -2, 2, 2), f"เลือกแล้ว: {ANN_TYPES.get(it.kind, it.kind)} — {tip}")
         sel = self.viewer.sel
         if sel and sel["page"] == self.index:
             if sel["area"] is not None:   # พื้นที่ที่เลือก: คลุมเทาเข้ม + เส้นประ + ป้ายข้อความ
@@ -837,9 +864,11 @@ class DocViewer(QScrollArea):
         return self._annots[index]
 
     def annot_at(self, index: int, pt):
-        for it in reversed(self.annots_on(index)):   # อันบนสุดก่อน
-            r = it.box if it.box.width >= 8 and it.box.height >= 8 else it.box + (-4, -4, 4, 4)
-            if r.contains(pt):
+        """คอมเมนต์ใต้เมาส์ (อันบนสุดก่อน). ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้ เลือกได้เฉพาะเครื่องมือ 'ชี้'
+        (โหมดอื่นคลิกตรงนั้นแล้วต้องเลือกข้อความได้ตามปกติ)."""
+        markup = self.mode == "pointer"
+        for it in reversed(self.annots_on(index)):
+            if (it.movable or markup) and it.hit(pt):
                 return it
         return None
 
@@ -1533,7 +1562,7 @@ class MainWindow(QMainWindow):
         self.mode_group = QActionGroup(self)
         self.mode_actions = {}
         for key, (label, glyph, sc) in {
-            "area": ("เลือกพื้นที่", "⬚", "M"), "select": ("เลือกข้อความ", "Ɪ", "V"),
+            "pointer": ("ชี้", "➚", "Shift+V"), "area": ("เลือกพื้นที่", "⬚", "M"), "select": ("เลือกข้อความ", "Ɪ", "V"),
             "edittext": ("แก้ข้อความ", "✐", "E"), "highlight": ("ไฮไลต์", "▤", "H"), "comment": ("คอมเมนต์", "❝", "C"),
             "note": ("โน้ต", "✎", "N"), "textbox": ("เพิ่มข้อความ", "T", "T"),
             "underline": ("ขีดเส้นใต้", "U̲", "U"), "strike": ("ขีดฆ่า", "S̶", "K"), "arrow": ("ลูกศร", "↗", "A"),
@@ -1649,7 +1678,7 @@ class MainWindow(QMainWindow):
         self.rot_btn = split(self.a_rot_r, self.rot_menu)
         ma = self.mode_actions
         for a in (self.a_open, self.a_save, self.a_print, None, self.a_undo, self.a_redo, None,
-                  ma["area"], ma["select"], ma["edittext"], ma["textbox"], None,
+                  ma["pointer"], ma["area"], ma["select"], ma["edittext"], ma["textbox"], None,
                   self.hl_btn, ma["underline"], ma["strike"], ma["comment"], ma["note"], self.draw_btn, None,
                   self.a_stamp, self.rot_btn, self.a_merge):
             if a is None:
@@ -1685,7 +1714,7 @@ class MainWindow(QMainWindow):
     def _build_tools_panel(self):
         panel = QWidget(); v = QVBoxLayout(panel); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(4)
         groups = [
-            ("เลือกและแก้ไข", [self.mode_actions[k] for k in ("area", "select", "edittext", "textbox")]
+            ("เลือกและแก้ไข", [self.mode_actions[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
              + [self.a_undo, self.a_redo, self.a_history]),
             ("คอมเมนต์", [self.mode_actions[k] for k in COMMENT_MODES] + [self.a_comments]),
             ("ไฟล์", [self.a_open, self.a_saveas, self.a_print, self.a_merge, self.a_img2pdf]),
@@ -1805,7 +1834,9 @@ class MainWindow(QMainWindow):
             self.mode_group.setExclusive(True)
         if key not in ("select", "area"):
             self.viewer.clear_sel()
-        cur = Qt.CrossCursor if key == "area" else Qt.IBeamCursor if key == "select" or key in TEXT_MARK_MODES else Qt.CrossCursor
+        if key not in ("select", "area", "pointer"):
+            self.viewer.select_ann(None)
+        cur = Qt.ArrowCursor if key == "pointer" else Qt.CrossCursor if key == "area" else Qt.IBeamCursor if key == "select" or key in TEXT_MARK_MODES else Qt.CrossCursor
         for w in self.viewer.pages:
             w.setCursor(cur)
         self._update_ui()
@@ -2088,7 +2119,9 @@ class MainWindow(QMainWindow):
             return
         self._snapshot()
         kind = ANN_TYPES.get(a.type[1], a.type[1])
-        page.delete_annot(a)
+        x = a.xref
+        del a
+        delete_group(page, x)
         self.viewer.hits = []
         self._changed(f"ลบคอมเมนต์ ({kind}) หน้า {page.number + 1}", rebuild=False, pages=[page.number])
 
@@ -2766,14 +2799,27 @@ class MainWindow(QMainWindow):
             return
         if mode == "annotdelete":
             page = self.doc[index]
+            xs = group_of(page, it.xref)
+            kinds = [ANN_TYPES.get(a.type[1], a.type[1]) for a in page.annots() or [] if a.xref in xs]
+            if not kinds:
+                return
+            self._snapshot()
+            delete_group(page, it.xref)   # ขีดฆ่า + กล่องข้อความที่ผูกกัน ลบพร้อมกัน
+            del page
+            self.viewer.select_ann(None)
+            return self._changed(f"ลบคอมเมนต์ ({' + '.join(kinds)}) หน้า {index + 1}", rebuild=False, pages=[index])
+        if mode == "annotcolor":
+            name, rgb = dx
+            page = self.doc[index]
             a = next((x for x in page.annots() or [] if x.xref == it.xref), None)
             if a is None:
                 return
             self._snapshot()
-            page.delete_annot(a)
+            a.set_colors(stroke=rgb); a.update()
             del a, page
-            self.viewer.select_ann(None)
-            return self._changed(f"ลบคอมเมนต์ ({kind}) หน้า {index + 1}", rebuild=False, pages=[index])
+            self._changed(f"เปลี่ยนสีไฮไลต์เป็น{name} หน้า {index + 1}", rebuild=False, pages=[index])
+            self.viewer.select_ann(index, it.xref)
+            return
         if mode == "annotedit":   # พิมพ์แก้บนหน้า ตรงกล่องเดิม
             viewer, st = self.viewer, self.cur
             pw = viewer.pages[index]
@@ -2830,7 +2876,10 @@ class MainWindow(QMainWindow):
                 callout = (pymupdf.Point(bx, sb.y1), pymupdf.Point(bx, rect.y0))
             elif rect.y1 <= sb.y0:
                 callout = (pymupdf.Point(bx, sb.y0), pymupdf.Point(bx, rect.y1))
-        add_freetext(page, rect, typed, self.ann_color, callout)
+        ft = add_freetext(page, rect, typed, self.ann_color, callout)
+        if strike_xref:   # ผูกเป็นชุดเดียวกัน: ลบขีดฆ่าแล้วกล่องข้อความหายไปด้วย
+            link_group(page.parent, ft.xref, strike_xref)
+        del ft
         if strike_xref:
             s = next((x for x in page.annots() or [] if x.xref == strike_xref), None)
             if s is not None:

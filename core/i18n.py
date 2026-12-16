@@ -441,6 +441,33 @@ EN: dict[str, str] = {
     "ขั้นที่เก่ากว่านี้ถูกล้างแล้ว (เก็บย้อนหลังได้ {} ขั้น)": "Older steps were cleared (up to {} steps are kept)",
     "เปิดไฟล์": "Opened file", "เปิดไฟล์ {}": "Opened {}", "สร้าง PDF จากรูป {} หน้า": "Created PDF from {} images",
     "เครื่องมือ": "Tools",
+    # ---- เครื่องมือชี้ / ลบคอมเมนต์ / ไอคอน / เปิดไฟล์ PDF (v0.6.22)
+    "ชี้": "Pointer",
+    "ชี้ — คลิกที่ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้/คอมเมนต์/โน้ต เพื่อเลือก แล้วกด Delete = ลบ (กล่องข้อความลากย้ายได้, คลิกขวา = เมนู)":
+        "Pointer — click a highlight/strikethrough/underline/comment/note to select it, then Delete = remove (text boxes can be dragged, right-click = menu)",
+    "Delete = ลบ": "Delete = remove", "ลากเพื่อย้าย • Delete = ลบ": "Drag to move • Delete = remove",
+    "ลากเพื่อย้าย • ดับเบิลคลิก = แก้ข้อความ • Delete = ลบ": "Drag to move • Double-click = edit text • Delete = remove",
+    "เลือกแล้ว: {} — {}": "Selected: {} — {}", "ลบ{}นี้ (Delete)": "Remove this {} (Delete)",
+    "เปลี่ยนสีไฮไลต์": "Change highlight color", "เปลี่ยนสีไฮไลต์เป็น{} หน้า {}": "Changed highlight to {}, page {}",
+    "แก้ข้อความคอมเมนต์ (ดับเบิลคลิก)": "Edit comment text (double-click)",
+    "แก้คอมเมนต์ — พิมพ์แล้วกด ตกลง (Ctrl+Enter)": "Edit comment — type, then press OK (Ctrl+Enter)",
+    "แก้คอมเมนต์ หน้า {}: \"{}\"": "Edited comment, page {}: \"{}\"",
+    "ข้อความว่าง — ถ้าจะลบคอมเมนต์ ให้เลือกแล้วกด Delete": "Empty text — to remove the comment, select it and press Delete",
+    "ย้ายคอมเมนต์ ({}) หน้า {}": "Moved comment ({}), page {}", "ย้ายคอมเมนต์ไม่สำเร็จ: {}": "Could not move comment: {}",
+    "ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…": "Set as default PDF app…",
+    "ให้ไฟล์ PDF ในเครื่องแสดงไอคอน PDFThai และดับเบิลคลิกแล้วเปิดด้วย PDFThai":
+        "Show the PDFThai icon on PDF files and open them with PDFThai on double-click",
+    "ใช้ได้เฉพาะ PDFThai.exe บน Windows": "Only available in PDFThai.exe on Windows",
+    "ลงทะเบียนโปรแกรมเปิด PDF ไม่สำเร็จ: {}": "Could not register as PDF app: {}",
+    "ลงทะเบียนไม่สำเร็จ (เครื่ององค์กรอาจล็อกไว้):\n{}": "Registration failed (company PC may be locked down):\n{}",
+    "ลงทะเบียน PDFThai เป็นตัวเลือกเปิดไฟล์ PDF แล้ว (คลิกขวาไฟล์ → Open with → PDFThai)":
+        "PDFThai registered as a PDF app (right-click a file → Open with → PDFThai)",
+    "PDFThai เป็นโปรแกรมเปิดไฟล์ PDF อยู่แล้ว": "PDFThai is already the default PDF app",
+    "ย้ายโฟลเดอร์โปรแกรมแล้ว — อัปเดตการเปิดไฟล์ PDF ให้ชี้ที่ใหม่": "Program folder moved — PDF file association updated",
+    "Windows ไม่ให้โปรแกรมตั้งตัวเองเป็นโปรแกรมหลัก — ต้องกดเลือกเองครั้งเดียว:\n\n1. หน้า Settings จะเปิดขึ้นมา\n2. ที่ .pdf กดแล้วเลือก PDFThai\n\nเสร็จแล้วไฟล์ PDF ทุกไฟล์จะเป็นไอคอน PDFThai และดับเบิลคลิกจะเปิดเป็นแท็บในโปรแกรมนี้\n(ถ้าองค์กรล็อกโปรแกรมเปิด PDF ไว้ จะเปลี่ยนไม่ได้ — ใช้ คลิกขวา → Open with → PDFThai แทน)": "Windows does not let programs make themselves the default — you choose it once:\n\n"
+        "1. The Settings page will open\n2. Click .pdf and choose PDFThai\n\n"
+        "Afterwards every PDF file shows the PDFThai icon and double-click opens it as a tab here\n"
+        "(If your company locks the PDF app, this cannot be changed — use right-click → Open with → PDFThai instead)",
 }
 
 _templates: list = []
@@ -493,7 +520,7 @@ def tr(s, _depth: int = 0):
     m = _TAG.match(s)
     if m and (m.group(1) in EN or m.group(3)):
         return tr(m.group(1), _depth + 1) + m.group(2) + tr(m.group(3), _depth + 1)
-    for sep in ("\n", " • ", "  •  ", " | "):
+    for sep in ("\n", " • ", "  •  ", " | ", " + "):
         if sep in s:
             return sep.join(tr(p, _depth + 1) for p in s.split(sep))
     return s
