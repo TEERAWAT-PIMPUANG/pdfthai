@@ -30,6 +30,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      - name: Set version
+        shell: pwsh
+        run: |
+          $v = "0.5.${{ github.run_number }}"
+          "VERSION = `"$v`"" | Out-File -Encoding ascii core\_version.py
+          "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          git log -1 --pretty=%B | Out-File -Encoding utf8 notes.txt
+
       - name: Build exe
         run: >
           pyinstaller --noconfirm --clean --windowed --name PDFThai
@@ -55,6 +63,10 @@ jobs:
           Remove-Item dist\PDFThai\selftest.txt
           if ($p.ExitCode -ne 0) { throw "self-test failed" }
 
+      - name: Test updater (range download + apply script)
+        shell: pwsh
+        run: python tests\ci_update_check.py dist\PDFThai
+
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path dist\PDFThai -DestinationPath PDFThai-windows.zip
@@ -62,9 +74,7 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.${{ github.run_number }}
-          name: PDFThai v0.4.${{ github.run_number }}
+          tag_name: v${{ env.APP_VERSION }}
+          name: PDFThai v${{ env.APP_VERSION }}
           files: PDFThai-windows.zip
-          body: |
-            ดาวน์โหลด PDFThai-windows.zip -> แตกไฟล์ -> เปิด PDFThai\PDFThai.exe (ไม่ต้องติดตั้ง)
-            ผ่านการทดสอบอัตโนมัติ: ซ่อมไฟล์เสีย + OCR ไทย บน Windows
+          body_path: notes.txt

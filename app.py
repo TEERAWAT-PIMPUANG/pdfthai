@@ -28,7 +28,7 @@ from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core.repair import open_pdf, save_clean
 
 APP_NAME = "PDFThai"
-VERSION = "0.4"
+from core._version import VERSION
 # สถานะบอกด้วยข้อความเสมอ (ไม่ใช้สีอย่างเดียว)
 TAG_OK, TAG_WARN, TAG_ERR, TAG_INFO = "[สำเร็จ]", "[เตือน]", "[ผิดพลาด]", "[ข้อมูล]"
 HIT_PEN = QColor(0, 90, 255)        # กรอบผลค้นหา: น้ำเงิน
@@ -340,6 +340,37 @@ class ThumbList(QListWidget):
         return sorted(it.data(Qt.UserRole) for it in self.selectedItems())
 
 
+# ---------------------------------------------------------------- updater
+class UpdateCheck(QThread):
+    found = Signal(object)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            from core.updater import latest_release
+            self.found.emit(latest_release())
+        except Exception as e:
+            self.failed.emit(str(e))
+
+
+class UpdateDownload(QThread):
+    progressed = Signal(str, int, int)
+    done = Signal(int, int)
+    failed = Signal(str)
+
+    def __init__(self, rel):
+        super().__init__()
+        self.rel, self.cancel = rel, False
+
+    def run(self):
+        try:
+            from core.updater import download_update
+            n, b = download_update(self.rel, lambda m, d, t: (self.progressed.emit(m, d, t), not self.cancel)[1])
+            self.done.emit(n, b)
+        except Exception as e:
+            self.failed.emit(str(e))
+
+
 # ---------------------------------------------------------------- main window
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -379,7 +410,9 @@ class MainWindow(QMainWindow):
         self._build_tools_panel()
         self._build_statusbar()
         self._report_engines()
+        self._build_update_bar()
         self._update_ui()
+        QTimer.singleShot(2500, lambda: self.check_update(manual=False))
 
     # ------------------------------------------------------------ actions
     def _act(self, text, slot, shortcut=None, icon=None, tip=None, checkable=False):
@@ -467,6 +500,8 @@ class MainWindow(QMainWindow):
         for a in (self.a_ocr, self.a_compress, self.a_repair):
             m.addAction(a)
         m = mb.addMenu("ช่วยเหลือ")
+        m.addAction(self._act("ตรวจสอบอัปเดต…", lambda: self.check_update(manual=True)))
+        m.addSeparator()
         m.addAction(self._act("เกี่ยวกับ", lambda: QMessageBox.about(
             self, APP_NAME, f"{APP_NAME} v{VERSION}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\n"
             "ใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)")))
@@ -729,7 +764,12 @@ class MainWindow(QMainWindow):
         return r == QMessageBox.Discard
 
     def closeEvent(self, e):
-        e.accept() if self._confirm_discard() else e.ignore()
+        if not self._confirm_discard():
+            e.ignore(); return
+        e.accept()
+        if getattr(self, "_install_on_exit", False):
+            from core.updater import apply_and_restart
+            apply_and_restart(restart=False)
 
     def show_props(self):
         m = self.doc.metadata or {}
@@ -951,6 +991,109 @@ class MainWindow(QMainWindow):
             self.viewer.goto(nxt[0])
         self.viewer.rerender([])
 
+    # ------------------------------------------------------------ update
+    def _build_update_bar(self):
+        bar = QToolBar("อัปเดต"); bar.setMovable(False)
+        self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
+        bar.setStyleSheet("QToolBar{background:#e8f0ff; border-bottom:1px solid #9bb5e0;}")
+        self.upd_label = QLabel(""); self.upd_label.setStyleSheet("padding:4px 8px;")
+        bar.addWidget(self.upd_label)
+        b1 = QPushButton("อัปเดตเลย"); b1.clicked.connect(self.start_update)
+        b2 = QPushButton("ดูว่ามีอะไรใหม่"); b2.clicked.connect(self._show_notes)
+        b3 = QPushButton("ไว้ทีหลัง"); b3.clicked.connect(lambda: bar.hide())
+        for b in (b1, b2, b3):
+            bar.addWidget(b)
+        bar.hide()
+        self.upd_bar, self.upd_rel = bar, None
+
+    def check_update(self, manual: bool):
+        if "--updated" in sys.argv and not manual:
+            sys.argv.remove("--updated")
+            self.log(TAG_OK, f"อัปเดตเป็น v{VERSION} เรียบร้อย")
+            self.state_label.setText(f"[สำเร็จ] อัปเดตเป็น v{VERSION} แล้ว")
+        self._upd_manual = manual
+        self._upd_thread = UpdateCheck()
+        self._upd_thread.found.connect(self._on_update_found)
+        self._upd_thread.failed.connect(lambda e: self._on_update_error(e))
+        self._upd_thread.start()
+
+    def _on_update_error(self, e):
+        self.log(TAG_WARN if self._upd_manual else TAG_INFO, f"ตรวจสอบอัปเดตไม่ได้: {e}")
+        if self._upd_manual:
+            QMessageBox.warning(self, APP_NAME, f"ตรวจสอบอัปเดตไม่ได้ (เช็กอินเทอร์เน็ต)\n{e}")
+
+    def _on_update_found(self, rel):
+        from core.updater import parse_version
+        if rel is None or parse_version(rel.version) <= parse_version(VERSION):
+            if self._upd_manual:
+                QMessageBox.information(self, APP_NAME, f"ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{VERSION})")
+            return
+        self.upd_rel = rel
+        self.upd_label.setText(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version}  (ตอนนี้ v{VERSION})")
+        self.upd_bar.show()
+        self.log(TAG_INFO, f"มีเวอร์ชันใหม่ v{rel.version}")
+        if self._upd_manual:
+            self.start_update()
+
+    def _show_notes(self):
+        if self.upd_rel:
+            QMessageBox.information(self, f"มีอะไรใหม่ใน v{self.upd_rel.version}",
+                                    self.upd_rel.notes or "(ไม่มีรายละเอียด)")
+
+    def start_update(self):
+        from core.updater import can_self_update
+        rel = self.upd_rel
+        if not rel:
+            return
+        if not can_self_update():
+            QMessageBox.information(self, APP_NAME, "อัปเดตอัตโนมัติใช้ได้เฉพาะ PDFThai.exe บน Windows\n"
+                                    f"ดาวน์โหลดเองได้ที่:\n{rel.page}")
+            return
+        if QMessageBox.question(self, "อัปเดต", f"อัปเดตเป็น v{rel.version}?\n\n"
+                                "โปรแกรมจะโหลดเฉพาะไฟล์ที่เปลี่ยน แล้วถามก่อนปิดเพื่อติดตั้ง") != QMessageBox.Yes:
+            return
+        self.upd_prog = QProgressDialog("กำลังเตรียม…", "ยกเลิก", 0, 0, self)
+        self.upd_prog.setWindowTitle(f"อัปเดตเป็น v{rel.version}")
+        self.upd_prog.setWindowModality(Qt.WindowModal); self.upd_prog.setMinimumDuration(0)
+        self.upd_prog.setMinimumWidth(460)
+        self._dl = UpdateDownload(rel)
+        self.upd_prog.canceled.connect(lambda: setattr(self._dl, "cancel", True))
+
+        def prog(msg, d, t):
+            if t:
+                self.upd_prog.setMaximum(1000); self.upd_prog.setValue(int(d / t * 1000))
+                msg += f"\n{d / 2**20:.1f} / {t / 2**20:.1f} MB"
+            else:
+                self.upd_prog.setMaximum(0)
+            self.upd_prog.setLabelText(msg)
+        self._dl.progressed.connect(prog)
+        self._dl.done.connect(self._update_downloaded)
+        self._dl.failed.connect(self._update_failed)
+        self._dl.start()
+
+    def _update_failed(self, e):
+        self.upd_prog.close()
+        self.log(TAG_ERR, f"อัปเดตไม่สำเร็จ: {e}")
+        if "ยกเลิก" not in e:
+            QMessageBox.warning(self, APP_NAME, f"อัปเดตไม่สำเร็จ:\n{e}\n\nดาวน์โหลดเองได้ที่:\n{self.upd_rel.page}")
+
+    def _update_downloaded(self, n, nbytes):
+        from core.updater import apply_and_restart
+        self.upd_prog.close()
+        self.log(TAG_OK, f"โหลดอัปเดตแล้ว: {n} ไฟล์ ({nbytes / 2**20:.1f} MB)")
+        if QMessageBox.question(self, "ติดตั้งอัปเดต",
+                                f"โหลด v{self.upd_rel.version} เสร็จแล้ว ({n} ไฟล์, {nbytes / 2**20:.1f} MB)\n"
+                                "ปิดโปรแกรมเพื่อติดตั้งและเปิดใหม่เลยไหม?\n\n"
+                                "(ถ้าเลือก No จะติดตั้งให้ตอนปิดโปรแกรมครั้งถัดไป)") == QMessageBox.Yes:
+            if not self._confirm_discard():
+                return
+            self.dirty = False
+            apply_and_restart()
+            QApplication.quit()
+        else:
+            self._install_on_exit = True
+            self.upd_bar.hide()
+
     # ------------------------------------------------------------ print
     def print_doc(self):
         from core.printdialog import PrintDialog
@@ -1071,8 +1214,8 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     w = MainWindow(); w.show()
-    if len(sys.argv) > 1 and not sys.argv[1].startswith("--"):
-        w.load(sys.argv[1])
+    if len(sys.argv) > 1 and not sys.argv[-1].startswith("--"):
+        w.load(sys.argv[-1])
     sys.exit(app.exec())
 
 
