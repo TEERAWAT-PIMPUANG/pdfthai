@@ -50,13 +50,18 @@ class InlineTextEditor(QObject):
         super().__init__(page_widget)
         self.pw, self.ed, self.para, self.zoom = page_widget, editor, para, zoom
         self.original = para.text
-        self.opts = BlockOptions(push=True, fit=False)
+        in_cell = any(l.cell for l in para.lines)   # ช่องตาราง: ย่อให้พอดีช่อง (ดันลงจะทำให้เส้นตารางขาด)
+        self.opts = BlockOptions(push=not in_cell, fit=in_cell)
         self.result: BlockResult | None = None
         self._busy = False
         self.closed = False
         page = editor.doc[para.page_no]
         self.x0, self.right, self.lh = block_geometry(page, para)
         first = para.first
+        self.anchor_r = None     # ชิดขวา (เช่น ตัวเลขในตาราง): กล่องแก้ยึดขอบขวา ขยายไปทางซ้ายได้ถึงเส้น/ช่องข้างเคียง
+        if para.align == "right" and len(para.lines) == 1:
+            lb = max(para.margins[0], first.lim_l + 1.5) if first.lim_l else para.margins[0]
+            self.x0, self.right, self.anchor_r = min(lb, first.bbox.x0), first.bbox.x1, first.bbox.x1
         self.size = first.size
 
         z = zoom
@@ -79,6 +84,9 @@ class InlineTextEditor(QObject):
         self.edit.setLineWrapMode(QTextEdit.FixedPixelWidth)
         self.edit.setLineWrapColumnOrWidth(int((self.right - self.x0) * z / 1.005))  # ตัวจัดหน้าเผื่อ 0.5%
         self.edit.setWordWrapMode(self.edit.wordWrapMode().WrapAtWordBoundaryOrAnywhere)
+        if self.anchor_r is not None:
+            opt = self.edit.document().defaultTextOption(); opt.setAlignment(Qt.AlignRight)
+            self.edit.document().setDefaultTextOption(opt)
         self.edit.document().setDocumentMargin(0)
         c = QColor.fromRgbF(*first.color)
         self.edit.setStyleSheet(f"QTextEdit{{background:white; color:{c.name()}; border:1px dashed #0050ff;}}")
@@ -96,8 +104,8 @@ class InlineTextEditor(QObject):
         b_ok = QPushButton("✓ ตกลง"); b_ok.setToolTip("Ctrl+Enter หรือคลิกที่อื่นบนหน้า"); b_ok.clicked.connect(self.commit)
         b_no = QPushButton("✕ ยกเลิก"); b_no.setToolTip("Esc"); b_no.clicked.connect(self.cancel)
         b_del = QPushButton("ลบย่อหน้า"); b_del.clicked.connect(self._delete)
-        self.ck_push = QCheckBox("ดันเนื้อหาด้านล่างลง"); self.ck_push.setChecked(True)
-        self.ck_fit = QCheckBox("ย่อให้พอดีที่เดิม")
+        self.ck_push = QCheckBox("ดันเนื้อหาด้านล่างลง"); self.ck_push.setChecked(self.opts.push)
+        self.ck_fit = QCheckBox("ย่อให้พอดีที่เดิม"); self.ck_fit.setChecked(self.opts.fit)
         self.ck_push.toggled.connect(self._on_opts); self.ck_fit.toggled.connect(self._on_opts)
         self.font_box = QComboBox()
         self.font_box.setEditable(True)
@@ -159,6 +167,9 @@ class InlineTextEditor(QObject):
         para_w = (self.para.bbox.x1 - self.x0) * z
         ideal = self.edit.document().idealWidth()
         w = int(min(wrap, max(para_w, ideal))) + 8
+        if self.anchor_r is not None:
+            w = int(min(wrap, max(self.para.bbox.width * z, ideal))) + 8
+            x = int(self.anchor_r * z) + 5 - w
         h = int((max(n_lines, 1) * self.lh * self.uk + self.size * self.uk * 0.4) * z) + 6
         doc_h = int(self.edit.document().size().height()) + 6
         self.edit.setGeometry(x, y, w, max(h, doc_h))

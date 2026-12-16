@@ -52,6 +52,9 @@ class LineInfo:
     lead: str = ""          # ช่องว่างนำหน้า (ย่อหน้าบรรทัดแรก) — origin.x คือจุดเริ่มของช่องว่างนี้
     styles: list = field(default_factory=list)   # รูปแบบตัวอักษรทีละตัวของ lead+text: (ฟอนต์, หนา, เอียง, ขนาด, สี)
     trail: bool = False     # มีช่องว่างท้ายบรรทัด (ภาษาไทย: เว้นวรรคก่อนขึ้นบรรทัดใหม่)
+    cell: bool = False      # ช่องตาราง (มีข้อความอื่นในแถวเดียวกัน) — ไม่รวมกับแถวบน
+    lim_l: float = 0.0      # ขอบซ้าย/ขวาที่ห้ามล้ำ (เส้นตาราง/ข้อความข้างเคียง) 0 = ไม่มี
+    lim_r: float = 0.0
 
 
 @dataclass
@@ -63,40 +66,160 @@ class EditResult:
     message: str = ""
 
 
-def lines_on_page(page: pymupdf.Page) -> list[LineInfo]:
+def _page_rules(page: pymupdf.Page) -> tuple[list, list]:
+    """เส้นตาราง/ขอบกล่อง: (แนวนอน [(y, x0, x1)], แนวตั้ง [(x, y0, y1)]) — อ่านทีละเส้นใน path (ตารางทั้งตารางมักเป็น path เดียว)."""
+    hr, vr = [], []
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return hr, vr
+
+    def add_rect(r):
+        if r.width >= 4 and r.height <= 2.5:
+            hr.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
+        elif r.height >= 4 and r.width <= 2.5:
+            vr.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+        elif r.width >= 4 and r.height >= 4:
+            hr.extend([(r.y0, r.x0, r.x1), (r.y1, r.x0, r.x1)])
+            vr.extend([(r.x0, r.y0, r.y1), (r.x1, r.y0, r.y1)])
+
+    for d in drawings:
+        items = d.get("items") or []
+        if not items:
+            add_rect(pymupdf.Rect(d["rect"]))
+            continue
+        for it in items:
+            if it[0] == "l":
+                a, b = it[1], it[2]
+                add_rect(pymupdf.Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
+            elif it[0] == "re":
+                add_rect(pymupdf.Rect(it[1]))
+            elif it[0] == "qu":
+                add_rect(it[1].rect)
+    return hr, vr
+
+
+def _rule_between(vr, x_a: float, x_b: float, y: float) -> bool:
+    return any(x_a - 0.5 <= x <= x_b + 0.5 and y0 - 1 <= y <= y1 + 1 for x, y0, y1 in vr)
+
+
+def _cell_segments(spans: list, vr: list) -> list[list]:
+    """แบ่งบรรทัดเป็นช่องตาราง: ตัดที่เส้นแนวตั้งของตาราง หรือช่องว่างกว้างเกิน 2 เท่าขนาดตัวอักษร (ไม่มีช่องว่างคั่น)."""
+    chars = [(si, c) for si, sp in enumerate(spans) for c in sp.get("chars", [])]
+    if not chars:
+        return [spans]
+    cuts, run_x1, prev = [], None, None
+    for i, (si, c) in enumerate(chars):
+        if not c["c"].strip():
+            continue
+        if run_x1 is not None:
+            size = spans[si]["size"]
+            x0 = c["bbox"][0]
+            y = c["origin"][1] - size * 0.3
+            spaced = any(not chars[k][1]["c"].strip() for k in range(prev + 1, i))
+            gap = x0 - run_x1     # เส้นตารางพาดผ่านกลางคำ (ข้อความล้นช่อง) = ไม่ตัด
+            if (gap > size * 0.15 and _rule_between(vr, run_x1, x0, y)) or (gap > size * 2.0 and not spaced):
+                cuts.append((prev, i))
+                run_x1 = None
+        prev = i
+        run_x1 = max(run_x1 if run_x1 is not None else -1e9, c["bbox"][2])
+    if not cuts:
+        return [spans]
+    bounds, start = [], 0
+    for end_prev, nxt in cuts:
+        bounds.append((start, end_prev + 1)); start = nxt
+    bounds.append((start, len(chars)))
+    segs = []
+    for a, b in bounds:
+        seg = []
+        for si, c in chars[a:b]:
+            if not seg or seg[-1]["_si"] != si:
+                sp = spans[si]
+                seg.append({"_si": si, "font": sp["font"], "flags": sp["flags"], "size": sp["size"],
+                            "color": sp["color"], "origin": c["origin"], "chars": [], "text": "",
+                            "bbox": pymupdf.Rect(c["bbox"])})
+            seg[-1]["chars"].append(c); seg[-1]["text"] += c["c"]; seg[-1]["bbox"] |= pymupdf.Rect(c["bbox"])
+        segs.append(seg)
+    return segs
+
+
+def lines_on_page(page: pymupdf.Page, rules=None) -> list[LineInfo]:
     out = []
-    d = page.get_text("dict", flags=FLAGS_TEXT)
+    _hr, vr = rules if rules is not None else _page_rules(page)
+    d = page.get_text("rawdict", flags=FLAGS_TEXT)
     for bi, b in enumerate(d["blocks"]):
         for ln in b.get("lines", []):
-            spans = [s for s in ln["spans"] if s["text"].strip()]
-            if not spans or abs(ln["dir"][1]) > 0.01:
+            if abs(ln["dir"][1]) > 0.01:
                 continue
-            main = max(spans, key=lambda s: len(s["text"].strip()))
-            full, st = "", []
-            for sp in ln["spans"]:
-                t = normalize_text(sp["text"])
-                c = sp["color"]
-                key = (_base_font_name(sp["font"]), bool(sp["flags"] & 16) or "bold" in sp["font"].lower(),
-                       bool(sp["flags"] & 2) or "italic" in sp["font"].lower(), round(sp["size"], 2),
-                       ((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255))
-                full += t
-                st += [key] * len(t)
-            raw = full.rstrip()
-            text = raw.strip()
-            lead = re.sub(r"\s", "\u00a0", raw[:len(raw) - len(raw.lstrip())])  # ย่อหน้าด้วยช่องว่าง
-            st = st[:len(raw)]
-            c = main["color"]
-            out.append(LineInfo(
-                page_no=page.number, bbox=pymupdf.Rect(ln["bbox"]), text=text,
-                font=_base_font_name(main["font"]), size=main["size"],
-                color=((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255),
-                origin=pymupdf.Point(spans[0]["origin"]),
-                bold=bool(main["flags"] & 16) or "bold" in main["font"].lower(),
-                italic=bool(main["flags"] & 2) or "italic" in main["font"].lower(),
-                span_bboxes=[pymupdf.Rect(s["bbox"]) for s in spans], block=bi, lead=lead, styles=st,
-                trail=full != full.rstrip(),
-            ))
+            all_spans = [dict(sp, text="".join(c["c"] for c in sp["chars"])) for sp in ln["spans"]]
+            if not any(sp["text"].strip() for sp in all_spans):
+                continue
+            segs = _cell_segments(all_spans, vr)
+            for seg in segs:
+                spans = [s for s in seg if s["text"].strip()]
+                if not spans:
+                    continue
+                main = max(spans, key=lambda s: len(s["text"].strip()))
+                full, st = "", []
+                for sp in seg:
+                    t = normalize_text(sp["text"])
+                    c = sp["color"]
+                    key = (_base_font_name(sp["font"]), bool(sp["flags"] & 16) or "bold" in sp["font"].lower(),
+                           bool(sp["flags"] & 2) or "italic" in sp["font"].lower(), round(sp["size"], 2),
+                           ((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255))
+                    full += t
+                    st += [key] * len(t)
+                raw = full.rstrip()
+                text = raw.strip()
+                lead = re.sub(r"\s", "\u00a0", raw[:len(raw) - len(raw.lstrip())])  # ย่อหน้าด้วยช่องว่าง
+                st = st[:len(raw)]
+                c = main["color"]
+                if len(segs) == 1:
+                    bbox = pymupdf.Rect(ln["bbox"])
+                else:
+                    bbox = pymupdf.Rect(seg[0]["bbox"])
+                    for sp in seg[1:]:
+                        bbox |= sp["bbox"]
+                out.append(LineInfo(
+                    page_no=page.number, bbox=bbox, text=text,
+                    font=_base_font_name(main["font"]), size=main["size"],
+                    color=((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255),
+                    origin=pymupdf.Point(spans[0]["origin"]),
+                    bold=bool(main["flags"] & 16) or "bold" in main["font"].lower(),
+                    italic=bool(main["flags"] & 2) or "italic" in main["font"].lower(),
+                    span_bboxes=[pymupdf.Rect(s["bbox"]) for s in spans], block=bi, lead=lead, styles=st,
+                    trail=full != full.rstrip(),
+                ))
+    _mark_cells(out, vr)
     return out
+
+
+def _mark_cells(lines: list[LineInfo], vr: list) -> None:
+    """ช่องตาราง = มีข้อความอื่นในแถวเดียวกัน (คั่นด้วยเส้นตาราง/ช่องว่างกว้าง) • ขอบซ้าย-ขวาที่ห้ามล้ำ = ข้อความข้างเคียง/เส้นแนวตั้ง."""
+    for L in lines:
+        y = L.origin.y - L.size * 0.3
+        lim_l, lim_r = -1e9, 1e9
+        for x, y0, y1 in vr:
+            if y0 - 1 <= y <= y1 + 1:
+                if x >= L.bbox.x1 - 0.5:
+                    lim_r = min(lim_r, x)
+                elif x <= L.bbox.x0 + 0.5:
+                    lim_l = max(lim_l, x)
+        for o in lines:
+            if o is L or abs(o.origin.y - L.origin.y) > max(L.size, o.size) * 0.35:
+                continue
+            if o.bbox.x0 >= L.bbox.x1 - 0.5:
+                gap = o.bbox.x0 - L.bbox.x1
+                lim_r = min(lim_r, o.bbox.x0)
+            elif o.bbox.x1 <= L.bbox.x0 + 0.5:
+                gap = L.bbox.x0 - o.bbox.x1
+                lim_l = max(lim_l, o.bbox.x1)
+            else:
+                continue
+            if gap >= L.size * 0.8 or _rule_between(vr, min(L.bbox.x1, o.bbox.x1), max(L.bbox.x0, o.bbox.x0), y):
+                L.cell = True
+        L.lim_l = lim_l if lim_l > -1e9 else 0.0
+        L.lim_r = lim_r if lim_r < 1e9 else 0.0
 
 
 def find_line(page: pymupdf.Page, pt: pymupdf.Point) -> LineInfo | None:
@@ -264,6 +387,8 @@ def _room_right(page, line: LineInfo) -> float:
             continue
         if other.bbox.y0 < mid < other.bbox.y1 and other.bbox.x0 >= line.bbox.x1 - 1:
             limit = min(limit, other.bbox.x0 - 2)
+    if line.lim_r:
+        limit = min(limit, line.lim_r - 1.5)
     return max(limit, line.bbox.x1)
 
 
@@ -349,27 +474,10 @@ def _tabbed(ln: LineInfo) -> bool:
     return any(b.x0 - a.x1 > ln.size * 1.5 for a, b in zip(xs, xs[1:]))
 
 
-def _rules(page: pymupdf.Page) -> list[tuple[float, float, float]]:
-    """เส้นแนวนอน/ขอบบน-ล่างของกล่องสี (y, x0, x1) — ใช้แบ่งย่อหน้า (เช่น แถวตาราง)."""
-    out = []
-    try:
-        drawings = page.get_drawings()
-    except Exception:
-        return out
-    for d in drawings:
-        r = pymupdf.Rect(d["rect"])
-        if r.width < 4:
-            continue
-        if r.height <= 2.5:
-            out.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
-        else:
-            out += [(r.y0, r.x0, r.x1), (r.y1, r.x0, r.x1)]
-    return out
-
-
 def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
-    lines = sorted(lines_on_page(page), key=lambda l: (round(l.origin.y, 1), l.origin.x))
-    rules = _rules(page)
+    hr, vr = _page_rules(page)
+    lines = sorted(lines_on_page(page, (hr, vr)), key=lambda l: (round(l.origin.y, 1), l.origin.x))
+    rules = hr
     paras: list[Paragraph] = []
 
     def separated(a: LineInfo, b: LineInfo) -> bool:
@@ -379,7 +487,7 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
 
     for ln in lines:
         target = None
-        if not _tabbed(ln):
+        if not _tabbed(ln) and not ln.cell:     # ช่องตาราง: แก้เฉพาะช่องนั้น ไม่รวมกับแถวบน
             for p in paras:
                 a = p.lines[-1]
                 dy = ln.origin.y - a.origin.y
@@ -404,16 +512,26 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
         right = max([l.bbox.x1 for l in p.lines] +
                     [l.bbox.x1 for l in lines if left - 5 <= l.bbox.x0 <= max(x.bbox.x1 for x in p.lines)
                      and not _tabbed(l)])
+        lims = [l.lim_r for l in p.lines if l.lim_r]
+        if lims:     # ไม่ล้ำเส้นตาราง/ช่องถัดไป
+            right = max(min(right, min(lims) - 1.5), max(l.bbox.x1 for l in p.lines))
         gw = right - left
         p.col_right = right
         if len(p.lines) == 1:
             ln0 = p.lines[0]
             row_right = max(l.bbox.x1 for l in lines if abs(l.origin.y - ln0.origin.y) < 1.5 and l.bbox.x0 >= ln0.bbox.x0 - 1)
             mid = (ln0.bbox.x0 + ln0.bbox.x1) / 2
-            if row_right >= page_right - 3 and ln0.bbox.x0 > page_left + (page_right - page_left) * 0.45:
+            same_x0 = sum(1 for o in lines if o is not ln0 and abs(o.bbox.x0 - ln0.bbox.x0) < 0.8)
+            if ((not ln0.cell or (row_right <= ln0.bbox.x1 + 1 and not same_x0))
+                    and row_right >= page_right - 3 and ln0.bbox.x0 > page_left + (page_right - page_left) * 0.45):
                 p.align = "right"
             elif abs(mid - page.rect.width / 2) < 3 and ln0.bbox.x0 > page_left + 20:
                 p.align = "center"
+            elif ln0.cell:     # ตัวเลขชิดขวาในคอลัมน์ตาราง: ขอบขวาตรงกับแถวอื่นมากกว่าขอบซ้าย
+                same_r = sum(1 for o in lines if o is not ln0 and abs(o.bbox.x1 - ln0.bbox.x1) < 0.8)
+                same_l = sum(1 for o in lines if o is not ln0 and abs(o.bbox.x0 - ln0.bbox.x0) < 0.8)
+                if same_r >= 2 and same_r > same_l and re.fullmatch(r"[-+(]?[\d,]*\.?\d+\)?%?", ln0.text.replace(" ", "")):
+                    p.align = "right"
         p.margins = (page_left, page_right)
         for a, b in zip(p.lines, p.lines[1:]):
             first_word = (b.text.split() or [""])[0]
@@ -819,8 +937,9 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
     new_text = clean_text(new_text)
     x0, right, lh = block_geometry(page, para)
     indent = para_indent(para)
-    if para.align == "right":     # ชิดขวา: ขยายไปทางซ้ายได้ถึงขอบเนื้อหา
-        x0 = para.margins[0]
+    if para.align == "right":     # ชิดขวา: ขยายไปทางซ้ายได้ถึงขอบเนื้อหา (ในตาราง: ถึงเส้น/ช่องทางซ้าย)
+        x0 = max(para.margins[0], first.lim_l + 1.5) if first.lim_l else para.margins[0]
+        x0 = min(x0, first.bbox.x0)
     elif para.align == "center":
         half = min(first.bbox.x0 + first.bbox.width / 2 - para.margins[0],
                    para.margins[1] - first.bbox.x0 - first.bbox.width / 2)

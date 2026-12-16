@@ -90,6 +90,23 @@ def run() -> int:
               and bool(search_page(q[0], "ข้อความไทยเพิ่มเติม")))
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] inline edit push-down: {rq and rq.message}")
 
+        # ตาราง (เช่น statement ธนาคาร): ทั้งแถวเป็นข้อความชุดเดียว -> ต้องแยกเป็นช่อง แก้ในช่องเดิม ไม่รวมแถว
+        t2 = pymupdf.open(); tp = t2.new_page(width=600, height=300)
+        for x in (30, 90, 250, 350, 590):
+            tp.draw_line((x, 40), (x, 120), color=(0, 0, 0), width=0.5)
+        for k, (d_, de, am) in enumerate([("01-04-26", "Transfer Withdrawal", "123.75"), ("02-04-26", "QR Transfer Deposit", "1,250.00")]):
+            y = 60 + k * 13
+            tp.insert_text((33, y), d_, fontname="helv", fontsize=9)
+            tp.insert_text((93, y), de, fontname="helv", fontsize=9)
+            tp.insert_text((347 - pymupdf.get_text_length(am, "helv", 9), y), am, fontname="helv", fontsize=9)
+        tps = paragraphs_on_page(tp)
+        cell = [x for x in tps if x.text == "123.75"]
+        rt = BlockEditor(t2, cell[0]).commit("9,123.75", BlockOptions(push=False, fit=True)) if cell else None
+        hit = tp.search_for("9,123.75")
+        ok = (len(tps) == 6 and all(len(x.lines) == 1 for x in tps) and cell and cell[0].align == "right"
+              and rt is not None and rt.ok and hit and abs(hit[0].x1 - 347) < 2 and hit[0].x0 > 250)
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] table cell edit in place: {[x.text for x in tps]}")
+
         # ระบุฟอนต์จากความกว้างตัวอักษร (กรณีชื่อฟอนต์ถูกลบ): Helvetica ต้องจับคู่กับ Arial/Helvetica ได้
         from . import fontdb
         hit = fontdb.identify(pymupdf.Font("helv").buffer, set("The quick brown fox 0123456789"))
