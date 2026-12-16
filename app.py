@@ -1,38 +1,67 @@
-"""PDFThai — โปรแกรม PDF แบบ portable สำหรับใช้ในองค์กร (ต้นแบบ v0.1).
+"""PDFThai — โปรแกรม PDF แบบ portable สำหรับใช้ในองค์กร (v0.2).
 
-ฟีเจอร์: เปิด/ซ่อมไฟล์ PDF เสีย, OCR ภาษาไทยให้ค้นหาได้, ค้นหาคำ, ส่งออกข้อความ
+หน้าจอ: แถบภาพย่อ (ซ้าย) | เอกสารเลื่อนต่อเนื่อง (กลาง) | แผงเครื่องมือ (ขวา) | บันทึกการทำงาน (ล่าง)
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QAction, QImage, QKeySequence, QPixmap
+from PySide6.QtCore import QItemSelectionModel, QPoint, QRect, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QAction, QActionGroup, QColor, QFont, QIcon, QImage, QKeySequence, QPainter,
+    QPen, QPixmap,
+)
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QPlainTextEdit, QProgressDialog, QScrollArea, QSplitter, QToolBar, QWidget,
-    QVBoxLayout,
+    QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
+    QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QMenu, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QScrollArea,
+    QSpinBox, QStyle, QToolBar, QVBoxLayout, QWidget, QAbstractItemView,
 )
 
 from core.ocr import ocr_document
-from core.paths import find_tessdata, find_tesseract_exe
+from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core.repair import open_pdf, save_clean
 
 APP_NAME = "PDFThai"
+VERSION = "0.2"
 # สถานะบอกด้วยข้อความเสมอ (ไม่ใช้สีอย่างเดียว)
 TAG_OK, TAG_WARN, TAG_ERR, TAG_INFO = "[สำเร็จ]", "[เตือน]", "[ผิดพลาด]", "[ข้อมูล]"
+HIT_PEN = QColor(0, 90, 255)        # กรอบผลค้นหา: น้ำเงิน
+SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
+MODES = {
+    "select": "เลือก/เลื่อน",
+    "highlight": "ไฮไลต์ — ลากคลุมข้อความ",
+    "note": "โน้ต — คลิกตำแหน่งที่ต้องการ",
+    "textbox": "เพิ่มข้อความ — ลากกรอบที่ต้องการ",
+    "redact": "ปิดทับข้อมูลลับ — ลากคลุมส่วนที่ต้องการลบถาวร",
+}
 
 
+def glyph_icon(ch: str, size: int = 28) -> QIcon:
+    """ไอคอนจากตัวอักษร/สัญลักษณ์ — ใช้คู่กับข้อความกำกับเสมอ."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    f = QFont("Segoe UI Symbol"); f.setPixelSize(int(size * 0.75))
+    p.setFont(f)
+    p.setPen(QColor(40, 40, 40))
+    p.drawText(pm.rect(), Qt.AlignCenter, ch)
+    p.end()
+    return QIcon(pm)
+
+
+# ---------------------------------------------------------------- OCR worker
 class OcrWorker(QThread):
     progressed = Signal(int, int, str)
     finished_ok = Signal(object, str, list)
     failed = Signal(str)
 
-    def __init__(self, doc, tessdata, exe):
+    def __init__(self, pdf_bytes, tessdata, exe):
         super().__init__()
-        self.doc, self.tessdata, self.exe = doc, tessdata, exe
+        self.pdf_bytes, self.tessdata, self.exe = pdf_bytes, tessdata, exe
         self.cancel = False
 
     def run(self):
@@ -40,95 +69,445 @@ class OcrWorker(QThread):
             def cb(i, total, msg):
                 self.progressed.emit(i, total, msg)
                 return not self.cancel
-            # ทำงานกับสำเนา ไม่ให้ชนกับหน้าจอที่กำลังวาดเอกสารเดิม
-            src = pymupdf.open("pdf", self.doc.tobytes())
+            src = pymupdf.open("pdf", self.pdf_bytes)
             out, text, log = ocr_document(src, self.tessdata, self.exe, progress=cb)
             self.finished_ok.emit(out, text, log)
         except Exception as e:
             self.failed.emit(str(e))
 
 
+# ---------------------------------------------------------------- page view
+class PageWidget(QLabel):
+    def __init__(self, viewer: "DocViewer", index: int):
+        super().__init__()
+        self.viewer, self.index = viewer, index
+        self.rendered_zoom = None
+        self.drag_start: QPoint | None = None
+        self.drag_rect: QRect | None = None
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet("background:white;")
+        self.setMouseTracking(True)
+
+    # พิกัดหน้าจอ -> พิกัด PDF
+    def to_pdf(self, pt: QPoint) -> pymupdf.Point:
+        page = self.viewer.doc[self.index]
+        z = self.viewer.zoom
+        return pymupdf.Point(pt.x() / z, pt.y() / z) * page.derotation_matrix
+
+    def to_pdf_rect(self, r: QRect) -> pymupdf.Rect:
+        a, b = self.to_pdf(r.topLeft()), self.to_pdf(r.bottomRight())
+        return pymupdf.Rect(a, b).normalize()
+
+    def mousePressEvent(self, e):
+        mode = self.viewer.mode
+        if e.button() != Qt.LeftButton or mode == "select":
+            return super().mousePressEvent(e)
+        if mode == "note":
+            self.viewer.request_action.emit("note", self.index, pymupdf.Rect(self.to_pdf(e.position().toPoint()), self.to_pdf(e.position().toPoint())))
+            return
+        self.drag_start = e.position().toPoint()
+        self.drag_rect = QRect(self.drag_start, self.drag_start)
+
+    def mouseMoveEvent(self, e):
+        if self.drag_start is not None:
+            self.drag_rect = QRect(self.drag_start, e.position().toPoint()).normalized()
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag_start is None:
+            return
+        r = self.drag_rect
+        self.drag_start = self.drag_rect = None
+        self.update()
+        if r and r.width() > 4 and r.height() > 4:
+            self.viewer.request_action.emit(self.viewer.mode, self.index, self.to_pdf_rect(r))
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        z = self.viewer.zoom
+        page = self.viewer.doc[self.index]
+        p.setPen(QPen(HIT_PEN, 3))
+        for pno, r in self.viewer.hits:
+            if pno == self.index:
+                rr = r * page.rotation_matrix
+                p.drawRect(QRect(int(rr.x0 * z), int(rr.y0 * z), int(rr.width * z), int(rr.height * z)))
+        if self.drag_rect:
+            p.setPen(QPen(SEL_PEN, 1, Qt.DashLine))
+            p.drawRect(self.drag_rect)
+        p.end()
+
+
+class DocViewer(QScrollArea):
+    current_changed = Signal(int)
+    request_action = Signal(str, int, object)
+
+    def __init__(self):
+        super().__init__()
+        self.doc: pymupdf.Document | None = None
+        self.zoom = 1.0
+        self.fit_width = True
+        self.mode = "select"
+        self.hits: list = []
+        self.pages: list[PageWidget] = []
+        self._current = 0
+        self.container = QWidget()
+        self.container.setStyleSheet("background:#5a5a5a;")
+        self.vbox = QVBoxLayout(self.container)
+        self.vbox.setSpacing(14)
+        self.vbox.setContentsMargins(20, 20, 20, 20)
+        self.vbox.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        self.vbox.setSizeConstraint(QLayout.SetMinimumSize)
+        self.setWidget(self.container)
+        self.setWidgetResizable(True)
+        self.verticalScrollBar().valueChanged.connect(self._on_scroll)
+        self.placeholder = QLabel("ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)")
+        self.placeholder.setStyleSheet("color:white; font-size:18px; padding:80px;")
+        self.vbox.addWidget(self.placeholder)
+
+    def set_doc(self, doc, keep_page: int = 0):
+        self.doc = doc
+        for w in self.pages:
+            self.vbox.removeWidget(w)
+            w.setParent(None)
+            w.deleteLater()
+        self.pages = []
+        self.placeholder.setVisible(doc is None)
+        if doc is None:
+            return
+        for i in range(doc.page_count):
+            w = PageWidget(self, i)
+            self.vbox.addWidget(w, 0, Qt.AlignHCenter)
+            self.pages.append(w)
+        self.relayout()
+        self.vbox.activate()
+        self.goto(min(keep_page, doc.page_count - 1))
+
+    def relayout(self):
+        if not self.doc:
+            return
+        if self.fit_width:
+            maxw = max(p.rect.width for p in self.doc) or 1
+            self.zoom = max(0.2, (self.viewport().width() - 60) / maxw)
+        for w in self.pages:
+            r = self.doc[w.index].rect
+            w.setFixedSize(int(r.width * self.zoom), int(r.height * self.zoom))
+            w.rendered_zoom = None
+            w.clear()
+        QTimer.singleShot(0, self.render_visible)
+
+    def set_zoom(self, z: float | None):
+        self.fit_width = z is None
+        if z is not None:
+            self.zoom = min(max(z, 0.2), 6.0)
+        cur = self._current
+        self.relayout()
+        QTimer.singleShot(0, lambda: self.goto(cur))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.fit_width and self.doc:
+            self.relayout()
+
+    def _visible_range(self):
+        top = self.verticalScrollBar().value()
+        bottom = top + self.viewport().height()
+        return [w for w in self.pages if w.y() + w.height() >= top and w.y() <= bottom]
+
+    def render_visible(self):
+        if not self.doc:
+            return
+        vis = self._visible_range()
+        for w in vis:
+            if w.rendered_zoom != self.zoom:
+                page = self.doc[w.index]
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(self.zoom, self.zoom), alpha=False, annots=True)
+                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+                w.setPixmap(QPixmap.fromImage(img))
+                w.rendered_zoom = self.zoom
+        # คืนหน่วยความจำหน้าที่อยู่ไกล
+        if vis:
+            lo, hi = vis[0].index - 6, vis[-1].index + 6
+            for w in self.pages:
+                if (w.index < lo or w.index > hi) and w.rendered_zoom is not None:
+                    w.clear(); w.rendered_zoom = None
+            mid = self.verticalScrollBar().value() + self.viewport().height() // 3
+            cur = next((w.index for w in vis if w.y() + w.height() >= mid), vis[0].index)
+            if cur != self._current:
+                self._current = cur
+                self.current_changed.emit(cur)
+
+    def _on_scroll(self, _):
+        self.render_visible()
+
+    def goto(self, i: int):
+        if 0 <= i < len(self.pages):
+            self.container.layout().activate()
+            self.verticalScrollBar().setValue(self.pages[i].y() - 10)
+            self._current = i
+            self.render_visible()
+            self.current_changed.emit(i)
+
+    def rerender(self, indexes=None):
+        for w in self.pages:
+            if indexes is None or w.index in indexes:
+                w.rendered_zoom = None
+        self.render_visible()
+        for w in self.pages:
+            w.update()
+
+    @property
+    def current(self):
+        return self._current
+
+
+# ---------------------------------------------------------------- thumbnails
+class ThumbList(QListWidget):
+    reordered = Signal(list)
+
+    def __init__(self):
+        super().__init__()
+        self.setViewMode(QListWidget.IconMode)
+        self.setFlow(QListWidget.TopToBottom)
+        self.setWrapping(False)
+        self.setIconSize(QSize(120, 160))
+        self.setSpacing(6)
+        self.setMovement(QListWidget.Snap)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.setFixedWidth(170)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+
+    def dropEvent(self, e):
+        super().dropEvent(e)
+        order = [self.item(r).data(Qt.UserRole) for r in range(self.count())]
+        if order != sorted(order):
+            self.reordered.emit(order)
+
+    def load(self, doc):
+        self.clear()
+        if not doc:
+            return
+        for i, page in enumerate(doc):
+            s = 120 / max(page.rect.width, page.rect.height) * 1.3
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
+            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+            it = QListWidgetItem(QIcon(QPixmap.fromImage(img)), f"หน้า {i + 1}")
+            it.setData(Qt.UserRole, i)
+            it.setTextAlignment(Qt.AlignHCenter)
+            self.addItem(it)
+
+    def selected_pages(self):
+        return sorted(it.data(Qt.UserRole) for it in self.selectedItems())
+
+
+# ---------------------------------------------------------------- main window
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
-        self.resize(1200, 850)
+        self.resize(1400, 900)
         self.setAcceptDrops(True)
         self.doc: pymupdf.Document | None = None
         self.path: Path | None = None
-        self.page_no = 0
-        self.zoom = 1.25
         self.ocr_text = ""
-        self.hits: list = []
         self.dirty = False
+        self.history: list[bytes] = []
 
-        self.view = QLabel(alignment=Qt.AlignCenter)
-        self.view.setText("ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)")
-        scroll = QScrollArea(widgetResizable=True)
-        scroll.setWidget(self.view)
+        self.viewer = DocViewer()
+        self.viewer.current_changed.connect(self._on_page_changed)
+        self.viewer.request_action.connect(self._on_page_action)
+        self.setCentralWidget(self.viewer)
+
+        self.thumbs = ThumbList()
+        self.thumbs.itemClicked.connect(lambda it: self.viewer.goto(self.thumbs.row(it)))
+        self.thumbs.reordered.connect(self.reorder_pages)
+        self.thumbs.customContextMenuRequested.connect(self._thumb_menu)
+        d = QDockWidget("หน้า", self); d.setWidget(self.thumbs)
+        d.setFeatures(QDockWidget.DockWidgetClosable)
+        self.addDockWidget(Qt.LeftDockWidgetArea, d)
+        self.dock_thumbs = d
 
         self.logbox = QPlainTextEdit(readOnly=True)
-        self.logbox.setPlaceholderText("บันทึกการทำงาน")
-        right = QWidget(); lay = QVBoxLayout(right); lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(QLabel("บันทึกการทำงาน"))
-        lay.addWidget(self.logbox)
+        d = QDockWidget("บันทึกการทำงาน", self); d.setWidget(self.logbox)
+        d.setFeatures(QDockWidget.DockWidgetClosable)
+        self.addDockWidget(Qt.BottomDockWidgetArea, d)
+        self.resizeDocks([d], [130], Qt.Vertical)
+        self.dock_log = d
 
-        split = QSplitter()
-        split.addWidget(scroll); split.addWidget(right)
-        split.setSizes([850, 350])
-        self.setCentralWidget(split)
-        self._build_toolbar()
-        self.page_label = QLabel("")
-        self.state_label = QLabel("")
-        self.statusBar().addWidget(self.state_label, 1)
-        self.statusBar().addPermanentWidget(self.page_label)
+        self._build_actions()
+        self._build_menus()
+        self._build_toolbars()
+        self._build_tools_panel()
+        self._build_statusbar()
         self._report_engines()
-        self._update_actions()
+        self._update_ui()
 
-    # ---------- UI ----------
-    def _act(self, text, slot, shortcut=None, tip=None):
+    # ------------------------------------------------------------ actions
+    def _act(self, text, slot, shortcut=None, icon=None, tip=None, checkable=False):
         a = QAction(text, self)
-        a.triggered.connect(slot)
+        if icon is not None:
+            a.setIcon(icon if isinstance(icon, QIcon) else
+                      (self.style().standardIcon(icon) if isinstance(icon, QStyle.StandardPixmap) else glyph_icon(icon)))
         if shortcut:
             a.setShortcut(QKeySequence(shortcut))
-        a.setToolTip(f"{tip or text}" + (f" ({shortcut})" if shortcut else ""))
+        a.setToolTip((tip or text) + (f"  ({shortcut})" if shortcut else ""))
+        a.setCheckable(checkable)
+        if slot:
+            a.triggered.connect(slot)
         return a
 
-    def _build_toolbar(self):
+    def _build_actions(self):
+        S = QStyle.StandardPixmap
+        self.a_open = self._act("เปิด", self.open_dialog, "Ctrl+O", S.SP_DialogOpenButton)
+        self.a_save = self._act("บันทึก", self.save, "Ctrl+S", S.SP_DialogSaveButton)
+        self.a_saveas = self._act("บันทึกเป็น…", self.save_as, "Ctrl+Shift+S")
+        self.a_close = self._act("ปิดไฟล์", self.close_doc, "Ctrl+W")
+        self.a_merge = self._act("รวมไฟล์", self.merge_files, None, "⧉", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้")
+        self.a_insert = self._act("แทรกหน้าจากไฟล์…", self.insert_from_file, None, "⤓")
+        self.a_extract = self._act("แยกหน้าที่เลือก…", self.extract_pages, None, "⤴")
+        self.a_rot_l = self._act("หมุนซ้าย", lambda: self.rotate(-90), "Ctrl+Shift+-", "↺")
+        self.a_rot_r = self._act("หมุนขวา", lambda: self.rotate(90), "Ctrl+Shift+=", "↻")
+        self.a_delete = self._act("ลบหน้า", self.delete_pages, None, "✕", "ลบหน้าที่เลือกในแถบหน้า (หรือหน้าปัจจุบัน)")
+        self.a_blank = self._act("แทรกหน้าว่าง", self.insert_blank, None, "▭")
+        self.a_ocr = self._act("OCR ภาษาไทย", self.run_ocr, "Ctrl+R", "◎", "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้")
+        self.a_compress = self._act("ลดขนาดไฟล์", self.compress, None, "⇲")
+        self.a_repair = self._act("ซ่อมและบันทึก", self.save_as, None, "✚", "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง")
+        self.a_txt = self._act("ส่งออกข้อความ…", self.export_text, "Ctrl+E", "≡")
+        self.a_img = self._act("ส่งออกเป็นรูปภาพ…", self.export_images, None, "▣")
+        self.a_undo = self._act("เลิกทำ", self.undo, "Ctrl+Z", "↶")
+        self.a_props = self._act("คุณสมบัติเอกสาร", self.show_props, "Ctrl+D")
+
+        self.a_prev = self._act("หน้าก่อน", lambda: self.viewer.goto(self.viewer.current - 1), "PgUp", S.SP_ArrowUp)
+        self.a_next = self._act("หน้าถัดไป", lambda: self.viewer.goto(self.viewer.current + 1), "PgDown", S.SP_ArrowDown)
+        self.a_zin = self._act("ขยาย", lambda: self.viewer.set_zoom(self.viewer.zoom * 1.2), "Ctrl+=", "+")
+        self.a_zout = self._act("ย่อ", lambda: self.viewer.set_zoom(self.viewer.zoom / 1.2), "Ctrl+-", "−")
+        self.a_fit = self._act("พอดีความกว้าง", lambda: self.viewer.set_zoom(None), "Ctrl+0", "↔")
+
+        self.mode_group = QActionGroup(self)
+        self.mode_actions = {}
+        for key, (label, glyph, sc) in {
+            "select": ("เลือก", "➚", "V"), "highlight": ("ไฮไลต์", "▤", "H"),
+            "note": ("โน้ต", "✎", "N"), "textbox": ("เพิ่มข้อความ", "T", "T"),
+            "redact": ("ปิดทับข้อมูล", "■", None),
+        }.items():
+            a = self._act(label, lambda _=False, k=key: self.set_mode(k), sc, glyph, MODES[key], checkable=True)
+            self.mode_group.addAction(a)
+            self.mode_actions[key] = a
+        self.mode_actions["select"].setChecked(True)
+
+        self.doc_actions = [self.a_save, self.a_saveas, self.a_close, self.a_merge, self.a_insert,
+                            self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
+                            self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
+                            self.a_props, self.a_prev, self.a_next, self.a_zin, self.a_zout, self.a_fit,
+                            *self.mode_actions.values()]
+
+    def _build_menus(self):
+        mb = self.menuBar()
+        m = mb.addMenu("ไฟล์")
+        for a in (self.a_open, None, self.a_save, self.a_saveas, None, self.a_merge, None,
+                  self.a_txt, self.a_img, None, self.a_props, None, self.a_close):
+            m.addSeparator() if a is None else m.addAction(a)
+        m.addAction(self._act("ออก", self.close, "Ctrl+Q"))
+        m = mb.addMenu("แก้ไข")
+        m.addAction(self.a_undo); m.addSeparator()
+        for a in self.mode_actions.values():
+            m.addAction(a)
+        m.addSeparator()
+        m.addAction(self._act("ค้นหา", lambda: self.search.setFocus(), "Ctrl+F"))
+        m = mb.addMenu("มุมมอง")
+        for a in (self.a_zin, self.a_zout, self.a_fit, None, self.a_prev, self.a_next):
+            m.addSeparator() if a is None else m.addAction(a)
+        m.addSeparator()
+        m.addAction(self.dock_thumbs.toggleViewAction())
+        m.addAction(self.dock_log.toggleViewAction())
+        m = mb.addMenu("จัดระเบียบหน้า")
+        for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, None, self.a_delete):
+            m.addSeparator() if a is None else m.addAction(a)
+        m = mb.addMenu("เครื่องมือ")
+        for a in (self.a_ocr, self.a_compress, self.a_repair):
+            m.addAction(a)
+        m = mb.addMenu("ช่วยเหลือ")
+        m.addAction(self._act("เกี่ยวกับ", lambda: QMessageBox.about(
+            self, APP_NAME, f"{APP_NAME} v{VERSION}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\n"
+            "ใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)")))
+
+    def _build_toolbars(self):
         tb = QToolBar("หลัก"); tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        tb.setIconSize(QSize(24, 24))
         self.addToolBar(tb)
-        self.a_open = self._act("เปิดไฟล์", self.open_dialog, "Ctrl+O")
-        self.a_save = self._act("บันทึกเป็น…", self.save_as, "Ctrl+S",
-                                "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง (ซ่อมแล้ว)")
-        self.a_ocr = self._act("OCR ภาษาไทย", self.run_ocr, "Ctrl+R",
-                               "อ่านข้อความจากหน้าที่เป็นภาพสแกน ให้ค้นหา/คัดลอกได้")
-        self.a_txt = self._act("ส่งออกข้อความ…", self.export_text, "Ctrl+E")
-        self.a_prev = self._act("◀ ก่อนหน้า", lambda: self.goto(self.page_no - 1), "PgUp")
-        self.a_next = self._act("ถัดไป ▶", lambda: self.goto(self.page_no + 1), "PgDown")
-        self.a_zin = self._act("ขยาย +", lambda: self.set_zoom(self.zoom * 1.2), "Ctrl+=")
-        self.a_zout = self._act("ย่อ −", lambda: self.set_zoom(self.zoom / 1.2), "Ctrl+-")
-        for a in (self.a_open, self.a_save, None, self.a_ocr, self.a_txt, None,
-                  self.a_prev, self.a_next, self.a_zin, self.a_zout, None):
+        for a in (self.a_open, self.a_save, self.a_undo, None, *self.mode_actions.values(), None,
+                  self.a_rot_l, self.a_rot_r, self.a_delete, None, self.a_ocr):
             tb.addSeparator() if a is None else tb.addAction(a)
-        tb.addWidget(QLabel(" ค้นหา: "))
+        spacer = QWidget(); spacer.setSizePolicy(spacer.sizePolicy().horizontalPolicy().Expanding,
+                                                 spacer.sizePolicy().verticalPolicy().Preferred)
+        tb.addWidget(spacer)
+        box = QWidget(); h = QHBoxLayout(box); h.setContentsMargins(0, 0, 8, 0)
+        h.addWidget(QLabel("ค้นหา:"))
         self.search = QLineEdit(placeholderText="พิมพ์คำแล้วกด Enter")
-        self.search.setMaximumWidth(220)
+        self.search.setMinimumWidth(220)
         self.search.returnPressed.connect(self.do_search)
-        tb.addWidget(self.search)
-        f = QAction(self); f.setShortcut(QKeySequence("Ctrl+F"))
-        f.triggered.connect(lambda: self.search.setFocus()); self.addAction(f)
+        h.addWidget(self.search)
+        self.search_info = QLabel("")
+        h.addWidget(self.search_info)
+        tb.addWidget(box)
 
-    def _update_actions(self):
-        has = self.doc is not None
-        for a in (self.a_save, self.a_ocr, self.a_txt, self.a_prev, self.a_next,
-                  self.a_zin, self.a_zout):
-            a.setEnabled(has)
-        self.search.setEnabled(has)
-        if has:
-            self.page_label.setText(f"หน้า {self.page_no + 1} / {self.doc.page_count}   ซูม {int(self.zoom * 100)}%")
-            self.setWindowTitle(f"{'* ' if self.dirty else ''}{self.path.name if self.path else 'ไม่มีชื่อ'} — {APP_NAME}")
+    def _build_tools_panel(self):
+        panel = QWidget(); v = QVBoxLayout(panel); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(4)
+        groups = [
+            ("ไฟล์", [self.a_open, self.a_saveas, self.a_merge]),
+            ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
+            ("คอมเมนต์และแก้ไข", [self.mode_actions[k] for k in ("highlight", "note", "textbox")]),
+            ("ปกป้องข้อมูล", [self.mode_actions["redact"]]),
+            ("สแกนและ OCR", [self.a_ocr]),
+            ("ปรับแต่งไฟล์", [self.a_compress, self.a_repair]),
+            ("ส่งออก", [self.a_txt, self.a_img]),
+        ]
+        for title, acts in groups:
+            lab = QLabel(title); lab.setStyleSheet("font-weight:bold; margin-top:8px;")
+            v.addWidget(lab)
+            for a in acts:
+                b = QPushButton(a.icon(), "  " + a.text().rstrip("…"))
+                b.setStyleSheet("text-align:left; padding:5px 8px;")
+                b.setToolTip(a.toolTip())
+                b.clicked.connect(a.trigger)
+                a.changed.connect(lambda b=b, a=a: b.setEnabled(a.isEnabled()))
+                v.addWidget(b)
+        v.addStretch(1)
+        sc = QScrollArea(); sc.setWidget(panel); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame)
+        d = QDockWidget("เครื่องมือทั้งหมด", self); d.setWidget(sc)
+        d.setFeatures(QDockWidget.DockWidgetClosable)
+        d.setMinimumWidth(220)
+        self.addDockWidget(Qt.RightDockWidgetArea, d)
+        self.menuBar().actions()[2].menu().addAction(d.toggleViewAction())
 
+    def _build_statusbar(self):
+        sb = self.statusBar()
+        self.state_label = QLabel(""); sb.addWidget(self.state_label, 1)
+        self.mode_label = QLabel(""); sb.addWidget(self.mode_label)
+        sb.addPermanentWidget(QLabel("หน้า"))
+        self.page_spin = QSpinBox(); self.page_spin.setMinimum(1)
+        self.page_spin.editingFinished.connect(lambda: self.viewer.goto(self.page_spin.value() - 1))
+        sb.addPermanentWidget(self.page_spin)
+        self.page_total = QLabel("/ 0"); sb.addPermanentWidget(self.page_total)
+        self.zoom_box = QComboBox(); self.zoom_box.setEditable(True)
+        self.zoom_box.addItems(["พอดีความกว้าง", "50%", "75%", "100%", "125%", "150%", "200%", "300%"])
+        self.zoom_box.activated.connect(self._zoom_from_box)
+        self.zoom_box.lineEdit().returnPressed.connect(self._zoom_from_box)
+        sb.addPermanentWidget(self.zoom_box)
+
+    def _zoom_from_box(self, *_):
+        t = self.zoom_box.currentText().strip().rstrip("%")
+        if t.startswith("พอดี"):
+            self.viewer.set_zoom(None)
+        else:
+            try:
+                self.viewer.set_zoom(float(t) / 100 * 96 / 72)
+            except ValueError:
+                pass
+        self._update_ui()
+
+    # ------------------------------------------------------------ state
     def log(self, tag, msg):
         self.logbox.appendPlainText(f"{tag} {msg}")
 
@@ -138,19 +517,77 @@ class MainWindow(QMainWindow):
         if not self.tessdata:
             self.log(TAG_WARN, "ไม่พบโมเดลภาษาไทย (tessdata/tha.traineddata) — ใช้ OCR ไม่ได้")
         elif self.tess_exe:
-            self.log(TAG_INFO, "OCR พร้อม: tesseract (แม่นยำ)")
+            self.log(TAG_INFO, f"{APP_NAME} v{VERSION} พร้อม — OCR: tesseract (แม่นยำ)")
         else:
             self.log(TAG_WARN, "ไม่พบ tesseract — ใช้ OCR สำรองในตัว (แม่นยำน้อยกว่า)")
 
-    # ---------- เปิด/บันทึก ----------
+    def _update_ui(self):
+        has = self.doc is not None
+        for a in self.doc_actions:
+            a.setEnabled(has)
+        self.a_undo.setEnabled(has and bool(self.history))
+        self.search.setEnabled(has)
+        name = self.path.name if self.path else ("ไม่มีชื่อ" if has else "")
+        self.setWindowTitle(f"{'* ' if self.dirty else ''}{name}{' — ' if name else ''}{APP_NAME}")
+        if has:
+            self.page_spin.setMaximum(self.doc.page_count)
+            self.page_total.setText(f"/ {self.doc.page_count}")
+            if not self.viewer.fit_width:
+                self.zoom_box.setEditText(f"{round(self.viewer.zoom * 72 / 96 * 100)}%")
+        self.mode_label.setText(f"โหมด: {MODES[self.viewer.mode]}")
+
+    def _on_page_changed(self, i):
+        self.page_spin.blockSignals(True); self.page_spin.setValue(i + 1); self.page_spin.blockSignals(False)
+        if 0 <= i < self.thumbs.count():
+            self.thumbs.blockSignals(True)
+            self.thumbs.setCurrentRow(i, QItemSelectionModel.NoUpdate)
+            self.thumbs.blockSignals(False)
+
+    def set_mode(self, key):
+        self.viewer.mode = key
+        self.mode_actions[key].setChecked(True)
+        self.viewer.viewport().setCursor(Qt.ArrowCursor if key == "select" else Qt.CrossCursor)
+        for w in self.viewer.pages:
+            w.setCursor(Qt.ArrowCursor if key == "select" else Qt.CrossCursor)
+        self._update_ui()
+
+    def _snapshot(self):
+        self.history.append(self.doc.tobytes())
+        del self.history[:-20]
+
+    def _changed(self, msg, rebuild=True, pages=None):
+        self.dirty = True
+        self.log(TAG_OK, msg)
+        self.state_label.setText(f"แก้ไขแล้ว — ยังไม่ได้บันทึก: {msg}")
+        if rebuild:
+            cur = self.viewer.current
+            self.viewer.set_doc(self.doc, keep_page=cur)
+            self.thumbs.load(self.doc)
+        else:
+            self.viewer.rerender(pages)
+        self._update_ui()
+
+    def undo(self):
+        if not self.history:
+            return
+        self.doc = pymupdf.open("pdf", self.history.pop())
+        self.viewer.hits = []
+        self._changed("เลิกทำแล้ว")
+
+    # ------------------------------------------------------------ file
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        for u in e.mimeData().urls():
-            if u.toLocalFile().lower().endswith(".pdf"):
-                self.load(u.toLocalFile()); break
+        files = [u.toLocalFile() for u in e.mimeData().urls() if u.toLocalFile().lower().endswith(".pdf")]
+        if not files:
+            return
+        if self.doc and len(files) >= 1 and QMessageBox.question(
+                self, APP_NAME, "รวมไฟล์ที่ลากมาต่อท้ายเอกสารนี้?\n(เลือก No เพื่อเปิดไฟล์แรกแทน)") == QMessageBox.Yes:
+            self._merge(files)
+        else:
+            self.load(files[0])
 
     def open_dialog(self):
         f, _ = QFileDialog.getOpenFileName(self, "เปิดไฟล์ PDF", "", "PDF (*.pdf);;ทุกไฟล์ (*)")
@@ -169,110 +606,258 @@ class MainWindow(QMainWindow):
         for line in res.log:
             self.log(TAG_INFO, line)
         if res.doc is not None and res.doc.needs_pass:
-            from PySide6.QtWidgets import QInputDialog
             pw, ok = QInputDialog.getText(self, "รหัสผ่าน", "ไฟล์นี้มีรหัสผ่าน:", QLineEdit.Password)
             if not ok or not res.doc.authenticate(pw):
                 self.log(TAG_ERR, "รหัสผ่านไม่ถูกต้อง"); return
-            res.pages = res.doc.page_count
-        if not res.ok and not (res.doc and res.doc.page_count):
+        if res.doc is None or res.doc.page_count == 0:
             self.log(TAG_ERR, "เปิดไฟล์ไม่ได้ — ไฟล์เสียเกินกว่าจะกู้")
             QMessageBox.critical(self, APP_NAME, "เปิดไฟล์ไม่ได้: ไฟล์เสียเกินกว่าจะกู้\nดูรายละเอียดในบันทึกการทำงาน")
             return
-        self.doc, self.path, self.page_no, self.ocr_text, self.hits = res.doc, Path(path), 0, "", []
+        self.doc, self.path, self.ocr_text, self.history = res.doc, Path(path), "", []
+        self.viewer.hits = []
         self.dirty = res.repaired
         if res.repaired:
-            self.log(TAG_WARN, f"ไฟล์เสีย — ซ่อมแล้วด้วย {res.method} ({res.doc.page_count} หน้า) กด 'บันทึกเป็น…' เพื่อเก็บไฟล์ที่ซ่อมแล้ว")
-            self.state_label.setText("⚠ ไฟล์นี้ถูกซ่อม — ยังไม่ได้บันทึก")
+            self.log(TAG_WARN, f"ไฟล์เสีย — ซ่อมแล้วด้วย {res.method} กด 'บันทึกเป็น…' เพื่อเก็บไฟล์ที่ซ่อมแล้ว")
+            self.state_label.setText("[เตือน] ไฟล์นี้ถูกซ่อม — ยังไม่ได้บันทึก")
         else:
-            self.log(TAG_OK, f"เปิดได้ปกติ ({res.doc.page_count} หน้า)")
-            self.state_label.setText("✔ ไฟล์ปกติ")
+            self.log(TAG_OK, f"เปิดได้ปกติ ({self.doc.page_count} หน้า)")
+            self.state_label.setText("[ปกติ] เปิดไฟล์แล้ว")
         scanned = sum(1 for p in self.doc if len(p.get_text().strip()) < 20)
         if scanned:
-            self.log(TAG_INFO, f"มี {scanned} หน้าที่เป็นภาพ/ไม่มีข้อความ — ใช้ 'OCR ภาษาไทย' เพื่อให้ค้นหาได้")
-        self.render()
+            self.log(TAG_INFO, f"มี {scanned} หน้าที่เป็นภาพ — ใช้ 'OCR ภาษาไทย' เพื่อให้ค้นหาได้")
+        self.viewer.set_doc(self.doc)
+        self.thumbs.load(self.doc)
+        self._update_ui()
+
+    def close_doc(self):
+        if not self._confirm_discard():
+            return
+        self.doc, self.path, self.history, self.dirty = None, None, [], False
+        self.viewer.hits = []
+        self.viewer.set_doc(None); self.thumbs.load(None)
+        self.state_label.setText("")
+        self._update_ui()
+
+    def _write(self, target: str):
+        tmp = target + ".tmp"
+        save_clean(self.doc, tmp)
+        os.replace(tmp, target)  # เขียนไฟล์ชั่วคราวก่อน แล้วค่อยแทน — ไฟล์ไม่พังถ้าไฟดับกลางทาง
+
+    def save(self):
+        if not self.doc:
+            return
+        if not self.path:
+            return self.save_as()
+        try:
+            self._write(str(self.path))
+        except Exception as e:
+            self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {e} (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น)")
+            QMessageBox.critical(self, APP_NAME, f"บันทึกไม่สำเร็จ:\n{e}\n\nลองใช้ 'บันทึกเป็น…'"); return
+        self._saved(str(self.path))
 
     def save_as(self):
         if not self.doc:
             return
-        default = str(self.path.with_name(self.path.stem + "_fixed.pdf")) if self.path else ""
+        default = str(self.path.with_name(self.path.stem + "_edit.pdf")) if self.path else ""
         f, _ = QFileDialog.getSaveFileName(self, "บันทึกเป็น", default, "PDF (*.pdf)")
         if not f:
             return
-        if self.path and Path(f).resolve() == self.path.resolve():
-            QMessageBox.warning(self, APP_NAME, "ห้ามบันทึกทับไฟล์ต้นฉบับ — กรุณาตั้งชื่อใหม่")
-            return
         try:
-            save_clean(self.doc, f)
+            self._write(f)
         except Exception as e:
             self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {e}")
             QMessageBox.critical(self, APP_NAME, f"บันทึกไม่สำเร็จ:\n{e}"); return
-        self.log(TAG_OK, f"บันทึกแล้ว: {f}")
+        self.path = Path(f)
+        self._saved(f)
+
+    def _saved(self, f):
         self.dirty = False
-        self.state_label.setText(f"✔ บันทึกแล้ว: {Path(f).name}")
-        self._update_actions()
+        self.log(TAG_OK, f"บันทึกแล้ว: {f} ({os.path.getsize(f) / 1024:,.0f} KB)")
+        self.state_label.setText(f"[บันทึกแล้ว] {Path(f).name}")
+        self._update_ui()
 
     def _confirm_discard(self):
         if not self.dirty:
             return True
-        r = QMessageBox.question(self, APP_NAME, "ยังไม่ได้บันทึกการเปลี่ยนแปลง ต้องการทิ้งหรือไม่?")
-        return r == QMessageBox.Yes
+        r = QMessageBox.question(self, APP_NAME, "ยังไม่ได้บันทึกการเปลี่ยนแปลง\nต้องการบันทึกก่อนหรือไม่?",
+                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        if r == QMessageBox.Save:
+            self.save()
+            return not self.dirty
+        return r == QMessageBox.Discard
 
     def closeEvent(self, e):
         e.accept() if self._confirm_discard() else e.ignore()
 
-    # ---------- แสดงผล ----------
-    def render(self):
+    def show_props(self):
+        m = self.doc.metadata or {}
+        size = f"{self.path.stat().st_size / 1024:,.0f} KB" if self.path and self.path.exists() else "-"
+        fonts = sorted({f[3] for p in self.doc for f in p.get_fonts()})
+        r = self.doc[0].rect
+        QMessageBox.information(self, "คุณสมบัติเอกสาร", "\n".join([
+            f"ไฟล์: {self.path or '-'}", f"ขนาดไฟล์: {size}", f"จำนวนหน้า: {self.doc.page_count}",
+            f"ขนาดหน้าแรก: {r.width * 25.4 / 72:.0f} × {r.height * 25.4 / 72:.0f} มม.",
+            f"ชื่อเรื่อง: {m.get('title') or '-'}", f"ผู้สร้าง: {m.get('author') or '-'}",
+            f"สร้างด้วย: {m.get('creator') or '-'} / {m.get('producer') or '-'}",
+            f"PDF เวอร์ชัน: {m.get('format') or '-'}", f"เข้ารหัส: {'ใช่' if self.doc.is_encrypted else 'ไม่'}",
+            f"ฟอนต์ ({len(fonts)}): " + (", ".join(fonts[:12]) + (" …" if len(fonts) > 12 else "")),
+        ]))
+
+    # ------------------------------------------------------------ pages
+    def _target_pages(self):
+        sel = self.thumbs.selected_pages()
+        return sel if sel else [self.viewer.current]
+
+    def rotate(self, deg):
+        pages = self._target_pages()
+        self._snapshot()
+        for i in pages:
+            self.doc[i].set_rotation((self.doc[i].rotation + deg) % 360)
+        self._changed(f"หมุน{'ขวา' if deg > 0 else 'ซ้าย'} หน้า {self._fmt(pages)}")
+
+    def delete_pages(self):
+        pages = self._target_pages()
+        if len(pages) >= self.doc.page_count:
+            QMessageBox.warning(self, APP_NAME, "ลบทุกหน้าไม่ได้ ต้องเหลืออย่างน้อย 1 หน้า"); return
+        if QMessageBox.question(self, APP_NAME, f"ลบหน้า {self._fmt(pages)} ?") != QMessageBox.Yes:
+            return
+        self._snapshot()
+        self.doc.delete_pages(pages)
+        self._changed(f"ลบหน้า {self._fmt(pages)}")
+
+    def insert_blank(self):
+        i = self.viewer.current
+        r = self.doc[i].rect
+        self._snapshot()
+        self.doc.new_page(i + 1, width=r.width, height=r.height)
+        self._changed(f"แทรกหน้าว่างหลังหน้า {i + 1}")
+
+    def reorder_pages(self, order):
+        self._snapshot()
+        self.doc.select(order)
+        self._changed("เรียงหน้าใหม่แล้ว")
+
+    def extract_pages(self):
+        pages = self._target_pages()
+        default = str(self.path.with_name(f"{self.path.stem}_p{pages[0] + 1}-{pages[-1] + 1}.pdf")) if self.path else ""
+        f, _ = QFileDialog.getSaveFileName(self, "แยกหน้าเป็นไฟล์ใหม่", default, "PDF (*.pdf)")
+        if not f:
+            return
+        out = pymupdf.open()
+        for i in pages:
+            out.insert_pdf(self.doc, from_page=i, to_page=i)
+        out.save(f, garbage=4, deflate=True)
+        self.log(TAG_OK, f"แยกหน้า {self._fmt(pages)} ไปที่ {f}")
+
+    def _merge(self, files, at=None):
+        self._snapshot()
+        added = 0
+        for f in files:
+            res = open_pdf(f)
+            if res.doc is None or res.doc.page_count == 0:
+                self.log(TAG_ERR, f"ข้ามไฟล์ {Path(f).name}: เปิดไม่ได้"); continue
+            if res.repaired:
+                self.log(TAG_WARN, f"{Path(f).name} เสีย — ซ่อมก่อนรวม")
+            pos = -1 if at is None else at + added
+            self.doc.insert_pdf(res.doc, start_at=pos)
+            added += res.doc.page_count
+        self._changed(f"เพิ่ม {added} หน้าจาก {len(files)} ไฟล์")
+
+    def merge_files(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "เลือกไฟล์ที่จะรวมต่อท้าย", "", "PDF (*.pdf)")
+        if files:
+            self._merge(files)
+
+    def insert_from_file(self):
+        f, _ = QFileDialog.getOpenFileName(self, "แทรกหน้าจากไฟล์", "", "PDF (*.pdf)")
+        if f:
+            self._merge([f], at=self.viewer.current + 1)
+
+    def _thumb_menu(self, pos):
         if not self.doc:
             return
-        page = self.doc[self.page_no]
-        pix = page.get_pixmap(matrix=pymupdf.Matrix(self.zoom, self.zoom), alpha=False)
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-        if self.hits:
-            from PySide6.QtGui import QPainter, QPen, QColor
-            p = QPainter(img)
-            p.setPen(QPen(QColor(0, 90, 255), 3))  # กรอบน้ำเงินหนา — ไม่ใช้แดง/ส้ม
-            for pno, r in self.hits:
-                if pno == self.page_no:
-                    p.drawRect(int(r.x0 * self.zoom), int(r.y0 * self.zoom),
-                               int(r.width * self.zoom), int(r.height * self.zoom))
-            p.end()
-        self.view.setPixmap(QPixmap.fromImage(img))
-        self._update_actions()
+        m = QMenu(self)
+        for a in (self.a_rot_l, self.a_rot_r, None, self.a_blank, self.a_insert, self.a_extract, None, self.a_delete):
+            m.addSeparator() if a is None else m.addAction(a)
+        m.exec(self.thumbs.mapToGlobal(pos))
 
-    def goto(self, n):
-        if self.doc and 0 <= n < self.doc.page_count:
-            self.page_no = n; self.render()
+    @staticmethod
+    def _fmt(pages):
+        return ", ".join(str(p + 1) for p in pages[:10]) + (" …" if len(pages) > 10 else "")
 
-    def set_zoom(self, z):
-        self.zoom = min(max(z, 0.3), 5.0); self.render()
+    # ------------------------------------------------------------ comments / edit
+    def _on_page_action(self, mode, index, rect):
+        page = self.doc[index]
+        if mode == "highlight":
+            words = [pymupdf.Rect(w[:4]) for w in page.get_text("words") if pymupdf.Rect(w[:4]).intersects(rect)]
+            self._snapshot()
+            if words:
+                a = page.add_highlight_annot([w.quad for w in words])
+                msg = f"ไฮไลต์ {len(words)} คำ หน้า {index + 1}"
+            else:  # หน้าสแกน: ไฮไลต์เป็นกรอบ
+                a = page.add_rect_annot(rect); a.set_colors(stroke=(1, 0.85, 0), fill=(1, 0.95, 0.4)); a.set_opacity(0.4)
+                msg = f"ไฮไลต์พื้นที่ หน้า {index + 1} (ไม่มีข้อความให้เลือก)"
+            a.update()
+            self._changed(msg, rebuild=False, pages=[index])
+        elif mode == "note":
+            text, ok = QInputDialog.getMultiLineText(self, "โน้ต", "ข้อความโน้ต:")
+            if ok and text.strip():
+                self._snapshot()
+                a = page.add_text_annot(rect.tl, text, icon="Note")
+                a.set_info(title=os.environ.get("USERNAME", "PDFThai")); a.update()
+                self._changed(f"เพิ่มโน้ต หน้า {index + 1}", rebuild=False, pages=[index])
+        elif mode == "textbox":
+            text, ok = QInputDialog.getMultiLineText(self, "เพิ่มข้อความ", "ข้อความ (รองรับภาษาไทย):")
+            if not ok or not text.strip():
+                return
+            size, ok = QInputDialog.getInt(self, "เพิ่มข้อความ", "ขนาดตัวอักษร (pt):", 12, 6, 72)
+            if not ok:
+                return
+            self._snapshot()
+            html = "<br>".join(t.replace("&", "&amp;").replace("<", "&lt;") for t in text.splitlines())
+            css = (f"@font-face{{font-family:sb;src:url(Sarabun-Regular.ttf);}}"
+                   f"*{{font-family:sb;font-size:{size}px;color:black;}}")
+            spare, scale = page.insert_htmlbox(rect, html, css=css, archive=pymupdf.Archive(str(app_dir() / "fonts")))
+            warn = "" if scale >= 1 else f" (ย่อตัวอักษรเหลือ {scale:.0%} ให้พอดีกรอบ)"
+            if spare < 0:
+                warn = " (กรอบเล็กเกินไป — ข้อความไม่ถูกใส่)"
+            self._changed(f"เพิ่มข้อความ หน้า {index + 1}{warn}", rebuild=False, pages=[index])
+        elif mode == "redact":
+            if QMessageBox.warning(self, "ปิดทับข้อมูล",
+                                   "ข้อความ/ภาพใต้กรอบจะถูกลบออกจากไฟล์อย่างถาวร (ไม่ใช่แค่ทับสีดำ)\nดำเนินการต่อ?",
+                                   QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                return
+            self._snapshot()
+            page.add_redact_annot(rect, fill=(0, 0, 0))
+            page.apply_redactions()
+            self._changed(f"ปิดทับข้อมูลถาวร หน้า {index + 1}", rebuild=False, pages=[index])
 
+    # ------------------------------------------------------------ search
     def do_search(self):
         q = self.search.text().strip()
         if not self.doc or not q:
             return
-        self.hits = [(i, r) for i, p in enumerate(self.doc) for r in p.search_for(q)]
-        if not self.hits:
+        self.viewer.hits = [(i, r) for i, p in enumerate(self.doc) for r in p.search_for(q)]
+        if not self.viewer.hits:
+            self.search_info.setText("ไม่พบ")
             self.log(TAG_INFO, f"ไม่พบ '{q}' (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน)")
-            self.state_label.setText(f"ค้นหา '{q}': ไม่พบ")
         else:
-            pages = sorted({i + 1 for i, _ in self.hits})
-            self.log(TAG_OK, f"พบ '{q}' {len(self.hits)} แห่ง ในหน้า {', '.join(map(str, pages))}")
-            self.state_label.setText(f"ค้นหา '{q}': พบ {len(self.hits)} แห่ง (กรอบสีน้ำเงิน)")
-            nxt = [i for i, _ in self.hits if i >= self.page_no]
-            self.page_no = nxt[0] if nxt else self.hits[0][0]
-        self.render()
+            pages = sorted({i for i, _ in self.viewer.hits})
+            self.search_info.setText(f"พบ {len(self.viewer.hits)} แห่ง")
+            self.log(TAG_OK, f"พบ '{q}' {len(self.viewer.hits)} แห่ง หน้า {self._fmt(pages)} (กรอบสีน้ำเงิน)")
+            nxt = [i for i in pages if i > self.viewer.current] or pages
+            self.viewer.goto(nxt[0])
+        self.viewer.rerender([])
 
-    # ---------- OCR ----------
+    # ------------------------------------------------------------ tools
     def run_ocr(self):
-        if not self.doc:
-            return
         if not self.tessdata:
             QMessageBox.warning(self, APP_NAME, "ไม่พบโมเดลภาษาไทย\nวางไฟล์ tha.traineddata ในโฟลเดอร์ tessdata ข้างโปรแกรม")
             return
         self.prog = QProgressDialog("กำลัง OCR…", "ยกเลิก", 0, self.doc.page_count, self)
         self.prog.setWindowTitle("OCR ภาษาไทย"); self.prog.setWindowModality(Qt.WindowModal)
         self.prog.setMinimumDuration(0)
-        self.worker = OcrWorker(self.doc, self.tessdata, self.tess_exe)
+        self.worker = OcrWorker(self.doc.tobytes(), self.tessdata, self.tess_exe)
         self.prog.canceled.connect(lambda: setattr(self.worker, "cancel", True))
         self.worker.progressed.connect(lambda i, t, m: (self.prog.setValue(i), self.prog.setLabelText(f"กำลัง OCR {m}")))
         self.worker.finished_ok.connect(self._ocr_done)
@@ -287,30 +872,62 @@ class MainWindow(QMainWindow):
         if any("ยกเลิก" in l for l in log):
             self.log(TAG_WARN, "OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
         else:
-            self.doc, self.ocr_text, self.hits, self.dirty = out, text, [], True
-            self.log(TAG_OK, "OCR เสร็จ — ค้นหาคำได้แล้ว กด 'บันทึกเป็น…' เพื่อเก็บไฟล์")
+            self._snapshot()
+            self.doc, self.ocr_text = out, text
+            self.viewer.hits = []
+            self._changed("OCR เสร็จ — ค้นหา/คัดลอกข้อความได้แล้ว")
             self.log(TAG_WARN, "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด")
-            self.state_label.setText("⚠ OCR แล้ว — ยังไม่ได้บันทึก")
-            self.render()
-        self._update_actions()
+        self._update_ui()
 
     def _ocr_failed(self, msg):
         self.prog.close()
         self.log(TAG_ERR, f"OCR ล้มเหลว: {msg}")
         QMessageBox.critical(self, APP_NAME, f"OCR ล้มเหลว:\n{msg}")
-        self._update_actions()
+        self._update_ui()
+
+    def compress(self):
+        q, ok = QInputDialog.getItem(self, "ลดขนาดไฟล์", "ระดับ:", [
+            "มาตรฐาน (รูป 150 dpi, คุณภาพ 75%)", "เล็กที่สุด (รูป 96 dpi, คุณภาพ 60%)",
+            "คุณภาพสูง (รูป 220 dpi, คุณภาพ 85%)"], 0, False)
+        if not ok:
+            return
+        dpi, qual = {"ม": (150, 75), "เ": (96, 60), "ค": (220, 85)}[q[0]]
+        before = len(self.doc.tobytes())
+        self._snapshot()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.doc.rewrite_images(dpi_threshold=dpi + 10, dpi_target=dpi, quality=qual)
+            self.doc.subset_fonts()
+            after = len(self.doc.tobytes(garbage=4, deflate=True))
+        except Exception as e:
+            self.history.pop()
+            self.log(TAG_ERR, f"ลดขนาดไม่สำเร็จ: {e}"); return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._changed(f"ลดขนาด: {before / 1024:,.0f} KB → ประมาณ {after / 1024:,.0f} KB "
+                      f"({(1 - after / max(before, 1)):.0%} เล็กลง) — กดบันทึกเพื่อเก็บ")
 
     def export_text(self):
-        if not self.doc:
-            return
         text = self.ocr_text or "\n\n".join(p.get_text() for p in self.doc)
         if not text.strip():
             QMessageBox.information(self, APP_NAME, "ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน"); return
         default = str(self.path.with_suffix(".txt")) if self.path else ""
         f, _ = QFileDialog.getSaveFileName(self, "ส่งออกข้อความ", default, "ข้อความ (*.txt)")
         if f:
-            Path(f).write_text(text, encoding="utf-8-sig")  # BOM ให้ Notepad เปิดไทยถูก
+            Path(f).write_text(text, encoding="utf-8-sig")
             self.log(TAG_OK, f"ส่งออกข้อความแล้ว: {f}")
+
+    def export_images(self):
+        d = QFileDialog.getExistingDirectory(self, "เลือกโฟลเดอร์ที่จะบันทึกรูป")
+        if not d:
+            return
+        dpi, ok = QInputDialog.getInt(self, "ส่งออกเป็นรูปภาพ", "ความละเอียด (dpi):", 150, 72, 600)
+        if not ok:
+            return
+        stem = self.path.stem if self.path else "page"
+        for i, p in enumerate(self.doc):
+            p.get_pixmap(dpi=dpi).save(str(Path(d) / f"{stem}_{i + 1:03d}.png"))
+        self.log(TAG_OK, f"ส่งออก {self.doc.page_count} รูป ไปที่ {d}")
 
 
 def main():
@@ -319,8 +936,9 @@ def main():
         sys.exit(run())
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    app.setStyle("Fusion")
     w = MainWindow(); w.show()
-    if len(sys.argv) > 1:
+    if len(sys.argv) > 1 and not sys.argv[1].startswith("--"):
         w.load(sys.argv[1])
     sys.exit(app.exec())
 
