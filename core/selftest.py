@@ -6,6 +6,7 @@ import pymupdf
 from .ocr import ocr_document
 from .paths import app_dir, find_tessdata, find_tesseract_exe
 from .repair import open_pdf
+from .thaitext import FLAGS_TEXT
 
 TH = "ใบแจ้งหนี้ เลขที่ 2569/001\nบริษัท ตัวอย่าง จำกัด\nจำนวนเงินรวมทั้งสิ้น 15,000 บาท"
 
@@ -69,6 +70,26 @@ def run() -> int:
         t = b[0].get_text()
         ok = rb.ok and "ย่อหน้าถัดไปต้องอยู่ครบ" in t and bool(search_page(b[0], "อัตโนมัติ"))
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] paragraph edit: {rb.message}")
+        # แก้บนหน้า: ย่อหน้ายาวขึ้น -> ตารางด้านล่างถูกดันลง ไม่ซ้ำ ไม่ทับ
+        from .textedit import BlockEditor, BlockOptions, paragraphs_on_page
+        q = pymupdf.open(); qp = q.new_page()
+        for k, t in enumerate(["Our company is one of the leading logistics providers in",
+                               "Thailand, serving customers with end-to-end services under",
+                               "ISO 9001: 2015 for your consideration."]):
+            qp.insert_text((72, 100 + k * 12), t, fontname="helv", fontsize=10)
+        qp.draw_rect(pymupdf.Rect(72, 140, 400, 200), color=(0, 0, 0))
+        qp.insert_text((80, 160), "Ocean Freight 888", fontname="helv", fontsize=10)
+        pq = [x for x in paragraphs_on_page(qp) if len(x.lines) == 3]
+        y_before = qp.search_for("Ocean Freight")[0].y0
+        rq = BlockEditor(q, pq[0]).commit(pq[0].text + " ข้อความไทยเพิ่มเติมเพื่อให้ยาวขึ้นอีกหลายบรรทัด" * 4,
+                                          BlockOptions(push=True)) if pq else None
+        tq = q[0].get_text(flags=FLAGS_TEXT)
+        moved = q[0].search_for("Ocean Freight")
+        ok = (rq is not None and rq.ok and rq.pushed > 0 and not rq.overlap and tq.count("Ocean Freight") == 1
+              and tq.count("Our company") == 1 and moved and moved[0].y0 > y_before + 5
+              and bool(search_page(q[0], "ข้อความไทยเพิ่มเติม")))
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] inline edit push-down: {rq and rq.message}")
+
         add_watermark(b, [0], Watermark("สำเนา"))
         n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))
         t = b[0].get_text()

@@ -43,7 +43,19 @@ def search_page(page: pymupdf.Page, query: str) -> list:
 _BFCHAR = re.compile(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>")
 
 
+_GMAP_CACHE: dict[str, dict[int, str]] = {}
+
+
 def _glyph_unicode_map(font_bytes: bytes) -> dict[int, str]:
+    """gid -> ข้อความ unicode (แคชตามเนื้อฟอนต์ — อ่าน GSUB ครั้งเดียวต่อฟอนต์)."""
+    import hashlib
+    key = hashlib.md5(font_bytes).hexdigest()
+    if key not in _GMAP_CACHE:
+        _GMAP_CACHE[key] = _glyph_unicode_map_raw(font_bytes)
+    return _GMAP_CACHE[key]
+
+
+def _glyph_unicode_map_raw(font_bytes: bytes) -> dict[int, str]:
     """gid -> ข้อความ unicode รวมรูปอักษรทดแทนจาก GSUB."""
     try:
         from fontTools.ttLib import TTFont
@@ -135,20 +147,35 @@ def _fix_tounicode(doc: pymupdf.Document, cmap_xref: int, gmap: dict[int, str]) 
 
 
 def insert_text_box(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str,
-                    font_bytes: bytes, font_file: str, **kw):
-    """insert_htmlbox + ซ่อม ToUnicode ของฟอนต์ที่เพิ่งฝัง. html ต้อง escape แล้ว."""
+                    font_bytes: bytes, font_file: str, extra_fonts=(), **kw):
+    """insert_htmlbox + ซ่อม ToUnicode ของฟอนต์ที่เพิ่งฝัง. html ต้อง escape แล้ว.
+    extra_fonts = [(bytes, ชื่อไฟล์)] ฟอนต์เพิ่มเติมที่ html อ้างถึง (เช่น ฟอนต์ไทยสำรอง)."""
     doc = page.parent
     start = doc.xref_length()
-    res = page.insert_htmlbox(rect, html, css=css, archive=pymupdf.Archive((font_bytes, font_file)), **kw)
-    gmap = None
+    fonts = [(font_bytes, font_file), *extra_fonts]
+    arch = pymupdf.Archive()
+    for fb, fn in fonts:
+        arch.add(fb, fn)
+    res = page.insert_htmlbox(rect, html, css=css, archive=arch, **kw)
+    names = {}
+    for fb, _fn in fonts:
+        try:
+            names[re.sub(r"[^a-z0-9]", "", pymupdf.Font(fontbuffer=fb).name.lower())] = fb
+        except Exception:
+            pass
     for x in range(start, doc.xref_length()):
         obj = doc.xref_object(x, compressed=True)
         if "/Subtype/Type0" in obj and "/ToUnicode" in obj:
             m = re.search(r"/ToUnicode (\d+) 0 R", obj)
-            if m:
-                if gmap is None:
-                    gmap = _glyph_unicode_map(font_bytes)
-                _fix_tounicode(doc, int(m.group(1)), gmap)
+            if not m:
+                continue
+            fb = font_bytes
+            if len(fonts) > 1:
+                bm = re.search(r"/BaseFont/([^/\s<>\[\]]+)", obj)
+                raw = re.sub(r"#([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), bm.group(1)) if bm else ""
+                base = re.sub(r"[^a-z0-9]", "", raw.split("+")[-1].lower())
+                fb = names.get(base, font_bytes)
+            _fix_tounicode(doc, int(m.group(1)), _glyph_unicode_map(fb))
     return res
 
 
@@ -170,10 +197,30 @@ def tokenize(text: str) -> list[str]:
         return re.findall(r"\S+|\s+", text)
 
 
-def wrap_text(text: str, font_bytes: bytes, size: float, width: float) -> list[str]:
-    """ตัดข้อความเป็นบรรทัดที่กว้างไม่เกิน width (pt) — คำไทยไม่ถูกหั่นกลางคำ."""
+_THAI_RUN = re.compile(r"[\u0e00-\u0e7f]+")
+
+
+def thai_runs(text: str):
+    """แยกข้อความเป็นช่วง (ข้อความ, เป็นไทยไหม)."""
+    pos = 0
+    for m in _THAI_RUN.finditer(text):
+        if m.start() > pos:
+            yield text[pos:m.start()], False
+        yield m.group(), True
+        pos = m.end()
+    if pos < len(text):
+        yield text[pos:], False
+
+
+def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font_bytes: bytes | None = None) -> list[str]:
+    """ตัดข้อความเป็นบรรทัดที่กว้างไม่เกิน width (pt) — คำไทยไม่ถูกหั่นกลางคำ.
+    thai_font_bytes = ฟอนต์ที่ใช้กับตัวอักษรไทย (ถ้าฟอนต์หลักไม่มีอักษรไทย)."""
     font = pymupdf.Font(fontbuffer=font_bytes)
-    meas = lambda s: font.text_length(s, fontsize=size) * 1.02  # เผื่อ 2%
+    tfont = pymupdf.Font(fontbuffer=thai_font_bytes) if thai_font_bytes else None
+    if tfont:
+        meas = lambda s: sum((tfont if th else font).text_length(r, fontsize=size) for r, th in thai_runs(s)) * 1.02
+    else:
+        meas = lambda s: font.text_length(s, fontsize=size) * 1.02  # เผื่อ 2%
     out: list[str] = []
     for para in text.split("\n"):
         line = ""

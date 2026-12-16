@@ -18,7 +18,7 @@ from pathlib import Path
 import pymupdf
 
 from .paths import app_dir
-from .thaitext import FLAGS_TEXT, html_escape, insert_text_box, join_lines, normalize_thai, wrap_text
+from .thaitext import FLAGS_TEXT, html_escape, insert_text_box, join_lines, normalize_thai, thai_runs, wrap_text
 
 _THAI = re.compile(r"[\u0e00-\u0e7f]")
 
@@ -167,12 +167,12 @@ def _base14(line: LineInfo) -> str | None:
     return None
 
 
-def choose_font(doc, page, line: LineInfo, text: str) -> tuple[bytes, str, str, str]:
-    """คืนค่า (font bytes, ext, ป้ายชื่อ, ชนิด)."""
-    need = set(text) - {" "}
-    emb = _embedded_font(doc, page, line.font)
+def choose_font(doc, page, line: LineInfo, text: str, pre=None) -> tuple[bytes, str, str, str]:
+    """คืนค่า (font bytes, ext, ป้ายชื่อ, ชนิด). pre = (ฟอนต์ฝัง, ตัวอักษรที่ใช้) ที่หาไว้แล้ว."""
+    need = set(text) - {" ", "\n"}
+    emb = pre[0] if pre else _embedded_font(doc, page, line.font)
     if emb:
-        used = _chars_used_with_font(doc, line.font)
+        used = pre[1] if pre else _chars_used_with_font(doc, line.font)
         try:
             f = pymupdf.Font(fontbuffer=emb[0])
             has_all = all(f.has_glyph(ord(c)) for c in need)
@@ -185,8 +185,10 @@ def choose_font(doc, page, line: LineInfo, text: str) -> tuple[bytes, str, str, 
     style_free = re.sub(r"(bold|italic|regular|oblique|mt|psmt)+$", "", base)
     cands = [base]
     if line.bold:
-        cands += [style_free + "bold"]
-    cands += [style_free]
+        cands += [style_free + "bold", style_free + "boldmt", style_free + "bolditalic" if line.italic else ""]
+    elif line.italic:
+        cands += [style_free + "italic"]
+    cands += [style_free, style_free + "regular", style_free + "mt"]
     for c in cands:
         if c in sysf:
             try:
@@ -260,58 +262,354 @@ def _place(page, x: float, baseline: float, text: str, font_bytes, ext, size, co
     return spare >= 0
 
 
+# ------------------------------------------------------------------ ย่อหน้า (กลุ่มข้อความ)
+@dataclass
+class Paragraph:
+    page_no: int
+    lines: list[LineInfo]
+    breaks: list[str]          # ระหว่างบรรทัด: " " = ตัดบรรทัดอัตโนมัติ, "\n" = ขึ้นบรรทัดใหม่จริง
+
+    @property
+    def bbox(self) -> pymupdf.Rect:
+        r = pymupdf.Rect(self.lines[0].bbox)
+        for l in self.lines[1:]:
+            r |= l.bbox
+        return r
+
+    @property
+    def text(self) -> str:
+        out = self.lines[0].text
+        for br, l in zip(self.breaks, self.lines[1:]):
+            out = (out + "\n" + l.text) if br == "\n" else join_lines([out, l.text])
+        return out
+
+    @property
+    def first(self) -> LineInfo:
+        return self.lines[0]
+
+
+def _tabbed(ln: LineInfo) -> bool:
+    """บรรทัดที่มีช่องว่างใหญ่ระหว่างคำ (จัดคอลัมน์ด้วย tab เช่น 'TO : ลูกค้า') — ไม่รวมกับบรรทัดอื่น."""
+    xs = sorted(ln.span_bboxes, key=lambda r: r.x0)
+    return any(b.x0 - a.x1 > ln.size * 1.5 for a, b in zip(xs, xs[1:]))
+
+
+def _rules(page: pymupdf.Page) -> list[tuple[float, float, float]]:
+    """เส้นแนวนอน/ขอบบน-ล่างของกล่องสี (y, x0, x1) — ใช้แบ่งย่อหน้า (เช่น แถวตาราง)."""
+    out = []
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return out
+    for d in drawings:
+        r = pymupdf.Rect(d["rect"])
+        if r.width < 4:
+            continue
+        if r.height <= 2.5:
+            out.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
+        else:
+            out += [(r.y0, r.x0, r.x1), (r.y1, r.x0, r.x1)]
+    return out
+
+
+def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
+    lines = sorted(lines_on_page(page), key=lambda l: (round(l.origin.y, 1), l.origin.x))
+    rules = _rules(page)
+    paras: list[Paragraph] = []
+
+    def separated(a: LineInfo, b: LineInfo) -> bool:
+        lo, hi = a.origin.y, b.origin.y - b.size * 0.6
+        x0, x1 = min(a.bbox.x0, b.bbox.x0), max(a.bbox.x1, b.bbox.x1)
+        return any(lo < y < hi and rx1 > x0 and rx0 < x1 for y, rx0, rx1 in rules)
+
+    for ln in lines:
+        target = None
+        if not _tabbed(ln):
+            for p in paras:
+                a = p.lines[-1]
+                dy = ln.origin.y - a.origin.y
+                left = min(l.origin.x for l in p.lines)
+                if (not _tabbed(a) and a.bold == ln.bold and abs(a.size - ln.size) <= a.size * 0.12
+                        and a.size * 0.8 <= dy <= a.size * 1.75
+                        and abs(ln.origin.x - left) <= a.size * 1.2 and not separated(a, ln)):
+                    target = p
+                    break
+        if target:
+            target.lines.append(ln)
+        else:
+            paras.append(Paragraph(page.number, [ln], []))
+    for p in paras:  # ตัดสินว่าแต่ละรอยต่อเป็นการตัดบรรทัดอัตโนมัติหรือขึ้นบรรทัดใหม่จริง
+        right = max(l.bbox.x1 for l in p.lines)
+        for a, b in zip(p.lines, p.lines[1:]):
+            first_word = (b.text.split() or [""])[0]
+            w_word = b.bbox.width * len(first_word) / max(len(b.text), 1)
+            soft = a.bbox.x1 + w_word + a.size * 0.3 > right - a.size * 0.5
+            p.breaks.append(" " if soft else "\n")
+    return paras
+
+
+def paragraph_at(page: pymupdf.Page, pt: pymupdf.Point) -> Paragraph | None:
+    for p in paragraphs_on_page(page):
+        for l in p.lines:
+            r = l.bbox
+            if pymupdf.Rect(r.x0 - 2, r.y0 - 2, r.x1 + 2, r.y1 + 2).contains(pt):
+                return p
+    return None
+
+
 def block_lines(page: pymupdf.Page, line: LineInfo) -> list[LineInfo]:
-    """บรรทัดทั้งหมดในย่อหน้าเดียวกัน (ตามที่ MuPDF จัดกลุ่ม) เรียงบนลงล่าง."""
-    same = [l for l in lines_on_page(page) if l.block == line.block]
-    return sorted(same, key=lambda l: (round(l.origin.y, 1), l.origin.x)) or [line]
+    """บรรทัดทั้งหมดในย่อหน้าเดียวกับ line (เรียงบนลงล่าง)."""
+    for p in paragraphs_on_page(page):
+        if any(l.bbox == line.bbox for l in p.lines):
+            return p.lines
+    return [line]
 
 
 def block_text(lines: list[LineInfo]) -> str:
     return join_lines([l.text for l in lines])
 
 
-def replace_block(doc: pymupdf.Document, lines: list[LineInfo], new_text: str) -> EditResult:
-    """แก้ทั้งย่อหน้า: ตัดบรรทัดใหม่อัตโนมัติ (ตัดคำไทยถูก) ภายในกรอบเดิม.
-    ถ้ายาวกว่าที่ว่างด้านล่าง จะย่อตัวอักษรลง — ย่อหน้าอื่นไม่ถูกดัน."""
-    first = lines[0]
-    page = doc[first.page_no]
-    if page.rotation:
-        return EditResult(False, message="หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ")
-    new_text = new_text.strip()
-    font_bytes, ext, label, kind = choose_font(doc, page, first, new_text.replace("\n", "") or " ")
+# ------------------------------------------------------------------ วางทั้งย่อหน้า
+@dataclass
+class BlockOptions:
+    push: bool = True     # ข้อความยาวขึ้น -> ดันเนื้อหาด้านล่างลง
+    fit: bool = False     # ย่อตัวอักษรให้พอดีที่ว่างเดิม (แทนการดัน)
+
+
+@dataclass
+class BlockResult:
+    ok: bool
+    lines: int = 0
+    scale: float = 1.0
+    pushed: float = 0.0          # ดันเนื้อหาด้านล่างลงกี่ pt
+    overlap: bool = False        # ทับเนื้อหาด้านล่าง
+    off_page: float = 0.0        # ล้นขอบกระดาษกี่ pt
+    font_label: str = ""
+    font_kind: str = ""
+    message: str = ""
+    bottom: float = 0.0          # baseline+descent ของบรรทัดสุดท้าย (pt)
+
+
+_BASE_CACHE: dict = {}
+
+
+def _baseline_offset(font_bytes, ext, size, color, lh) -> float:
+    key = (hashlib.md5(font_bytes).hexdigest(), round(size, 2), round(lh, 2))
+    if key not in _BASE_CACHE:
+        tmp = pymupdf.open()
+        p = tmp.new_page(width=400, height=size * 6 + lh * 3)
+        _insert_lines(p, pymupdf.Rect(0, 0, 400, p.rect.height), ["Hg"], font_bytes, ext, size, color, lh)
+        spans = [s for b in p.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
+        _BASE_CACHE[key] = spans[0]["origin"][1] if spans else size
+    return _BASE_CACHE[key]
+
+
+def _insert_lines(page, rect, lines, font_bytes, ext, size, color, lh, thai_fb=None):
+    h = hashlib.md5(font_bytes).hexdigest()[:12]
+    fname = f"f{h}.{ext if ext in ('ttf', 'otf', 'cff') else 'ttf'}"
+    rgb = "#%02x%02x%02x" % tuple(int(c * 255) for c in color)
+    css = (f"@font-face{{font-family:f{h};src:url({fname});}}"
+           f"*{{font-family:f{h};font-size:{size:.2f}px;color:{rgb};white-space:pre;margin:0;padding:0;"
+           f"line-height:{lh:.2f}px;}}body{{padding-top:{size:.2f}px;}}")
+    extra = ()
+    if thai_fb:
+        th = hashlib.md5(thai_fb).hexdigest()[:12]
+        css += f"@font-face{{font-family:t{th};src:url(t{th}.ttf);}}.th{{font-family:t{th};}}"
+        extra = ((thai_fb, f"t{th}.ttf"),)
+
+        def esc(t):
+            return "".join(f'<span class="th">{html_escape(r)}</span>' if is_th else html_escape(r)
+                           for r, is_th in thai_runs(t))
+    else:
+        esc = html_escape
+    html = "<br>".join(esc(t) if t else "&#8203;" for t in lines)
+    return insert_text_box(page, rect, html, css, font_bytes, fname, extra_fonts=extra, scale_low=1)
+
+
+def _content_items(page) -> list[pymupdf.Rect]:
+    items = [pymupdf.Rect(l.bbox) for l in lines_on_page(page)]
+    try:
+        items += [pymupdf.Rect(d["rect"]) for d in page.get_drawings()]
+    except Exception:
+        pass
+    for info in page.get_image_info():
+        items.append(pymupdf.Rect(info["bbox"]))
+    for a in page.annots() or []:
+        items.append(pymupdf.Rect(a.rect))
+    for w in page.widgets() or []:
+        items.append(pymupdf.Rect(w.rect))
+    page_r = page.rect
+    return [r for r in items if not r.is_empty and r.height < page_r.height * 0.9]  # ไม่นับพื้นหลังเต็มหน้า
+
+
+def _shift_down(page, y_from: float, y_to: float, dy: float) -> None:
+    """ย้ายทุกอย่างในแถบ y_from..y_to ลงไป dy (ข้อความยังเป็นข้อความ ค้นหา/แก้ได้)."""
+    doc = page.parent
+    W = page.rect.width
+    band = pymupdf.Rect(page.rect.x0, y_from, page.rect.x1, y_to)
+    src = pymupdf.open()
+    src.insert_pdf(doc, from_page=page.number, to_page=page.number, annots=False, widgets=False)
+    sp = src[0]  # สำเนาต้องเหลือเฉพาะแถบนี้ — กันข้อความนอกแถบค้างในไฟล์ (มองไม่เห็นแต่ค้นเจอ)
+    for r in (pymupdf.Rect(sp.rect.x0, sp.rect.y0 - 1, sp.rect.x1, y_from),
+              pymupdf.Rect(sp.rect.x0, y_to, sp.rect.x1, sp.rect.y1 + 1)):
+        if r.height > 0:
+            sp.add_redact_annot(r, fill=False)
+    sp.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
+                        graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                        text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    page.add_redact_annot(band, fill=False)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                          text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    page.show_pdf_page(band + (0, dy, 0, dy), src, 0, clip=band, keep_proportion=False)
+    for a in list(page.annots() or []):
+        r = pymupdf.Rect(a.rect)
+        if r.y0 >= y_from - 0.5 and r.y1 <= y_to + 0.5:
+            a.set_rect(r + (0, dy, 0, dy)); a.update()
+    for w in list(page.widgets() or []):
+        r = pymupdf.Rect(w.rect)
+        if r.y0 >= y_from - 0.5 and r.y1 <= y_to + 0.5:
+            w.rect = r + (0, dy, 0, dy); w.update()
+    for lk in page.get_links():
+        r = pymupdf.Rect(lk["from"])
+        if r.y0 >= y_from - 0.5 and r.y1 <= y_to + 0.5:
+            lk["from"] = r + (0, dy, 0, dy); page.update_link(lk)
+
+
+class BlockEditor:
+    """แก้ทั้งย่อหน้า: เลือกฟอนต์ครั้งเดียว, พรีวิวบนสำเนาหน้า, แล้วค่อยลงไฟล์จริง."""
+
+    def __init__(self, doc: pymupdf.Document, para: Paragraph):
+        self.doc, self.para = doc, para
+        page = doc[para.page_no]
+        self.rotated = bool(page.rotation)
+        self.src = pymupdf.open()
+        self.src.insert_pdf(doc, from_page=para.page_no, to_page=para.page_no)
+        self.src_bytes = self.src.tobytes()
+        first = para.first
+        self._used = _chars_used_with_font(doc, first.font)
+        self._emb = _embedded_font(doc, page, first.font)
+        self._fonts: dict = {}
+
+    def font_for(self, text: str):
+        """(ฟอนต์หลัก, ext, ป้ายชื่อ, ชนิด, ฟอนต์ไทยเสริม|None)."""
+        need = frozenset(set(text) - {" ", "\n"})
+        if need not in self._fonts:
+            first = self.para.first
+            page = self.doc[self.para.page_no]
+            pre = (self._emb, self._used)
+            res = choose_font(self.doc, page, first, "".join(need) or " ", pre=pre)
+            thai = {c for c in need if _THAI.match(c)}
+            if res[3] == "fallback" and thai and need - thai:
+                # ฟอนต์เดิมไม่มีอักษรไทย: ใช้ฟอนต์เดิมกับภาษาอังกฤษ/ตัวเลข + Sarabun เฉพาะคำไทย
+                prim = choose_font(self.doc, page, first, "".join(need - thai), pre=pre)
+                if prim[3] != "fallback":
+                    sb = app_dir() / "fonts" / ("Sarabun-Bold.ttf" if first.bold else "Sarabun-Regular.ttf")
+                    res = (prim[0], prim[1], prim[2] + " + Sarabun เฉพาะคำไทย", "mixed", sb.read_bytes())
+            self._fonts[need] = res if len(res) == 5 else (*res, None)
+        return self._fonts[need]
+
+    def preview(self, text: str, opts: BlockOptions, zoom: float):
+        tmp = pymupdf.open("pdf", self.src_bytes)
+        res = apply_block(tmp[0], self.para, text, self.font_for(text), opts)
+        pix = tmp[0].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False, annots=True)
+        return pix, res
+
+    def commit(self, text: str, opts: BlockOptions) -> BlockResult:
+        return apply_block(self.doc[self.para.page_no], self.para, text, self.font_for(text), opts)
+
+
+def block_geometry(page: pymupdf.Page, para: Paragraph) -> tuple[float, float, float]:
+    """(ขอบซ้าย, ขอบขวาที่ตัดบรรทัด, ระยะบรรทัด) ของย่อหน้า."""
+    lines, first = para.lines, para.first
     x0 = min(l.origin.x for l in lines)
-    # ย่อหน้าหลายบรรทัด: คงความกว้างเดิม / บรรทัดเดียว: ใช้ที่ว่างทางขวาได้
-    right = max(l.bbox.x1 for l in lines) if len(lines) > 1 else _room_right(page, first)
-    width = right - x0
+    multi = len(lines) > 1 and " " in para.breaks
+    right = max(l.bbox.x1 for l in lines) if multi else _room_right(page, first)
+    right = max(right, max(l.bbox.x1 for l in lines))
     gaps = [b.origin.y - a.origin.y for a, b in zip(lines, lines[1:]) if b.origin.y - a.origin.y > 1]
-    lh_ratio = (sorted(gaps)[len(gaps) // 2] / first.size) if gaps else 1.35
-    # พื้นที่ด้านล่างจนถึงย่อหน้าถัดไป (ที่ซ้อนแนวนอนกับย่อหน้านี้)
-    last_y = max(l.bbox.y1 for l in lines)
-    limit = page.rect.y1 - 18
-    for o in lines_on_page(page):
-        if o.block != first.block and o.bbox.y0 >= last_y - 1 and o.bbox.x1 > x0 and o.bbox.x0 < right:
-            limit = min(limit, o.bbox.y0)
+    lh = sorted(gaps)[len(gaps) // 2] if gaps else first.size * 1.2
+    return x0, right, lh
+
+
+def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, font, opts: BlockOptions) -> BlockResult:
+    first, lines = para.first, para.lines
+    if page.rotation:
+        return BlockResult(False, message="หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ")
+    font_bytes, ext, label, kind, thai_fb = font
+    new_text = "\n".join(l.rstrip() for l in new_text.strip("\n").split("\n")).strip()
+    x0, right, lh = block_geometry(page, para)
+    width = right - x0
+    lh_ratio = lh / first.size
+    old_bottom = lines[-1].origin.y + first.size * 0.25
+    pb = para.bbox
+    # เนื้อหาถัดลงไป (ข้อความ/ตาราง/รูป) ที่อยู่ในแนวคอลัมน์เดียวกัน
+    below = [r for r in _content_items(page)
+             if r.y0 >= old_bottom - 0.5 and r.x1 > x0 and r.x0 < right and not r.intersects(pb)]
+    next_top = min((r.y0 for r in below), default=page.rect.y1)
+    page_limit = page.rect.y1 - 14
     _erase(page, lines)
     if not new_text:
-        return EditResult(True, label, kind, 1.0, "ลบทั้งย่อหน้าแล้ว")
+        return BlockResult(True, 0, 1.0, font_label=label, font_kind=kind, message="ลบทั้งย่อหน้าแล้ว",
+                           bottom=first.origin.y)
     size, scale = first.size, 1.0
+    limit = next_top if below else page_limit
     while True:
-        wrapped = wrap_text(new_text, font_bytes, size, width)
-        bottom = first.origin.y + (len(wrapped) - 1) * size * lh_ratio + size * 0.3
-        if bottom <= limit or scale <= 0.6:
+        wrapped = wrap_text(new_text, font_bytes, size, width, thai_fb)
+        bottom = first.origin.y + (len(wrapped) - 1) * size * lh_ratio + size * 0.25
+        if not opts.fit or bottom <= limit or scale <= 0.6:
             break
         scale -= 0.05
         size = first.size * scale
-    for k, text in enumerate(wrapped):
-        if text and not _place(page, x0, first.origin.y + k * size * lh_ratio, text,
-                               font_bytes, ext, size, first.color, width + 5):
-            return EditResult(False, label, kind, scale, "วางข้อความไม่สำเร็จ")
-    msg = f"จัดเป็น {len(wrapped)} บรรทัด"
+    res = BlockResult(True, len(wrapped), scale, font_label=label, font_kind=kind, bottom=bottom)
+    grow = bottom - old_bottom
+    if grow > 0.5 and below and bottom > next_top - 1 and opts.push and not opts.fit:
+        # หาเนื้อหาหลัก (ไม่รวมท้ายกระดาษที่แยกห่างลงไป) แล้วดันลง
+        items = sorted(below, key=lambda r: r.y0)
+        body_bottom = items[0].y1
+        footer_top = None
+        for r in items[1:]:
+            if r.y0 > body_bottom + grow + 6 and r.y0 > page.rect.height * 0.85:
+                footer_top = r.y0
+                break
+            body_bottom = max(body_bottom, r.y1)
+        floor = (footer_top - 4) if footer_top else page_limit + 10
+        if body_bottom + grow > floor:
+            res.off_page = body_bottom + grow - floor
+            res.overlap = True
+        else:
+            y_from = (old_bottom + next_top) / 2 if next_top > old_bottom else next_top - 0.5
+            _shift_down(page, y_from, body_bottom + 1, grow)
+            res.pushed = grow
+    elif below and bottom > next_top + 0.5:
+        res.overlap = True
+    if not below and bottom > page_limit:
+        res.off_page = bottom - page_limit
+    base = _baseline_offset(font_bytes, ext, size, first.color, size * lh_ratio)
+    top = first.origin.y - base
+    rect = pymupdf.Rect(x0, top, x0 + width + size * 2, top + size * 2 + len(wrapped) * size * lh_ratio + size * 2)
+    spare, _ = _insert_lines(page, rect, wrapped, font_bytes, ext, size, first.color, size * lh_ratio, thai_fb)
+    if spare < 0:
+        return BlockResult(False, message="วางข้อความไม่สำเร็จ (พื้นที่ไม่พอ)")
+    parts = [f"{len(wrapped)} บรรทัด"]
     if scale < 0.999:
-        msg += f" — ยาวกว่าที่ว่าง ย่อตัวอักษรเหลือ {scale:.0%}"
-        if bottom > limit:
-            msg += " (ยังล้นไปทับย่อหน้าถัดไป — โปรดตัดข้อความให้สั้นลง)"
-    return EditResult(True, label, kind, scale, msg)
+        parts.append(f"ย่อตัวอักษรเหลือ {scale:.0%}")
+    if res.pushed:
+        parts.append(f"ดันเนื้อหาด้านล่างลง {res.pushed:.0f} pt")
+    if res.off_page:
+        parts.append(f"ล้นขอบกระดาษ {res.off_page * 25.4 / 72:.0f} มม.")
+    elif res.overlap:
+        parts.append("ทับเนื้อหาด้านล่าง")
+    res.message = " • ".join(parts)
+    return res
+
+
+def replace_block(doc: pymupdf.Document, lines: list[LineInfo], new_text: str) -> EditResult:
+    """(ใช้ใน selftest) แก้ทั้งย่อหน้าแบบย่อให้พอดี — ไม่ดันเนื้อหาอื่น."""
+    page = doc[lines[0].page_no]
+    para = Paragraph(page.number, lines, [" "] * (len(lines) - 1))
+    ed = BlockEditor(doc, para)
+    r = ed.commit(new_text, BlockOptions(push=False, fit=True))
+    return EditResult(r.ok, r.font_label, r.font_kind, r.scale, r.message)
 
 
 def replace_line(doc: pymupdf.Document, line: LineInfo, new_text: str) -> EditResult:

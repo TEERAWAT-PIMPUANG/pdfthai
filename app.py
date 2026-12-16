@@ -18,11 +18,12 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
     QCheckBox, QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QScrollArea,
-    QSpinBox, QStyle, QToolBar, QVBoxLayout, QWidget, QAbstractItemView,
+    QSpinBox, QStackedWidget, QStyle, QTabWidget, QToolBar, QVBoxLayout, QWidget, QAbstractItemView,
 )
 
 from core.ocr import ocr_document
-from core.textedit import LineInfo, block_lines, block_text, lines_on_page, replace_block, replace_line
+from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
+from core.inlineedit import InlineTextEditor
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, html_escape, insert_text_box, search_page
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
@@ -38,7 +39,7 @@ HIT_PEN = QColor(0, 90, 255)        # กรอบผลค้นหา: น้�
 SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
 MODES = {
     "select": "เลือก/เลื่อน",
-    "edittext": "แก้ข้อความ — ชี้บรรทัดที่ต้องการแล้วคลิก",
+    "edittext": "แก้ข้อความ — คลิกย่อหน้าที่ต้องการ แก้บนหน้าได้เลย (Ctrl+Enter = ตกลง, Esc = ยกเลิก)",
     "highlight": "ไฮไลต์ — ลากคลุมข้อความ",
     "note": "โน้ต — คลิกตำแหน่งที่ต้องการ",
     "textbox": "เพิ่มข้อความ — ลากกรอบที่ต้องการ",
@@ -107,6 +108,8 @@ class PageWidget(QLabel):
 
     def mousePressEvent(self, e):
         mode = self.viewer.mode
+        if self.viewer.finish_inline():  # คลิกที่อื่นระหว่างแก้ข้อความ = ตกลง
+            return
         if e.button() == Qt.LeftButton and mode == "select":
             pt = self.to_pdf(e.position().toPoint())
             if self.viewer.widget_at(self.index, pt) is not None:
@@ -129,8 +132,8 @@ class PageWidget(QLabel):
             self.setCursor(Qt.PointingHandCursor if on else Qt.ArrowCursor)
             return
         if self.viewer.mode == "edittext":
-            ln = self.viewer.line_at(self.index, self.to_pdf(e.position().toPoint()))
-            key = (self.index, tuple(ln.bbox)) if ln else None
+            pa = self.viewer.para_at(self.index, self.to_pdf(e.position().toPoint()))
+            key = (self.index, tuple(pa.bbox)) if pa else None
             if key != self.viewer.hover:
                 self.viewer.hover = key
                 self.update()
@@ -161,10 +164,16 @@ class PageWidget(QLabel):
             if pno == self.index:
                 rr = r * page.rotation_matrix
                 p.drawRect(QRect(int(rr.x0 * z), int(rr.y0 * z), int(rr.width * z), int(rr.height * z)))
-        if self.viewer.mode == "edittext" and self.viewer.hover and self.viewer.hover[0] == self.index:
-            rr = pymupdf.Rect(self.viewer.hover[1]) * page.rotation_matrix
-            p.setPen(QPen(HIT_PEN, 2, Qt.DashLine))
-            p.drawRect(QRect(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4))
+        if self.viewer.mode == "edittext" and not self.viewer.inline_active():
+            # กรอบทุกกลุ่มข้อความ (เทาเส้นประ) + กลุ่มที่ชี้อยู่ (น้ำเงินหนา) — แบบ Acrobat
+            p.setPen(QPen(QColor(150, 150, 150), 1, Qt.DotLine))
+            for pa in self.viewer.paras_on(self.index):
+                rr = pa.bbox * page.rotation_matrix
+                p.drawRect(QRect(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4))
+            if self.viewer.hover and self.viewer.hover[0] == self.index:
+                rr = pymupdf.Rect(self.viewer.hover[1]) * page.rotation_matrix
+                p.setPen(QPen(HIT_PEN, 2, Qt.DashLine))
+                p.drawRect(QRect(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4))
         if self.viewer.mode == "select":  # ช่องฟอร์ม: กรอบน้ำเงินเส้นประ
             fields = self.viewer.widgets_on(self.index)
             if fields:
@@ -192,6 +201,8 @@ class DocViewer(QScrollArea):
         self.hover = None
         self._lines: dict[int, list] = {}
         self._fields: dict[int, list] = {}
+        self.inline: InlineTextEditor | None = None
+        self.state = None   # DocTab ที่เป็นเจ้าของ
         self.pages: list[PageWidget] = []
         self._current = 0
         self.container = QWidget()
@@ -219,15 +230,30 @@ class DocViewer(QScrollArea):
                 return k
         return None
 
-    def line_at(self, index: int, pt) -> "LineInfo | None":
+    def paras_on(self, index: int) -> list:
         if index not in self._lines:
-            self._lines[index] = lines_on_page(self.doc[index])
-        for ln in self._lines[index]:
-            if pymupdf.Rect(ln.bbox.x0 - 2, ln.bbox.y0 - 2, ln.bbox.x1 + 2, ln.bbox.y1 + 2).contains(pt):
-                return ln
+            self._lines[index] = paragraphs_on_page(self.doc[index])
+        return self._lines[index]
+
+    def para_at(self, index: int, pt):
+        for pa in self.paras_on(index):
+            for ln in pa.lines:
+                if pymupdf.Rect(ln.bbox.x0 - 2, ln.bbox.y0 - 2, ln.bbox.x1 + 2, ln.bbox.y1 + 2).contains(pt):
+                    return pa
         return None
 
+    def inline_active(self) -> bool:
+        return self.inline is not None and not self.inline.closed
+
+    def finish_inline(self) -> bool:
+        """มีกล่องแก้ข้อความค้างอยู่ -> ตกลงก่อน. คืน True ถ้ามี."""
+        if self.inline_active():
+            self.inline.commit()
+            return True
+        return False
+
     def set_doc(self, doc, keep_page: int = 0):
+        self.finish_inline()
         self.doc = doc
         self._lines = {}
         self._fields = {}
@@ -262,6 +288,7 @@ class DocViewer(QScrollArea):
         QTimer.singleShot(0, self.render_visible)
 
     def set_zoom(self, z: float | None):
+        self.finish_inline()
         self.fit_width = z is None
         if z is not None:
             self.zoom = min(max(z, 0.2), 6.0)
@@ -271,7 +298,7 @@ class DocViewer(QScrollArea):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if self.fit_width and self.doc:
+        if self.fit_width and self.doc and not self.inline_active():
             self.relayout()
 
     def _visible_range(self):
@@ -377,6 +404,26 @@ class ThumbList(QListWidget):
         return sorted(it.data(Qt.UserRole) for it in self.selectedItems())
 
 
+class DocTab:
+    """1 แท็บ = 1 ไฟล์: หน้าจอ, ภาพย่อ, ประวัติเลิกทำ และค่าป้องกันของไฟล์นั้น."""
+
+    def __init__(self):
+        self.viewer = DocViewer()
+        self.viewer.state = self
+        self.thumbs = ThumbList()
+        self.doc: pymupdf.Document | None = None
+        self.path: Path | None = None
+        self.history: list[bytes] = []
+        self.dirty = False
+        self.security: dict | None = None
+        self.ocr_text = ""
+
+
+def _tab_attr(name, default):
+    return property(lambda self: getattr(self.cur, name) if self.cur else default(),
+                    lambda self, v: setattr(self.cur, name, v) if self.cur else None)
+
+
 # ---------------------------------------------------------------- updater
 class UpdateCheck(QThread):
     found = Signal(object)
@@ -410,28 +457,34 @@ class UpdateDownload(QThread):
 
 # ---------------------------------------------------------------- main window
 class MainWindow(QMainWindow):
+    # ค่าของไฟล์ในแท็บปัจจุบัน
+    doc = _tab_attr("doc", lambda: None)
+    path = _tab_attr("path", lambda: None)
+    history = _tab_attr("history", list)
+    dirty = _tab_attr("dirty", lambda: False)
+    security = _tab_attr("security", lambda: None)
+    ocr_text = _tab_attr("ocr_text", str)
+
     def __init__(self):
         super().__init__()
         self.resize(1400, 900)
         self.setAcceptDrops(True)
-        self.doc: pymupdf.Document | None = None
-        self.path: Path | None = None
-        self.ocr_text = ""
-        self.dirty = False
-        self.history: list[bytes] = []
-        self.security: dict | None = None      # ค่าเข้ารหัสที่จะใช้ตอนบันทึก
         self.stamp_path: Path | None = None
+        self.mode = "select"
 
-        self.viewer = DocViewer()
-        self.viewer.current_changed.connect(self._on_page_changed)
-        self.viewer.request_action.connect(self._on_page_action)
-        self.setCentralWidget(self.viewer)
+        self.home = DocViewer()            # หน้าว่าง (ตอนไม่มีไฟล์เปิดอยู่)
+        self.home_thumbs = ThumbList()
+        self.tabs = QTabWidget()
+        self.tabs.setTabsClosable(True); self.tabs.setMovable(True); self.tabs.setDocumentMode(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.central = QStackedWidget()
+        self.central.addWidget(self.home); self.central.addWidget(self.tabs)
+        self.setCentralWidget(self.central)
+        self._last_viewer = None
 
-        self.thumbs = ThumbList()
-        self.thumbs.itemClicked.connect(lambda it: self.viewer.goto(self.thumbs.row(it)))
-        self.thumbs.reordered.connect(self.reorder_pages)
-        self.thumbs.customContextMenuRequested.connect(self._thumb_menu)
-        d = QDockWidget("หน้า", self); d.setWidget(self.thumbs)
+        self.thumb_stack = QStackedWidget(); self.thumb_stack.addWidget(self.home_thumbs)
+        d = QDockWidget("หน้า", self); d.setWidget(self.thumb_stack)
         d.setFeatures(QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.LeftDockWidgetArea, d)
         self.dock_thumbs = d
@@ -450,8 +503,85 @@ class MainWindow(QMainWindow):
         self._build_statusbar()
         self._report_engines()
         self._build_update_bar()
+        self._build_edit_bar()
         self._update_ui()
         QTimer.singleShot(2500, lambda: self.check_update(manual=False))
+
+    # ------------------------------------------------------------ แท็บ
+    @property
+    def cur(self) -> DocTab | None:
+        w = self.tabs.currentWidget() if hasattr(self, "tabs") else None
+        return w.state if w is not None else None
+
+    @property
+    def viewer(self) -> DocViewer:
+        return self.cur.viewer if self.cur else self.home
+
+    @property
+    def thumbs(self) -> ThumbList:
+        return self.cur.thumbs if self.cur else self.home_thumbs
+
+    def _states(self) -> list[DocTab]:
+        return [self.tabs.widget(i).state for i in range(self.tabs.count())]
+
+    def _new_tab(self, title: str) -> DocTab:
+        t = DocTab()
+        v, th = t.viewer, t.thumbs
+        v.current_changed.connect(lambda i, v=v: v is self.viewer and self._on_page_changed(i))
+        v.request_action.connect(self._on_page_action)
+        th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
+        th.reordered.connect(self.reorder_pages)
+        th.customContextMenuRequested.connect(self._thumb_menu)
+        self.thumb_stack.addWidget(th)
+        v.mode = self.mode
+        i = self.tabs.addTab(v, title)
+        self.central.setCurrentWidget(self.tabs)
+        self.tabs.setCurrentIndex(i)
+        return t
+
+    def _on_tab_changed(self, _i):
+        if self._last_viewer is not None and self._last_viewer is not self.viewer:
+            try:
+                self._last_viewer.finish_inline()
+            except RuntimeError:   # แท็บถูกปิดไปแล้ว
+                pass
+        self._last_viewer = self.viewer if self.cur else None
+        if not self.cur:
+            self.central.setCurrentWidget(self.home)
+            self.thumb_stack.setCurrentWidget(self.home_thumbs)
+            self.state_label.setText("")
+        else:
+            self.thumb_stack.setCurrentWidget(self.thumbs)
+            self.set_mode(self.mode)
+            self._on_page_changed(self.viewer.current)
+            self.search_info.setText("")
+        self._update_ui()
+
+    def close_tab(self, i: int):
+        w = self.tabs.widget(i)
+        if w is None:
+            return False
+        self.tabs.setCurrentIndex(i)
+        w.finish_inline()
+        if not self._confirm_discard():
+            return False
+        st = w.state
+        self.tabs.removeTab(self.tabs.indexOf(w))
+        self.thumb_stack.removeWidget(st.thumbs)
+        st.thumbs.deleteLater(); w.deleteLater()
+        st.doc = None; st.history = []
+        if self._last_viewer is w:
+            self._last_viewer = None
+        self._on_tab_changed(self.tabs.currentIndex())
+        return True
+
+    def _confirm_all(self) -> bool:
+        for i in range(self.tabs.count()):
+            if self.tabs.widget(i).state.dirty:
+                self.tabs.setCurrentIndex(i)
+                if not self._confirm_discard():
+                    return False
+        return True
 
     # ------------------------------------------------------------ actions
     def _act(self, text, slot, shortcut=None, icon=None, tip=None, checkable=False):
@@ -472,7 +602,9 @@ class MainWindow(QMainWindow):
         self.a_open = self._act("เปิด", self.open_dialog, "Ctrl+O", S.SP_DialogOpenButton)
         self.a_save = self._act("บันทึก", self.save, "Ctrl+S", S.SP_DialogSaveButton)
         self.a_saveas = self._act("บันทึกเป็น…", self.save_as, "Ctrl+Shift+S")
-        self.a_close = self._act("ปิดไฟล์", self.close_doc, "Ctrl+W")
+        self.a_close = self._act("ปิดแท็บนี้", self.close_doc, "Ctrl+W")
+        self.a_next_tab = self._act("แท็บถัดไป", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % max(self.tabs.count(), 1)), "Ctrl+Tab")
+        self.a_prev_tab = self._act("แท็บก่อนหน้า", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() - 1) % max(self.tabs.count(), 1)), "Ctrl+Shift+Tab")
         self.a_print = self._act("พิมพ์…", self.print_doc, "Ctrl+P", "⎙", "พิมพ์เอกสาร")
         self.a_stamp = self._act("ลายเซ็น/ตรายาง", self.choose_stamp, "S", "✍", "วางลายเซ็นหรือตรายางจากคลัง")
         self.a_security = self._act("รหัสผ่าน/สิทธิ์…", self.set_security, None, "🔒", "ตั้งรหัสเปิดไฟล์ / จำกัดการพิมพ์-คัดลอก-แก้ไข")
@@ -535,7 +667,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self._act("ค้นหา", lambda: self.search.setFocus(), "Ctrl+F"))
         m = mb.addMenu("มุมมอง")
-        for a in (self.a_zin, self.a_zout, self.a_fit, None, self.a_prev, self.a_next):
+        for a in (self.a_zin, self.a_zout, self.a_fit, None, self.a_prev, self.a_next, None,
+                  self.a_next_tab, self.a_prev_tab):
             m.addSeparator() if a is None else m.addAction(a)
         m.addSeparator()
         m.addAction(self.dock_thumbs.toggleViewAction())
@@ -658,7 +791,12 @@ class MainWindow(QMainWindow):
             self.page_total.setText(f"/ {self.doc.page_count}")
             if not self.viewer.fit_width:
                 self.zoom_box.setEditText(f"{round(self.viewer.zoom * 72 / 96 * 100)}%")
-        self.mode_label.setText(f"โหมด: {MODES[self.viewer.mode]}")
+        self.mode_label.setText(f"โหมด: {MODES[self.mode]}")
+        i = self.tabs.currentIndex()
+        if has and i >= 0:
+            self.tabs.setTabText(i, f"{'* ' if self.dirty else ''}{self.path.name if self.path else 'ไม่มีชื่อ'}")
+            self.tabs.setTabToolTip(i, str(self.path) if self.path else "ยังไม่ได้บันทึก")
+        self.a_next_tab.setEnabled(self.tabs.count() > 1); self.a_prev_tab.setEnabled(self.tabs.count() > 1)
 
     def _on_page_changed(self, i):
         self.page_spin.blockSignals(True); self.page_spin.setValue(i + 1); self.page_spin.blockSignals(False)
@@ -668,6 +806,9 @@ class MainWindow(QMainWindow):
             self.thumbs.blockSignals(False)
 
     def set_mode(self, key):
+        if key != "edittext":
+            self.viewer.finish_inline()
+        self.mode = key
         self.viewer.mode = key
         if key in self.mode_actions:
             self.mode_actions[key].setChecked(True)
@@ -686,22 +827,26 @@ class MainWindow(QMainWindow):
             self.set_mode("select"); return
         super().keyPressEvent(e)
 
-    def _snapshot(self):
-        self.history.append(self.doc.tobytes())
-        del self.history[:-20]
+    def _snapshot(self, st: DocTab | None = None):
+        st = st or self.cur
+        st.history.append(st.doc.tobytes())
+        del st.history[:-20]
 
-    def _changed(self, msg, rebuild=True, pages=None):
-        self.dirty = True
+    def _changed(self, msg, rebuild=True, pages=None, st: DocTab | None = None):
+        st = st or self.cur
+        st.dirty = True
         self.log(TAG_OK, msg)
         self.state_label.setText(f"แก้ไขแล้ว — ยังไม่ได้บันทึก: {msg}")
         if rebuild:
-            cur = self.viewer.current
-            self.viewer.set_doc(self.doc, keep_page=cur)
-            self.thumbs.load(self.doc)
+            st.viewer.set_doc(st.doc, keep_page=st.viewer.current)
+            st.thumbs.load(st.doc)
         else:
-            self.viewer.rerender(pages)
+            st.viewer.rerender(pages)
             for i in pages or []:
-                self.thumbs.refresh_page(self.doc, i)
+                st.thumbs.refresh_page(st.doc, i)
+        if st is not self.cur:
+            j = self.tabs.indexOf(st.viewer)
+            self.tabs.setTabText(j, f"* {st.path.name if st.path else 'ไม่มีชื่อ'}")
         self._update_ui()
 
     def undo(self):
@@ -725,24 +870,37 @@ class MainWindow(QMainWindow):
         files += images if self.doc else []
         if not files:
             return
-        if self.doc and len(files) >= 1 and QMessageBox.question(
-                self, APP_NAME, "รวมไฟล์ที่ลากมาต่อท้ายเอกสารนี้?\n(เลือก No เพื่อเปิดไฟล์แรกแทน)") == QMessageBox.Yes:
-            self._merge(files)
-        else:
-            self.load(files[0])
-
-    def open_dialog(self):
-        f, _ = QFileDialog.getOpenFileName(self, "เปิดไฟล์", "",
-                                           f"PDF และรูปภาพ (*.pdf {IMAGE_FILTER.split('(')[1][:-1]});;PDF (*.pdf);;{IMAGE_FILTER};;ทุกไฟล์ (*)")
-        if f:
-            if Path(f).suffix.lower() in pagetools.IMAGE_EXT:
-                self.images_to_pdf([f])
-            else:
+        if self.doc:
+            mb = QMessageBox(self); mb.setWindowTitle(APP_NAME)
+            mb.setText(f"ลากมา {len(files)} ไฟล์ — ต้องการทำอะไร?")
+            b_tab = mb.addButton("เปิดเป็นแท็บใหม่", QMessageBox.AcceptRole)
+            b_merge = mb.addButton("รวมต่อท้ายไฟล์นี้", QMessageBox.ActionRole)
+            mb.addButton("ยกเลิก", QMessageBox.RejectRole)
+            mb.exec()
+            if mb.clickedButton() is b_merge:
+                return self._merge(files)
+            if mb.clickedButton() is not b_tab:
+                return
+        for f in files:
+            if f.lower().endswith(".pdf"):
                 self.load(f)
 
+    def open_dialog(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "เปิดไฟล์ (เลือกได้หลายไฟล์ — เปิดเป็นแท็บ)", "",
+                                                f"PDF และรูปภาพ (*.pdf {IMAGE_FILTER.split('(')[1][:-1]});;PDF (*.pdf);;{IMAGE_FILTER};;ทุกไฟล์ (*)")
+        images = [f for f in files if Path(f).suffix.lower() in pagetools.IMAGE_EXT]
+        for f in files:
+            if f not in images:
+                self.load(f)
+        if images:
+            self.images_to_pdf(images)
+
     def load(self, path):
-        if not self._confirm_discard():
-            return
+        for st in self._states():  # เปิดอยู่แล้ว -> สลับไปแท็บนั้น
+            if st.path and os.path.normcase(os.path.abspath(st.path)) == os.path.normcase(os.path.abspath(path)):
+                self.tabs.setCurrentWidget(st.viewer)
+                self.state_label.setText(f"{Path(path).name} เปิดอยู่แล้ว")
+                return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             res = open_pdf(path)
@@ -760,6 +918,7 @@ class MainWindow(QMainWindow):
             self.log(TAG_ERR, "เปิดไฟล์ไม่ได้ — ไฟล์เสียเกินกว่าจะกู้")
             QMessageBox.critical(self, APP_NAME, "เปิดไฟล์ไม่ได้: ไฟล์เสียเกินกว่าจะกู้\nดูรายละเอียดในบันทึกการทำงาน")
             return
+        self._new_tab(Path(path).name)
         self.doc, self.path, self.ocr_text, self.history = res.doc, Path(path), "", []
         self.security = None
         if res.doc.is_encrypted or getattr(res, "pdf_password", None):
@@ -788,13 +947,8 @@ class MainWindow(QMainWindow):
         self._update_ui()
 
     def close_doc(self):
-        if not self._confirm_discard():
-            return
-        self.doc, self.path, self.history, self.dirty = None, None, [], False
-        self.viewer.hits = []
-        self.viewer.set_doc(None); self.thumbs.load(None)
-        self.state_label.setText("")
-        self._update_ui()
+        if self.tabs.count():
+            self.close_tab(self.tabs.currentIndex())
 
     def _write(self, target: str):
         tmp = target + ".tmp"
@@ -848,7 +1002,9 @@ class MainWindow(QMainWindow):
         return r == QMessageBox.Discard
 
     def closeEvent(self, e):
-        if not self._confirm_discard():
+        if self.cur:
+            self.viewer.finish_inline()
+        if not self._confirm_all():
             e.ignore(); return
         e.accept()
         if getattr(self, "_install_on_exit", False):
@@ -971,11 +1127,11 @@ class MainWindow(QMainWindow):
             self._changed(f"วาง '{self.stamp_path.stem}' หน้า {index + 1}", rebuild=False, pages=[index])
             return
         if mode == "edittext":
-            ln = self.viewer.line_at(index, rect.tl)
-            if not ln:
+            pa = self.viewer.para_at(index, rect.tl)
+            if not pa:
                 self.state_label.setText("ไม่พบข้อความตรงนี้ (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน หรือใช้ 'เพิ่มข้อความ')")
                 return
-            return self._edit_line(ln)
+            return self._start_inline(index, pa)
         if mode == "highlight":
             words = [pymupdf.Rect(w[:4]) for w in page.get_text("words", flags=FLAGS_WORDS) if pymupdf.Rect(w[:4]).intersects(rect)]
             self._snapshot()
@@ -1022,67 +1178,69 @@ class MainWindow(QMainWindow):
             page.apply_redactions()
             self._changed(f"ปิดทับข้อมูลถาวร หน้า {index + 1}", rebuild=False, pages=[index])
 
-    def _edit_line(self, ln: "LineInfo"):
-        from PySide6.QtWidgets import QDialog, QDialogButtonBox
-        dlg = QDialog(self); dlg.setWindowTitle("แก้ข้อความ")
-        dlg.setMinimumWidth(560)
-        v = QVBoxLayout(dlg)
-        v.addWidget(QLabel(f"หน้า {ln.page_no + 1} — ฟอนต์เดิม: {ln.font}  •  ขนาด {ln.size:.1f} pt"
-                           f"{'  •  ตัวหนา' if ln.bold else ''}"))
-        edit = QLineEdit(ln.text); edit.selectAll()
-        f = edit.font(); f.setPointSize(f.pointSize() + 3); edit.setFont(f)
-        v.addWidget(edit)
-        blk = block_lines(self.doc[ln.page_no], ln)
-        para = QPlainTextEdit(block_text(blk)); para.setFont(f); para.setMinimumHeight(140); para.hide()
-        v.addWidget(para)
-        ck_para = QCheckBox(f"แก้ทั้งย่อหน้า ({len(blk)} บรรทัด) — ตัดบรรทัดใหม่อัตโนมัติ")
-        ck_para.setEnabled(len(blk) > 1)
-        ck_para.toggled.connect(lambda on: (para.setVisible(on), edit.setVisible(not on), dlg.adjustSize()))
-        v.addWidget(ck_para)
-        hint = QLabel("ข้อความจะอยู่ตำแหน่งเดิม บรรทัด/ย่อหน้าอื่นไม่ขยับ • ถ้ายาวเกินที่ว่าง ตัวอักษรจะถูกย่อให้พอดี")
-        hint.setWordWrap(True); hint.setStyleSheet("color:#444;")
-        v.addWidget(hint)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Ok).setText("ตกลง")
-        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
-        b_del = bb.addButton("ลบทั้งบรรทัด", QDialogButtonBox.DestructiveRole)
-        deleted = []
-        b_del.clicked.connect(lambda: (deleted.append(1), dlg.accept()))
-        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject)
-        v.addWidget(bb)
-        if dlg.exec() != QDialog.Accepted:
-            return
-        use_para = ck_para.isChecked()
-        old = block_text(blk) if use_para else ln.text
-        new = "" if deleted else (para.toPlainText() if use_para else edit.text())
-        if new == old:
-            return
-        self._snapshot()
+    def _start_inline(self, index: int, para):
+        if self.doc[index].rotation:
+            QMessageBox.information(self, APP_NAME, "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ"); return
+        viewer = self.viewer
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            r = replace_block(self.doc, blk, new) if use_para else replace_line(self.doc, ln, new)
-        except Exception as e:
-            self.doc = pymupdf.open("pdf", self.history.pop())
-            self.viewer.set_doc(self.doc, keep_page=ln.page_no)
-            self.log(TAG_ERR, f"แก้ข้อความไม่สำเร็จ: {e}")
-            return
+            ed = BlockEditor(self.doc, para)
         finally:
             QApplication.restoreOverrideCursor()
-        if not r.ok:
-            self.doc = pymupdf.open("pdf", self.history.pop())
-            self.viewer.set_doc(self.doc, keep_page=ln.page_no)
-            self.log(TAG_ERR, f"แก้ข้อความไม่สำเร็จ: {r.message}")
-            QMessageBox.warning(self, APP_NAME, r.message); return
-        self.viewer.hover = None
-        self._changed(f"แก้ข้อความ{'ทั้งย่อหน้า' if use_para else ''} หน้า {ln.page_no + 1}: '{old[:30]}' → '{new[:30]}'",
-                      rebuild=False, pages=[ln.page_no])
+        viewer.hover = None
+        pw = viewer.pages[index]
+        ie = InlineTextEditor(pw, ed, para, viewer.zoom)
+        viewer.inline = ie
+        pw.update()
+        self.edit_bar.clear()
+        lab = QLabel("  แก้ข้อความ:  "); lab.setStyleSheet("font-weight:bold;")
+        self.edit_bar.addWidget(lab)
+        self.edit_bar.addWidget(ie.bar)
+        self.edit_bar.show()
+        ie.finished.connect(lambda: (self.edit_bar.hide(), self.edit_bar.clear(), ie.bar.deleteLater()))
+        ie.committed.connect(lambda text, opts: self._inline_commit(viewer, ed, para, text, opts))
+        ie.cancelled.connect(lambda: (viewer.rerender([index]), self.state_label.setText("ยกเลิกการแก้ข้อความ")))
+        self.state_label.setText(f"กำลังแก้ข้อความหน้า {index + 1} — Ctrl+Enter หรือคลิกที่อื่น = ตกลง, Esc = ยกเลิก")
+
+    def _inline_commit(self, viewer, ed, para, text, opts):
+        idx = para.page_no
+        st = viewer.state  # อาจไม่ใช่แท็บปัจจุบัน (สลับแท็บระหว่างแก้)
+        if st is None or st.doc is None:
+            return
+        self._snapshot(st)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            r = ed.commit(text, opts)
+        except Exception as e:
+            r = None; err = str(e)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if r is None or not r.ok:
+            msg = err if r is None else r.message
+            st.doc = pymupdf.open("pdf", st.history.pop())
+            viewer.set_doc(st.doc, keep_page=idx)
+            self.log(TAG_ERR, f"แก้ข้อความไม่สำเร็จ: {msg}")
+            QMessageBox.warning(self, APP_NAME, f"แก้ข้อความไม่สำเร็จ:\n{msg}"); return
+        old = para.text.replace("\n", " ")
+        new = text.replace("\n", " ")
+        k = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+        k = max(0, k - 10)  # แสดงช่วงที่เปลี่ยน
+        old_s, new_s = ("…" if k else "") + old[k:k + 40], ("…" if k else "") + new[k:k + 40]
+        self._changed(f"แก้ข้อความ หน้า {idx + 1}: '{old_s}' → '{new_s}' ({r.message})",
+                      rebuild=False, pages=[idx], st=st)
         if r.font_kind == "fallback":
-            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่มีตัวอักษรครบในฟอนต์เดิม ({ln.font}) และไม่พบในเครื่อง — ใช้ {r.font_label}")
+            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ฟอนต์เดิม ({para.first.font}) ไม่มีตัวอักษรครบและไม่พบในเครื่อง — ใช้ {r.font_label}")
             self.state_label.setText(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}")
+        elif r.font_kind == "mixed":
+            self.log(TAG_INFO, f"ฟอนต์: {r.font_label} (ฟอนต์เดิมไม่มีอักษรไทย)")
         else:
             self.log(TAG_OK, f"ฟอนต์: {r.font_label}")
-        if r.message:
-            self.log(TAG_WARN, r.message)
+        if r.off_page:
+            self.log(TAG_WARN, f"ข้อความล้นขอบกระดาษ {r.off_page * 25.4 / 72:.0f} มม. — กด Ctrl+Z แล้วตัดข้อความให้สั้นลง")
+            self.state_label.setText("[เตือน] ข้อความล้นขอบกระดาษ")
+        elif r.overlap:
+            self.log(TAG_WARN, "ข้อความทับเนื้อหาด้านล่าง — กด Ctrl+Z แล้วเลือก 'ดันเนื้อหาด้านล่างลง' หรือ 'ย่อให้พอดี'")
+            self.state_label.setText("[เตือน] ข้อความทับเนื้อหาด้านล่าง")
 
     # ------------------------------------------------------------ ลายเซ็น / ฟอร์ม / รหัสผ่าน / หน้ากระดาษ
     def choose_stamp(self):
@@ -1218,7 +1376,7 @@ class MainWindow(QMainWindow):
         if dlg.exec() != QDialog.Accepted:
             return
         files, size, margin, do_ocr = dlg.value()
-        if not files or not self._confirm_discard():
+        if not files:
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -1229,6 +1387,7 @@ class MainWindow(QMainWindow):
             self.log(TAG_INFO if "ข้าม" not in l else TAG_ERR, l)
         if not doc.page_count:
             QMessageBox.warning(self, APP_NAME, "ไม่มีรูปที่เปิดได้"); return
+        self._new_tab("ไม่มีชื่อ")
         self.doc, self.path, self.history, self.security, self.ocr_text = doc, None, [], None, ""
         self.viewer.hits = []
         self.dirty = True
@@ -1257,6 +1416,13 @@ class MainWindow(QMainWindow):
         self.viewer.rerender([])
 
     # ------------------------------------------------------------ update
+    def _build_edit_bar(self):
+        bar = QToolBar("แก้ข้อความ"); bar.setMovable(False)
+        bar.setStyleSheet("QToolBar{background:#eef2f8; border-top:1px solid #8a9bb8; border-bottom:1px solid #8a9bb8;}")
+        self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
+        bar.hide()
+        self.edit_bar = bar
+
     def _build_update_bar(self):
         bar = QToolBar("อัปเดต"); bar.setMovable(False)
         self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
@@ -1350,9 +1516,10 @@ class MainWindow(QMainWindow):
                                 f"โหลด v{self.upd_rel.version} เสร็จแล้ว ({n} ไฟล์, {nbytes / 2**20:.1f} MB)\n"
                                 "ปิดโปรแกรมเพื่อติดตั้งและเปิดใหม่เลยไหม?\n\n"
                                 "(ถ้าเลือก No จะติดตั้งให้ตอนปิดโปรแกรมครั้งถัดไป)") == QMessageBox.Yes:
-            if not self._confirm_discard():
+            if not self._confirm_all():
                 return
-            self.dirty = False
+            for st in self._states():
+                st.dirty = False
             apply_and_restart()
             QApplication.quit()
         else:
@@ -1398,6 +1565,7 @@ class MainWindow(QMainWindow):
         self.prog = QProgressDialog("กำลัง OCR…", "ยกเลิก", 0, self.doc.page_count, self)
         self.prog.setWindowTitle("OCR ภาษาไทย"); self.prog.setWindowModality(Qt.WindowModal)
         self.prog.setMinimumDuration(0)
+        self._ocr_state = self.cur
         self.worker = OcrWorker(self.doc.tobytes(), self.tessdata, self.tess_exe)
         self.prog.canceled.connect(lambda: setattr(self.worker, "cancel", True))
         self.worker.progressed.connect(lambda i, t, m: (self.prog.setValue(i), self.prog.setLabelText(f"กำลัง OCR {m}")))
@@ -1412,11 +1580,14 @@ class MainWindow(QMainWindow):
             self.log(TAG_INFO, line)
         if any("ยกเลิก" in l for l in log):
             self.log(TAG_WARN, "OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
+        elif self._ocr_state not in self._states():
+            self.log(TAG_WARN, "OCR เสร็จ แต่แท็บของไฟล์นั้นถูกปิดไปแล้ว — ไม่ได้ใช้ผล")
         else:
-            self._snapshot()
-            self.doc, self.ocr_text = out, text
-            self.viewer.hits = []
-            self._changed("OCR เสร็จ — ค้นหา/คัดลอกข้อความได้แล้ว")
+            st = self._ocr_state
+            self._snapshot(st)
+            st.doc, st.ocr_text = out, text
+            st.viewer.hits = []
+            self._changed("OCR เสร็จ — ค้นหา/คัดลอกข้อความได้แล้ว", st=st)
             self.log(TAG_WARN, "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด")
         self._update_ui()
 
@@ -1479,8 +1650,9 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     w = MainWindow(); w.show()
-    if len(sys.argv) > 1 and not sys.argv[-1].startswith("--"):
-        w.load(sys.argv[-1])
+    for a in sys.argv[1:]:
+        if not a.startswith("--") and a.lower().endswith(".pdf"):
+            w.load(a)
     sys.exit(app.exec())
 
 
