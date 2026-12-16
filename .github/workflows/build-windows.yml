@@ -62,8 +62,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.${{ github.run_number }}
-          name: PDFThai v0.2.${{ github.run_number }}
+          tag_name: v0.3.${{ github.run_number }}
+          name: PDFThai v0.3.${{ github.run_number }}
           files: PDFThai-windows.zip
           body: |
             ดาวน์โหลด PDFThai-windows.zip -> แตกไฟล์ -> เปิด PDFThai\PDFThai.exe (ไม่ต้องติดตั้ง)

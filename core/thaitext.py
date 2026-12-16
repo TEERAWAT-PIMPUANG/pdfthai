@@ -1,0 +1,155 @@
+"""วางข้อความไทยลง PDF ให้ทั้ง 'ตาเห็นถูก' และ 'คัดลอก/ค้นหาได้ถูก'.
+
+- จัดตัวอักษรด้วย HarfBuzz (insert_htmlbox) -> วรรณยุกต์ไม่ซ้อน/ไม่ลอย
+- MuPDF เขียนตาราง ToUnicode ไม่ครบสำหรับรูปอักษรที่ฟอนต์สลับใช้ (เช่น ไม้โทตัวเล็กเหนือสระอิ)
+  -> อ่านตาราง GSUB ของฟอนต์ แล้วเติมรหัสให้ครบ
+"""
+from __future__ import annotations
+
+import io
+import re
+
+import pymupdf
+
+# MuPDF ตัดวรรณยุกต์ที่ถูกจัดตำแหน่งทิ้งเมื่อเปิด MEDIABOX_CLIP -> ปิดไว้เสมอ
+FLAGS_TEXT = pymupdf.TEXTFLAGS_TEXT & ~pymupdf.TEXT_MEDIABOX_CLIP
+FLAGS_SEARCH = pymupdf.TEXTFLAGS_SEARCH & ~pymupdf.TEXT_MEDIABOX_CLIP
+FLAGS_WORDS = pymupdf.TEXTFLAGS_WORDS & ~pymupdf.TEXT_MEDIABOX_CLIP
+
+# ฟอนต์ไทยของ Microsoft (Tahoma, Angsana, Cordia ฯลฯ) เก็บรูปสระ/วรรณยุกต์ที่เลื่อนตำแหน่งไว้ใน Private Use Area
+PUA_THAI = {
+    0xF700: 0x0E10, 0xF701: 0x0E34, 0xF702: 0x0E35, 0xF703: 0x0E36, 0xF704: 0x0E37,
+    0xF705: 0x0E48, 0xF706: 0x0E49, 0xF707: 0x0E4A, 0xF708: 0x0E4B, 0xF709: 0x0E4C,
+    0xF70A: 0x0E48, 0xF70B: 0x0E49, 0xF70C: 0x0E4A, 0xF70D: 0x0E4B, 0xF70E: 0x0E4C,
+    0xF70F: 0x0E0D, 0xF710: 0x0E31, 0xF711: 0x0E4D, 0xF712: 0x0E47, 0xF713: 0x0E48,
+    0xF714: 0x0E49, 0xF715: 0x0E4A, 0xF716: 0x0E4B, 0xF717: 0x0E4C, 0xF718: 0x0E38,
+    0xF719: 0x0E39, 0xF71A: 0x0E3A,
+}
+
+
+def normalize_thai(s: str) -> str:
+    return s.translate(PUA_THAI).replace("\u0e4d\u0e32", "\u0e33")
+
+
+def search_page(page: pymupdf.Page, query: str) -> list:
+    """ค้นหาแบบรองรับสระอำที่ถูกแยกเป็น ํ+า."""
+    hits = page.search_for(query, flags=FLAGS_SEARCH)
+    if "\u0e33" in query:
+        hits += page.search_for(query.replace("\u0e33", "\u0e4d\u0e32"), flags=FLAGS_SEARCH)
+    return hits
+
+
+_BFCHAR = re.compile(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>")
+
+
+def _glyph_unicode_map(font_bytes: bytes) -> dict[int, str]:
+    """gid -> ข้อความ unicode รวมรูปอักษรทดแทนจาก GSUB."""
+    try:
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        return {}
+    try:
+        tt = TTFont(io.BytesIO(font_bytes), lazy=True)
+        cmap = tt.getBestCmap() or {}
+    except Exception:
+        return {}
+    by_name: dict[str, str] = {}
+    for cp, gname in sorted(cmap.items()):
+        by_name.setdefault(gname, chr(PUA_THAI.get(cp, cp)))
+    if "GSUB" in tt:
+        lookups = tt["GSUB"].table.LookupList.Lookup if tt["GSUB"].table.LookupList else []
+        for _ in range(3):  # ส่งต่อหลายรอบ (ทดแทนซ้อนทดแทน)
+            for lk in lookups:
+                for st in lk.SubTable:
+                    if lk.LookupType == 7:
+                        st = st.ExtSubTable
+                    t = st.LookupType if hasattr(st, "LookupType") else lk.LookupType
+                    if t == 1 and hasattr(st, "mapping"):
+                        for a, b in st.mapping.items():
+                            if a in by_name and b not in by_name:
+                                by_name[b] = by_name[a]
+                    elif t == 3 and hasattr(st, "alternates"):
+                        for a, alts in st.alternates.items():
+                            for b in alts:
+                                if a in by_name and b not in by_name:
+                                    by_name[b] = by_name[a]
+                    elif t == 4 and hasattr(st, "ligatures"):
+                        for first, ligs in st.ligatures.items():
+                            for lg in ligs:
+                                parts = [first] + list(lg.Component)
+                                if all(p in by_name for p in parts) and lg.LigGlyph not in by_name:
+                                    by_name[lg.LigGlyph] = "".join(by_name[p] for p in parts)
+                    elif t == 2 and hasattr(st, "mapping"):
+                        for a, seq in st.mapping.items():
+                            if a in by_name and len(seq) == 1 and seq[0] not in by_name:
+                                by_name[seq[0]] = by_name[a]
+    out = {}
+    for gname, text in by_name.items():
+        try:
+            out[tt.getGlyphID(gname)] = text
+        except Exception:
+            pass
+    return out
+
+
+_CMAP_HEAD = (b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+              b"/CIDSystemInfo <</Registry(Adobe)/Ordering(UCS)/Supplement 0>> def\n"
+              b"/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
+              b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
+_CMAP_TAIL = b"endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+
+
+def _parse_cmap(data: bytes) -> dict[int, str]:
+    m: dict[int, str] = {}
+    for blk in re.findall(rb"beginbfrange(.*?)endbfrange", data, re.S):
+        for a, b, u in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk):
+            lo, hi, base = int(a, 16), int(b, 16), int(u, 16)
+            for i in range(lo, hi + 1):
+                m[i] = chr(base + i - lo)
+    for blk in re.findall(rb"beginbfchar(.*?)endbfchar", data, re.S):
+        for g, u in _BFCHAR.findall(blk):
+            try:
+                m[int(g, 16)] = bytes.fromhex(u.decode()).decode("utf-16-be")
+            except Exception:
+                pass
+    return m
+
+
+def _fix_tounicode(doc: pymupdf.Document, cmap_xref: int, gmap: dict[int, str]) -> int:
+    """เขียน ToUnicode ใหม่: ค่าจากฟอนต์ (รวมรูปอักษรทดแทน) ทับค่าที่ MuPDF เดาไว้."""
+    old = _parse_cmap(doc.xref_stream(cmap_xref))
+    merged = {**old, **gmap}
+    changed = sum(1 for g, t in gmap.items() if old.get(g) != t)
+    if not changed:
+        return 0
+    items = sorted(merged.items())
+    body = b""
+    for i in range(0, len(items), 100):
+        chunk = items[i:i + 100]
+        body += b"%d beginbfchar\n" % len(chunk)
+        body += b"".join(b"<%04X> <%s>\n" % (g, t.encode("utf-16-be").hex().upper().encode()) for g, t in chunk)
+        body += b"endbfchar\n"
+    doc.update_stream(cmap_xref, _CMAP_HEAD + body + _CMAP_TAIL)
+    return changed
+
+
+def insert_text_box(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str,
+                    font_bytes: bytes, font_file: str, **kw):
+    """insert_htmlbox + ซ่อม ToUnicode ของฟอนต์ที่เพิ่งฝัง. html ต้อง escape แล้ว."""
+    doc = page.parent
+    start = doc.xref_length()
+    res = page.insert_htmlbox(rect, html, css=css, archive=pymupdf.Archive((font_bytes, font_file)), **kw)
+    gmap = None
+    for x in range(start, doc.xref_length()):
+        obj = doc.xref_object(x, compressed=True)
+        if "/Subtype/Type0" in obj and "/ToUnicode" in obj:
+            m = re.search(r"/ToUnicode (\d+) 0 R", obj)
+            if m:
+                if gmap is None:
+                    gmap = _glyph_unicode_map(font_bytes)
+                _fix_tounicode(doc, int(m.group(1)), gmap)
+    return res
+
+
+def html_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

@@ -33,6 +33,23 @@ def run() -> int:
         ok = len(hit) == 3 and bool(doc[0].search_for("บริษัท"))
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] thai ocr + search: {hit}")
         lines.append("OCR text:\n" + text)
+
+        # แก้ข้อความเดิม (ไทย) แล้วบันทึก-เปิดใหม่ ต้องอ่าน/ค้นหาได้ถูกต้องและ baseline ไม่เลื่อน
+        from .textedit import find_line, replace_line
+        from .thaitext import search_page
+        e = pymupdf.open(); ep = e.new_page()
+        ep.insert_font(fontname="th", fontfile=str(font))
+        ep.insert_text((72, 100), "ราคา 888 บาท", fontname="th", fontsize=16)
+        ep.insert_text((72, 120), "บรรทัดถัดไป", fontname="th", fontsize=16)
+        ln = find_line(ep, pymupdf.Point(90, 96))
+        new = "ราคา 999 บาท ทั้งสิ้น"
+        er = replace_line(e, ln, new)
+        e2 = pymupdf.open("pdf", e.tobytes(garbage=4, deflate=True))
+        got = find_line(e2[0], pymupdf.Point(90, 96))
+        ok = (er.ok and got is not None and got.text == new and abs(got.origin.y - 100) < 0.5
+              and bool(search_page(e2[0], "ทั้งสิ้น")) and "บรรทัดถัดไป" in e2[0].get_text())
+        fails += not ok
+        lines.append(f"[{'PASS' if ok else 'FAIL'}] edit thai text: {got.text if got else None!r} font={er.font_label}")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())

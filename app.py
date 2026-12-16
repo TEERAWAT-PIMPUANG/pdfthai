@@ -22,17 +22,20 @@ from PySide6.QtWidgets import (
 )
 
 from core.ocr import ocr_document
+from core.textedit import LineInfo, lines_on_page, replace_line
+from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, html_escape, insert_text_box, search_page
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core.repair import open_pdf, save_clean
 
 APP_NAME = "PDFThai"
-VERSION = "0.2"
+VERSION = "0.3"
 # สถานะบอกด้วยข้อความเสมอ (ไม่ใช้สีอย่างเดียว)
 TAG_OK, TAG_WARN, TAG_ERR, TAG_INFO = "[สำเร็จ]", "[เตือน]", "[ผิดพลาด]", "[ข้อมูล]"
 HIT_PEN = QColor(0, 90, 255)        # กรอบผลค้นหา: น้ำเงิน
 SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
 MODES = {
     "select": "เลือก/เลื่อน",
+    "edittext": "แก้ข้อความ — ชี้บรรทัดที่ต้องการแล้วคลิก",
     "highlight": "ไฮไลต์ — ลากคลุมข้อความ",
     "note": "โน้ต — คลิกตำแหน่งที่ต้องการ",
     "textbox": "เพิ่มข้อความ — ลากกรอบที่ต้องการ",
@@ -102,6 +105,9 @@ class PageWidget(QLabel):
         mode = self.viewer.mode
         if e.button() != Qt.LeftButton or mode == "select":
             return super().mousePressEvent(e)
+        if mode == "edittext":
+            self.viewer.request_action.emit("edittext", self.index, pymupdf.Rect(self.to_pdf(e.position().toPoint()), self.to_pdf(e.position().toPoint())))
+            return
         if mode == "note":
             self.viewer.request_action.emit("note", self.index, pymupdf.Rect(self.to_pdf(e.position().toPoint()), self.to_pdf(e.position().toPoint())))
             return
@@ -109,6 +115,13 @@ class PageWidget(QLabel):
         self.drag_rect = QRect(self.drag_start, self.drag_start)
 
     def mouseMoveEvent(self, e):
+        if self.viewer.mode == "edittext":
+            ln = self.viewer.line_at(self.index, self.to_pdf(e.position().toPoint()))
+            key = (self.index, tuple(ln.bbox)) if ln else None
+            if key != self.viewer.hover:
+                self.viewer.hover = key
+                self.update()
+            return
         if self.drag_start is not None:
             self.drag_rect = QRect(self.drag_start, e.position().toPoint()).normalized()
             self.update()
@@ -132,6 +145,10 @@ class PageWidget(QLabel):
             if pno == self.index:
                 rr = r * page.rotation_matrix
                 p.drawRect(QRect(int(rr.x0 * z), int(rr.y0 * z), int(rr.width * z), int(rr.height * z)))
+        if self.viewer.mode == "edittext" and self.viewer.hover and self.viewer.hover[0] == self.index:
+            rr = pymupdf.Rect(self.viewer.hover[1]) * page.rotation_matrix
+            p.setPen(QPen(HIT_PEN, 2, Qt.DashLine))
+            p.drawRect(QRect(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4))
         if self.drag_rect:
             p.setPen(QPen(SEL_PEN, 1, Qt.DashLine))
             p.drawRect(self.drag_rect)
@@ -149,6 +166,8 @@ class DocViewer(QScrollArea):
         self.fit_width = True
         self.mode = "select"
         self.hits: list = []
+        self.hover = None
+        self._lines: dict[int, list] = {}
         self.pages: list[PageWidget] = []
         self._current = 0
         self.container = QWidget()
@@ -165,8 +184,18 @@ class DocViewer(QScrollArea):
         self.placeholder.setStyleSheet("color:white; font-size:18px; padding:80px;")
         self.vbox.addWidget(self.placeholder)
 
+    def line_at(self, index: int, pt) -> "LineInfo | None":
+        if index not in self._lines:
+            self._lines[index] = lines_on_page(self.doc[index])
+        for ln in self._lines[index]:
+            if pymupdf.Rect(ln.bbox.x0 - 2, ln.bbox.y0 - 2, ln.bbox.x1 + 2, ln.bbox.y1 + 2).contains(pt):
+                return ln
+        return None
+
     def set_doc(self, doc, keep_page: int = 0):
         self.doc = doc
+        self._lines = {}
+        self.hover = None
         for w in self.pages:
             self.vbox.removeWidget(w)
             w.setParent(None)
@@ -249,6 +278,8 @@ class DocViewer(QScrollArea):
             self.current_changed.emit(i)
 
     def rerender(self, indexes=None):
+        for i in (indexes if indexes is not None else list(self._lines)):
+            self._lines.pop(i, None)
         for w in self.pages:
             if indexes is None or w.index in indexes:
                 w.rendered_zoom = None
@@ -296,6 +327,14 @@ class ThumbList(QListWidget):
             it.setData(Qt.UserRole, i)
             it.setTextAlignment(Qt.AlignHCenter)
             self.addItem(it)
+
+    def refresh_page(self, doc, i):
+        if 0 <= i < self.count():
+            page = doc[i]
+            s = 120 / max(page.rect.width, page.rect.height) * 1.3
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
+            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+            self.item(i).setIcon(QIcon(QPixmap.fromImage(img)))
 
     def selected_pages(self):
         return sorted(it.data(Qt.UserRole) for it in self.selectedItems())
@@ -386,7 +425,7 @@ class MainWindow(QMainWindow):
         self.mode_group = QActionGroup(self)
         self.mode_actions = {}
         for key, (label, glyph, sc) in {
-            "select": ("เลือก", "➚", "V"), "highlight": ("ไฮไลต์", "▤", "H"),
+            "select": ("เลือก", "➚", "V"), "edittext": ("แก้ข้อความ", "✐", "E"), "highlight": ("ไฮไลต์", "▤", "H"),
             "note": ("โน้ต", "✎", "N"), "textbox": ("เพิ่มข้อความ", "T", "T"),
             "redact": ("ปิดทับข้อมูล", "■", None),
         }.items():
@@ -457,7 +496,7 @@ class MainWindow(QMainWindow):
         groups = [
             ("ไฟล์", [self.a_open, self.a_saveas, self.a_merge]),
             ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
-            ("คอมเมนต์และแก้ไข", [self.mode_actions[k] for k in ("highlight", "note", "textbox")]),
+            ("แก้ไขและคอมเมนต์", [self.mode_actions[k] for k in ("edittext", "textbox", "highlight", "note")]),
             ("ปกป้องข้อมูล", [self.mode_actions["redact"]]),
             ("สแกนและ OCR", [self.a_ocr]),
             ("ปรับแต่งไฟล์", [self.a_compress, self.a_repair]),
@@ -565,6 +604,8 @@ class MainWindow(QMainWindow):
             self.thumbs.load(self.doc)
         else:
             self.viewer.rerender(pages)
+            for i in pages or []:
+                self.thumbs.refresh_page(self.doc, i)
         self._update_ui()
 
     def undo(self):
@@ -788,8 +829,14 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ comments / edit
     def _on_page_action(self, mode, index, rect):
         page = self.doc[index]
+        if mode == "edittext":
+            ln = self.viewer.line_at(index, rect.tl)
+            if not ln:
+                self.state_label.setText("ไม่พบข้อความตรงนี้ (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน หรือใช้ 'เพิ่มข้อความ')")
+                return
+            return self._edit_line(ln)
         if mode == "highlight":
-            words = [pymupdf.Rect(w[:4]) for w in page.get_text("words") if pymupdf.Rect(w[:4]).intersects(rect)]
+            words = [pymupdf.Rect(w[:4]) for w in page.get_text("words", flags=FLAGS_WORDS) if pymupdf.Rect(w[:4]).intersects(rect)]
             self._snapshot()
             if words:
                 a = page.add_highlight_annot([w.quad for w in words])
@@ -814,10 +861,12 @@ class MainWindow(QMainWindow):
             if not ok:
                 return
             self._snapshot()
-            html = "<br>".join(t.replace("&", "&amp;").replace("<", "&lt;") for t in text.splitlines())
+            html = "<br>".join(html_escape(t) for t in text.splitlines())
             css = (f"@font-face{{font-family:sb;src:url(Sarabun-Regular.ttf);}}"
-                   f"*{{font-family:sb;font-size:{size}px;color:black;}}")
-            spare, scale = page.insert_htmlbox(rect, html, css=css, archive=pymupdf.Archive(str(app_dir() / "fonts")))
+                   f"*{{font-family:sb;font-size:{size}px;color:black;line-height:1.4;}}"
+                   f"body{{padding-top:{size * 0.4}px;}}")
+            fb = (app_dir() / "fonts" / "Sarabun-Regular.ttf").read_bytes()
+            spare, scale = insert_text_box(page, rect, html, css, fb, "Sarabun-Regular.ttf")
             warn = "" if scale >= 1 else f" (ย่อตัวอักษรเหลือ {scale:.0%} ให้พอดีกรอบ)"
             if spare < 0:
                 warn = " (กรอบเล็กเกินไป — ข้อความไม่ถูกใส่)"
@@ -832,12 +881,64 @@ class MainWindow(QMainWindow):
             page.apply_redactions()
             self._changed(f"ปิดทับข้อมูลถาวร หน้า {index + 1}", rebuild=False, pages=[index])
 
+    def _edit_line(self, ln: "LineInfo"):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+        dlg = QDialog(self); dlg.setWindowTitle("แก้ข้อความ")
+        dlg.setMinimumWidth(560)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel(f"หน้า {ln.page_no + 1} — ฟอนต์เดิม: {ln.font}  •  ขนาด {ln.size:.1f} pt"
+                           f"{'  •  ตัวหนา' if ln.bold else ''}"))
+        edit = QLineEdit(ln.text); edit.selectAll()
+        f = edit.font(); f.setPointSize(f.pointSize() + 3); edit.setFont(f)
+        v.addWidget(edit)
+        hint = QLabel("ข้อความจะอยู่ตำแหน่งเดิม บรรทัดอื่นไม่ขยับ • ถ้ายาวเกินที่ว่าง ตัวอักษรจะถูกย่อให้พอดี")
+        hint.setWordWrap(True); hint.setStyleSheet("color:#444;")
+        v.addWidget(hint)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("ตกลง")
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
+        b_del = bb.addButton("ลบทั้งบรรทัด", QDialogButtonBox.DestructiveRole)
+        deleted = []
+        b_del.clicked.connect(lambda: (deleted.append(1), dlg.accept()))
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        new = "" if deleted else edit.text()
+        if new == ln.text:
+            return
+        self._snapshot()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            r = replace_line(self.doc, ln, new)
+        except Exception as e:
+            self.doc = pymupdf.open("pdf", self.history.pop())
+            self.viewer.set_doc(self.doc, keep_page=ln.page_no)
+            self.log(TAG_ERR, f"แก้ข้อความไม่สำเร็จ: {e}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not r.ok:
+            self.doc = pymupdf.open("pdf", self.history.pop())
+            self.viewer.set_doc(self.doc, keep_page=ln.page_no)
+            self.log(TAG_ERR, f"แก้ข้อความไม่สำเร็จ: {r.message}")
+            QMessageBox.warning(self, APP_NAME, r.message); return
+        self.viewer.hover = None
+        self._changed(f"แก้ข้อความ หน้า {ln.page_no + 1}: '{ln.text[:30]}' → '{new[:30]}'", rebuild=False, pages=[ln.page_no])
+        if r.font_kind == "fallback":
+            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่มีตัวอักษรครบในฟอนต์เดิม ({ln.font}) และไม่พบในเครื่อง — ใช้ {r.font_label}")
+            self.state_label.setText(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}")
+        else:
+            self.log(TAG_OK, f"ฟอนต์: {r.font_label}")
+        if r.message:
+            self.log(TAG_WARN, r.message)
+
     # ------------------------------------------------------------ search
     def do_search(self):
         q = self.search.text().strip()
         if not self.doc or not q:
             return
-        self.viewer.hits = [(i, r) for i, p in enumerate(self.doc) for r in p.search_for(q)]
+        self.viewer.hits = [(i, r) for i, p in enumerate(self.doc) for r in search_page(p, q)]
         if not self.viewer.hits:
             self.search_info.setText("ไม่พบ")
             self.log(TAG_INFO, f"ไม่พบ '{q}' (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน)")
@@ -908,7 +1009,7 @@ class MainWindow(QMainWindow):
                       f"({(1 - after / max(before, 1)):.0%} เล็กลง) — กดบันทึกเพื่อเก็บ")
 
     def export_text(self):
-        text = self.ocr_text or "\n\n".join(p.get_text() for p in self.doc)
+        text = self.ocr_text or "\n\n".join(p.get_text(flags=FLAGS_TEXT) for p in self.doc)
         if not text.strip():
             QMessageBox.information(self, APP_NAME, "ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน"); return
         default = str(self.path.with_suffix(".txt")) if self.path else ""
