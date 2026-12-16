@@ -195,7 +195,7 @@ def make_script(exe: str, restart: bool) -> str:
         "@echo off",
         'cd /d "%~dp0"',
         "ping -n 3 127.0.0.1 >nul",  # รอโปรแกรมปิด
-        f'robocopy "{UPDATE_DIR}" . /E /MOV /R:30 /W:1 /XF _version.txt /NFL /NDL /NJH /NJS >nul',
+        f'robocopy "{UPDATE_DIR}" . /E /MOV /IS /IT /R:30 /W:1 /XF _version.txt /NFL /NDL /NJH /NJS >nul',
         f'rmdir /s /q "{UPDATE_DIR}" 2>nul',
     ]
     if restart:
