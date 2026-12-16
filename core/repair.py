@@ -35,9 +35,17 @@ def open_pdf(path: str) -> OpenResult:
     _drain_warnings()
     res = OpenResult(doc=None)
 
+    # อ่านเข้าหน่วยความจำ — ไม่ล็อกไฟล์ต้นฉบับ (สำคัญบน Windows)
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError as e:
+        res.log.append(f"อ่านไฟล์ไม่ได้: {e}")
+        return res
+
     # ขั้นที่ 1: MuPDF
     try:
-        doc = pymupdf.open(path)
+        doc = pymupdf.open(stream=data, filetype="pdf")
         if doc.needs_pass:
             res.log.append("ไฟล์มีรหัสผ่าน — ต้องใส่รหัสก่อน")
             res.doc, res.method = doc, "MuPDF"
@@ -64,7 +72,7 @@ def open_pdf(path: str) -> OpenResult:
 
     # ขั้นที่ 2: qpdf
     try:
-        with pikepdf.open(path, attempt_recovery=True) as pdf:
+        with pikepdf.open(io.BytesIO(data), attempt_recovery=True) as pdf:
             buf = io.BytesIO()
             pdf.save(buf)
         doc = pymupdf.open(stream=buf.getvalue(), filetype="pdf")
