@@ -135,6 +135,25 @@ def run() -> int:
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] image move/resize/delete: {len(objs)} objs, "
                                       f"{len(stamp.parts)} tiles, leftover {len(left)}, after delete {len(objs3)}")
 
+        # จัดชั้นรูป: ไว้หลังข้อความ/หน้าข้อความ + กรณีพื้นทึบอยู่ชั้นเดียวกับข้อความ (ต้องไม่ทำให้รูปหายไป)
+        from .objects import place_object
+        L = pymupdf.open(); lp = L.new_page(width=400, height=200)
+        lp.draw_rect(lp.rect, color=None, fill=(1, 1, 1))
+        lp.insert_text((50, 100), "BEHIND TEXT TEST", fontname="helv", fontsize=20)
+        F = pymupdf.open(); fp = F.new_page(width=400, height=200)
+        fp.show_pdf_page(fp.rect, L, 0)  # ทั้งหน้าเป็นกลุ่มเดียว: พื้นขาว + ข้อความ
+        blob = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 20), False); blob.set_rect(blob.irect, (40, 90, 220))
+        lp.insert_image(pymupdf.Rect(60, 80, 200, 110), pixmap=blob, keep_proportion=False)
+        o1 = image_objects(lp)[0]
+        lp, r_back = place_object(lp, o1, o1.rect, front=False)
+        lp, r_front = place_object(lp, image_objects(lp)[0], o1.rect, front=True)
+        fp.insert_image(pymupdf.Rect(60, 80, 200, 110), pixmap=blob, keep_proportion=False)
+        fp, r_hid = place_object(fp, image_objects(fp)[0], pymupdf.Rect(60, 80, 200, 110), front=False)
+        ok = (o1.layer == "front" and r_back == "back" and r_front == "front" and r_hid == "hidden"
+              and len(image_objects(fp)) == 1 and "BEHIND TEXT TEST" in lp.get_text())
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] image layer: {o1.layer} -> {r_back} -> {r_front}, "
+                                      f"solid background case: {r_hid}")
+
         add_watermark(b, [0], Watermark("สำเนา"))
         n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))
         t = b[0].get_text()

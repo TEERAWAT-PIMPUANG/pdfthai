@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from core.ocr import ocr_document
 from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
 from core.inlineedit import InlineTextEditor
-from core.objects import delete_object, image_objects, move_object, object_at
+from core.objects import delete_object, image_objects, object_at, place_object
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, html_escape, insert_text_box, search_page
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
@@ -35,13 +35,14 @@ from core.repair import open_pdf, save_clean
 APP_NAME = "PDFThai"
 from core._version import VERSION
 # สถานะบอกด้วยข้อความเสมอ (ไม่ใช้สีอย่างเดียว)
+LAYER_TXT = {"front": "อยู่หน้าข้อความ", "back": "อยู่หลังข้อความ", None: "ไม่ทับข้อความ"}
 TAG_OK, TAG_WARN, TAG_ERR, TAG_INFO = "[สำเร็จ]", "[เตือน]", "[ผิดพลาด]", "[ข้อมูล]"
 HIT_PEN = QColor(0, 90, 255)        # กรอบผลค้นหา: น้ำเงิน
 SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
 MODES = {
     "select": "เลือก/เลื่อน",
     "edittext": "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
-                "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ",
+                "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวาที่รูป = ไว้หน้า/หลังข้อความ",
     "highlight": "ไฮไลต์ — ลากคลุมข้อความ",
     "note": "โน้ต — คลิกตำแหน่งที่ต้องการ",
     "textbox": "เพิ่มข้อความ — ลากกรอบที่ต้องการ",
@@ -238,6 +239,28 @@ class PageWidget(QLabel):
             dst = pymupdf.Rect(cur.left() / z, cur.top() / z, cur.right() / z, cur.bottom() / z)
         self.viewer.request_action.emit("objmove", self.index, (obj, dst))
 
+    def contextMenuEvent(self, e):
+        """คลิกขวาที่รูป (แม้มีข้อความทับอยู่) -> เมนูจัดชั้น/ลบ."""
+        if self.viewer.mode != "edittext" or self.viewer.inline_active():
+            return super().contextMenuEvent(e)
+        ob = self.viewer.obj_at(self.index, self.to_pdf(e.pos()))
+        if ob is None:
+            return super().contextMenuEvent(e)
+        self.viewer.select_obj(self.index, ob.rect)
+        layer = self.viewer.layer_of(self.index, ob)
+        m = QMenu(self)
+        a1 = m.addAction(("✓ " if layer == "front" else "    ") + "ไว้หน้าข้อความ (Ctrl+])")
+        a2 = m.addAction(("✓ " if layer == "back" else "    ") + "ไว้หลังข้อความ (Ctrl+[)")
+        m.addSeparator()
+        a3 = m.addAction("ลบรูป (Delete)")
+        got = m.exec(e.globalPos())
+        if got is a1:
+            self.viewer.request_action.emit("objlayer", self.index, (ob, True))
+        elif got is a2:
+            self.viewer.request_action.emit("objlayer", self.index, (ob, False))
+        elif got is a3:
+            self.viewer.request_action.emit("objdelete", self.index, (ob, None))
+
     def keyPressEvent(self, e):
         sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
         if sel is None:
@@ -247,6 +270,10 @@ class PageWidget(QLabel):
             self.viewer.request_action.emit("objdelete", self.index, (sel, None))
         elif k == Qt.Key_Escape:
             self.viewer.select_obj(None)
+        elif e.modifiers() & Qt.ControlModifier and k in (Qt.Key_BracketRight, Qt.Key_BraceRight):
+            self.viewer.request_action.emit("objlayer", self.index, (sel, True))
+        elif e.modifiers() & Qt.ControlModifier and k in (Qt.Key_BracketLeft, Qt.Key_BraceLeft):
+            self.viewer.request_action.emit("objlayer", self.index, (sel, False))
         elif k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
             step = 10 if e.modifiers() & Qt.ShiftModifier else 1  # pt
             dx = {Qt.Key_Left: -step, Qt.Key_Right: step}.get(k, 0)
@@ -303,7 +330,8 @@ class PageWidget(QLabel):
                 p.setBrush(Qt.NoBrush)
                 pr = self.viewer.doc[self.index].rect
                 z = self.viewer.zoom
-                label = f"รูปที่เลือก {r.width() / z * 25.4 / 72:.0f}×{r.height() / z * 25.4 / 72:.0f} มม."
+                label = (f"รูปที่เลือก {r.width() / z * 25.4 / 72:.0f}×{r.height() / z * 25.4 / 72:.0f} มม. • "
+                         f"{self.viewer.layer_text(self.index, sel)}")
                 if r.left() < 0 or r.top() < 0 or r.right() > pr.width * z or r.bottom() > pr.height * z:
                     label += " [เตือน: เกินขอบกระดาษ]"
                 self._tag(p, r, label)
@@ -334,6 +362,7 @@ class PageWidget(QLabel):
 class DocViewer(QScrollArea):
     current_changed = Signal(int)
     request_action = Signal(str, int, object)
+    obj_selected = Signal()
 
     def __init__(self):
         super().__init__()
@@ -347,6 +376,7 @@ class DocViewer(QScrollArea):
         self._fields: dict[int, list] = {}
         self._objs: dict[int, list] = {}
         self.sel_obj: tuple | None = None   # (หน้า, กรอบ) ของรูปที่เลือก
+        self.layer_pref: dict = {}          # (หน้า, กรอบ) -> ชั้นที่ผู้ใช้เลือกไว้ (จำไว้แม้รูปยังไม่ทับข้อความ)
         self.inline: InlineTextEditor | None = None
         self.state = None   # DocTab ที่เป็นเจ้าของ
         self.pages: list[PageWidget] = []
@@ -396,6 +426,16 @@ class DocViewer(QScrollArea):
         self.sel_obj = None if index is None else (index, pymupdf.Rect(rect))
         for w in self.pages:
             w.update()
+        self.obj_selected.emit()
+
+    def layer_text(self, index, obj) -> str:
+        if obj.layer:
+            return LAYER_TXT[obj.layer]
+        pref = self.layer_of(index, obj)
+        return "ไม่ทับข้อความ" + (f" (ตั้งไว้: {'หน้า' if pref == 'front' else 'หลัง'}ข้อความ เมื่อย้ายไปทับ)" if pref else "")
+
+    def layer_of(self, index, obj):
+        return obj.layer or self.layer_pref.get((index, tuple(round(v, 1) for v in obj.rect)))
 
     def selected_obj(self, index: int):
         if not self.sel_obj or self.sel_obj[0] != index:
@@ -432,6 +472,7 @@ class DocViewer(QScrollArea):
         self._fields = {}
         self._objs = {}
         self.sel_obj = None
+        self.obj_selected.emit()
         self.hover = None
         for w in self.pages:
             self.vbox.removeWidget(w)
@@ -680,6 +721,7 @@ class MainWindow(QMainWindow):
         self._report_engines()
         self._build_update_bar()
         self._build_edit_bar()
+        self._build_obj_bar()
         self._update_ui()
         QTimer.singleShot(2500, lambda: self.check_update(manual=False))
         # สแกนฟอนต์ในเครื่องล่วงหน้า (ครั้งแรกอาจใช้หลายวินาที ครั้งต่อไปใช้แคช) — ใช้ตอนแก้ข้อความ
@@ -709,6 +751,7 @@ class MainWindow(QMainWindow):
         v, th = t.viewer, t.thumbs
         v.current_changed.connect(lambda i, v=v: v is self.viewer and self._on_page_changed(i))
         v.request_action.connect(self._on_page_action)
+        v.obj_selected.connect(lambda v=v: self._update_obj_bar(v))
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.reordered.connect(self.reorder_pages)
         th.customContextMenuRequested.connect(self._thumb_menu)
@@ -726,6 +769,8 @@ class MainWindow(QMainWindow):
             except RuntimeError:   # แท็บถูกปิดไปแล้ว
                 pass
         self._last_viewer = self.viewer if self.cur else None
+        if hasattr(self, "obj_bar"):
+            self._update_obj_bar(self.viewer)
         if not self.cur:
             self.central.setCurrentWidget(self.home)
             self.thumb_stack.setCurrentWidget(self.home_thumbs)
@@ -1007,6 +1052,48 @@ class MainWindow(QMainWindow):
         if e.key() == Qt.Key_Escape and self.viewer.mode != "select":
             self.set_mode("select"); return
         super().keyPressEvent(e)
+
+    def _obj_action(self, mode, index, obj, arg):
+        v, page = self.viewer, self.doc[index]
+        key = lambda r: (index, tuple(round(x, 1) for x in r))
+        pref = v.layer_of(index, obj)
+        if mode == "objlayer" and obj.layer is None:  # ยังไม่ทับข้อความ: จำไว้ใช้ตอนย้ายไปทับ
+            v.layer_pref[key(obj.rect)] = "front" if arg else "back"
+            v.select_obj(index, obj.rect)
+            self.log(TAG_INFO, f"รูปนี้ยังไม่ทับข้อความ — จำไว้ว่า '{'ไว้หน้าข้อความ' if arg else 'ไว้หลังข้อความ'}' "
+                               "จะมีผลเมื่อย้ายไปทับข้อความ")
+            return
+        self._snapshot()
+        res = None
+        try:
+            if mode == "objdelete":
+                ok = delete_object(page, obj)
+            else:
+                dst = arg if mode == "objmove" else obj.rect
+                front = (pref != "back") if mode == "objmove" else arg
+                ok, res = place_object(page, obj, dst, front)
+            err = "หาคำสั่งวาดรูปนี้ในหน้าไม่พบ (รูปอาจอยู่ในกลุ่มวัตถุซ้อน)"
+        except Exception as ex:
+            ok, err = None, ex
+        if not ok:
+            self.history.pop()
+            self.log(TAG_ERR, f"แก้รูปไม่สำเร็จ หน้า {index + 1}: {err}")
+            return
+        if mode == "objdelete":
+            v.select_obj(None)
+            return self._changed(f"ลบรูป หน้า {index + 1}", rebuild=False, pages=[index])
+        v.layer_pref.pop(key(obj.rect), None)
+        if pref and res is None:
+            v.layer_pref[key(dst)] = pref
+        v.select_obj(index, dst)
+        mm = lambda x: x * 25.4 / 72
+        where = {"front": "อยู่หน้าข้อความ", "back": "อยู่หลังข้อความ", "hidden": "อยู่หน้าข้อความ", None: "ไม่ทับข้อความ"}[res]
+        msg = (f"ย้าย/ปรับขนาดรูป หน้า {index + 1} → {mm(dst.width):.0f}×{mm(dst.height):.0f} มม. ({where})"
+               if mode == "objmove" else f"จัดชั้นรูป หน้า {index + 1}: {where}")
+        self._changed(msg, rebuild=False, pages=[index])
+        if res == "hidden":
+            self.log(TAG_WARN, "ไว้หลังข้อความไม่ได้: ข้อความกับพื้นหลังทึบอยู่ในชั้นเดียวกัน รูปจะถูกบังมิด — คงไว้หน้าข้อความ")
+        v.obj_selected.emit()
 
     def _snapshot(self, st: DocTab | None = None):
         st = st or self.cur
@@ -1311,6 +1398,8 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ comments / edit
     def _on_page_action(self, mode, index, rect):
+        if mode in ("objmove", "objdelete", "objlayer"):  # ก่อนเปิดหน้า: MuPDF โหลดหน้าใหม่ไม่ได้ถ้ามีตัวอ้างอิงหน้าซ้อน
+            return self._obj_action(mode, index, *rect)
         page = self.doc[index]
         if mode == "form":
             return self._fill_field(index, rect.tl)
@@ -1318,27 +1407,6 @@ class MainWindow(QMainWindow):
             self._snapshot()
             r = pagetools.place_stamp(page, self.stamp_path, rect)
             self._changed(f"วาง '{self.stamp_path.stem}' หน้า {index + 1}", rebuild=False, pages=[index])
-            return
-        if mode in ("objmove", "objdelete"):
-            obj, dst = rect
-            self._snapshot()
-            try:
-                ok = move_object(page, obj, dst) if mode == "objmove" else delete_object(page, obj)
-            except Exception as ex:
-                ok, err = None, ex
-            else:
-                err = "หาคำสั่งวาดรูปนี้ในหน้าไม่พบ (รูปอาจอยู่ในกลุ่มวัตถุซ้อน)"
-            if not ok:
-                self.history.pop()
-                self.log(TAG_ERR, f"ย้าย/ลบรูปไม่สำเร็จ หน้า {index + 1}: {err}")
-                return
-            if mode == "objmove":
-                self.viewer.select_obj(index, dst)
-                mm = lambda v: v * 25.4 / 72
-                self._changed(f"ย้าย/ปรับขนาดรูป หน้า {index + 1} → {mm(dst.width):.0f}×{mm(dst.height):.0f} มม.", rebuild=False, pages=[index])
-            else:
-                self.viewer.select_obj(None)
-                self._changed(f"ลบรูป หน้า {index + 1}", rebuild=False, pages=[index])
             return
         if mode == "edittext":
             pa = self.viewer.para_at(index, rect.tl)
@@ -1637,6 +1705,39 @@ class MainWindow(QMainWindow):
         self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
         bar.hide()
         self.edit_bar = bar
+
+    def _build_obj_bar(self):
+        bar = QToolBar("รูปภาพ"); bar.setMovable(False)
+        bar.setStyleSheet("QToolBar{background:#eef2f8; border-top:1px solid #8a9bb8; border-bottom:1px solid #8a9bb8;}")
+        self.addToolBar(Qt.TopToolBarArea, bar)
+        self.obj_label = QLabel(""); self.obj_label.setStyleSheet("padding:4px 8px; font-weight:bold;")
+        bar.addWidget(self.obj_label)
+        acts = [("ไว้หน้าข้อความ", "Ctrl+]", lambda: self._obj_cmd("objlayer", True)),
+                ("ไว้หลังข้อความ", "Ctrl+[", lambda: self._obj_cmd("objlayer", False)),
+                ("ลบรูป", "Delete", lambda: self._obj_cmd("objdelete", None)),
+                ("ยกเลิกเลือก", "Esc", lambda: self.viewer.select_obj(None))]
+        for text, key, fn in acts:
+            b = QPushButton(text); b.setToolTip(key); b.clicked.connect(fn)
+            bar.addWidget(b)
+        bar.hide()
+        self.obj_bar = bar
+
+    def _update_obj_bar(self, v):
+        if v is not self.viewer:
+            return
+        sel = v.selected_obj(v.sel_obj[0]) if v.sel_obj else None
+        if sel is None:
+            self.obj_bar.hide(); return
+        r = sel.rect
+        self.obj_label.setText(f"รูปที่เลือก (หน้า {v.sel_obj[0] + 1}) {r.width * 25.4 / 72:.0f}×{r.height * 25.4 / 72:.0f} มม. • "
+                               f"ตอนนี้: {v.layer_text(v.sel_obj[0], sel)}")
+        self.obj_bar.show()
+
+    def _obj_cmd(self, mode, arg):
+        v = self.viewer
+        sel = v.selected_obj(v.sel_obj[0]) if v.sel_obj else None
+        if sel is not None:
+            self._on_page_action(mode, v.sel_obj[0], (sel, arg))
 
     def _build_update_bar(self):
         bar = QToolBar("อัปเดต"); bar.setMovable(False)

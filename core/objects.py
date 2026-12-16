@@ -19,6 +19,7 @@ class ImgObj:
     rect: pymupdf.Rect
     parts: list = field(default_factory=list)   # กรอบของรูปย่อยแต่ละชิ้น
     xref: int = 0                                # รูปเดี่ยว: xref ของรูป (ใช้ซ้ำตอนย้าย ไม่ต้องสร้างใหม่)
+    layer: str | None = None                     # "front" หน้าข้อความ / "back" หลังข้อความ / None ไม่ทับข้อความ
 
 
 def image_objects(page: pymupdf.Page, gap: float = 1.5) -> list[ImgObj]:
@@ -62,7 +63,105 @@ def image_objects(page: pymupdf.Page, gap: float = 1.5) -> list[ImgObj]:
             if merged:
                 break
     objs = singles + [ImgObj(g[0], g[1]) for g in groups if g[0].width >= 6 and g[0].height >= 6]
+    if objs:
+        log, spans = page.get_bboxlog(), _text_spans(page)
+        for o in objs:
+            o.layer = _layer(log, spans, o.parts, o.rect)
     return objs
+
+
+# ------------------------------------------------------------------ ลำดับชั้น: หน้า/หลังข้อความ
+def _text_spans(page) -> list:
+    """(ลำดับการวาด, กรอบตัวอักษร) ของข้อความที่มองเห็น (ข้ามข้อความล่องหนจาก OCR)."""
+    try:
+        out = []
+        for t in page.get_texttrace():
+            if t.get("type") == 3:
+                continue
+            for c in t["chars"]:  # รายตัวอักษร: span เดียวอาจคลุมหลายบรรทัด
+                r = pymupdf.Rect(c[3])
+                if c[0] > 32 and not r.is_empty:
+                    out.append((t["seqno"], r))
+        return out
+    except Exception:
+        return []
+
+
+def _near(a, b, tol=0.6) -> bool:
+    return abs(a[0] - b[0]) < tol and abs(a[1] - b[1]) < tol and abs(a[2] - b[2]) < tol and abs(a[3] - b[3]) < tol
+
+
+def _layer(log, spans, parts, rect):
+    want = [tuple(p) for p in parts]
+    idx = [i for i, (t, r) in enumerate(log) if t == "fill-image" and any(_near(r, w) for w in want)]
+    if not idx:
+        return None
+    over = [sq for sq, r in spans if (r & rect).get_area() > 0.3 * max(r.get_area(), 1e-6)]
+    if not over:
+        return None
+    before = any(sq < min(idx) for sq in over)
+    after = any(sq > max(idx) for sq in over)
+    return "back" if after and not before else "front"
+
+
+def _inv(m):
+    a, b, c, d, e, f = m
+    det = a * d - b * c
+    return (d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det)
+
+
+_PATH = {"m", "l", "c", "v", "y", "h", "re"}
+_PAINT = {"f", "F", "f*", "B", "B*", "b", "b*", "S", "s", "n"}
+
+
+def _gs_blocks(doc, page, name) -> bool:
+    """ExtGState ที่ทำให้รูปจาง/ผสมสี -> ห้ามแทรกรูปในช่วงนั้น."""
+    try:
+        kind, val = doc.xref_get_key(page.xref, f"Resources/ExtGState/{name}")
+        if kind == "xref":
+            val = doc.xref_object(int(val.split()[0]))
+        import re
+        return bool(re.search(r"/ca\s+0?\.\d|/SMask\s*<<|/SMask\s+\d|/BM\s*/(?!Normal)", val or ""))
+    except Exception:
+        return True
+
+
+def _slots(page, ops, dst):
+    """ตำแหน่งที่แทรกรูปได้ปลอดภัย: นอก BT/ET, ไม่อยู่กลางเส้น, clip ครอบรูปทั้งรูป, ไม่มีความโปร่งใสค้าง.
+    คืน [(index, ctm)]."""
+    doc, tm = page.parent, page.transformation_matrix
+    ctm, clip, bad, path = (1, 0, 0, 1, 0, 0), None, False, []
+    stack, bt, out = [], 0, []
+    for k, (operands, op) in enumerate(ops):
+        name = str(op)
+        if bt == 0 and not path and not bad and (clip is None or clip.contains(dst)):
+            out.append((k, ctm))
+        if name == "q":
+            stack.append((ctm, clip, bad))
+        elif name == "Q":
+            if stack:
+                ctm, clip, bad = stack.pop()
+        elif name == "cm":
+            ctm = _matmul(tuple(float(x) for x in operands), ctm)
+        elif name == "BT":
+            bt += 1
+        elif name == "ET":
+            bt = max(0, bt - 1)
+        elif name == "gs":
+            bad = bad or _gs_blocks(doc, page, str(operands[0])[1:])
+        elif name in _PATH:
+            v = [float(x) for x in operands]
+            pts = [(v[0], v[1]), (v[0] + v[2], v[1] + v[3])] if name == "re" else list(zip(v[0::2], v[1::2]))
+            path += [pymupdf.Point(x * ctm[0] + y * ctm[2] + ctm[4], x * ctm[1] + y * ctm[3] + ctm[5]) * tm for x, y in pts]
+        elif name in ("W", "W*"):
+            if path:
+                r = pymupdf.Rect(min(p.x for p in path), min(p.y for p in path), max(p.x for p in path), max(p.y for p in path))
+                clip = r if clip is None else clip & r
+        elif name in _PAINT:
+            path = []
+    if bt == 0 and not path:
+        out.append((len(ops), ctm))
+    return out
 
 
 def object_at(objs: list[ImgObj], pt: pymupdf.Point) -> ImgObj | None:
@@ -119,7 +218,14 @@ def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.
 
 
 def _reload(page):
-    return page.parent.reload_page(page)  # MuPDF แคชเนื้อหาหน้าเดิมไว้ ต้องโหลดใหม่หลัง set_contents
+    """MuPDF แคชเนื้อหาหน้าเดิมไว้ ต้องโหลดใหม่หลัง set_contents."""
+    doc, n = page.parent, page.number
+    try:
+        return doc.reload_page(page)
+    except AssertionError:   # มีตัวอ้างอิงหน้านี้ค้างอยู่ที่อื่น -> เก็บกวาดแล้วโหลดใหม่
+        import gc
+        gc.collect()
+        return doc[n]
 
 
 def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300) -> pymupdf.Pixmap:
@@ -140,17 +246,97 @@ def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300) -> pymupdf.Pi
     return tp.get_pixmap(clip=obj.rect, dpi=dpi, alpha=True, annots=False)
 
 
-def move_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect):
-    """ย้าย/ย่อ/ขยายรูปไปที่กรอบ dst. คืนหน้าที่โหลดใหม่ หรือ None ถ้าลบรูปเดิมไม่ได้ (ไม่เปลี่ยนอะไร)."""
+def _send_back(page, dst):
+    """ย้ายคำสั่งวาดรูปที่เพิ่งเพิ่ม (ท้ายสุด) ไปไว้ช้าที่สุดที่ยังอยู่ก่อนข้อความที่ทับกัน
+    -> อยู่หลังข้อความ แต่ยังอยู่หน้าพื้นหลัง/กรอบตาราง. คืนหน้าที่โหลดใหม่."""
+    import pikepdf
+    doc = page.parent
+    pdf = pikepdf.new()
+    ops = list(pikepdf.parse_content_stream(pikepdf.Stream(pdf, page.read_contents())))
+    if len(ops) < 4 or [str(o[1]) for o in ops[-4:]] != ["q", "cm", "Do", "Q"]:
+        return page
+    group, rest = ops[-4:], ops[:-4]
+    slots = _slots(page, rest, dst)
+    end_ctm = slots[-1][1] if slots and slots[-1][0] == len(rest) else (1, 0, 0, 1, 0, 0)
+    g_cm = _matmul(tuple(float(x) for x in group[1][0]), end_ctm)
+    x = doc.get_new_xref(); doc.update_object(x, "<<>>")
+
+    def build(k):
+        i, ctm = slots[k]
+        cm = _matmul(g_cm, _inv(ctm))
+        ins = [group[0], (list(cm), pikepdf.Operator("cm")),
+               group[2], group[3]]
+        doc.update_stream(x, pikepdf.unparse_content_stream(rest[:i] + ins + rest[i:]))
+        page.set_contents(x)
+        return _reload(page)
+
+    def ok(pg):
+        log, spans = pg.get_bboxlog(), _text_spans(pg)
+        idx = [i for i, (t, r) in enumerate(log) if t == "fill-image" and _near(r, tuple(dst), 1.0)]
+        if not idx:
+            return False
+        return not any(sq < idx[-1] for sq, r in spans if (r & dst).get_area() > 0.3 * max(r.get_area(), 1e-6))
+
+    lo, hi = 0, len(slots) - 1          # หา k มากสุดที่ข้อความที่ทับกันยังวาดทีหลังรูป
+    if hi < 0:
+        return page
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        page = build(mid)
+        if ok(page):
+            lo = mid
+        else:
+            hi = mid - 1
+    return build(lo)
+
+
+def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool | None = None):
+    """ย้าย/ย่อ/ขยายรูปไปที่ dst และจัดชั้น (front=None คงชั้นเดิม).
+    คืน (หน้าที่โหลดใหม่ หรือ None ถ้าทำไม่ได้, ผล: "front" | "back" | "hidden" | None ไม่ทับข้อความ)."""
+    if front is None:
+        front = obj.layer != "back"
     pix = None if obj.xref else _render_parts(page, obj)
     if remove_images(page, obj.parts) == 0:
-        return None
+        return None, None
     page = _reload(page)
     if obj.xref:
         page.insert_image(dst, xref=obj.xref, keep_proportion=False)
     else:
         page.insert_image(dst, pixmap=pix, keep_proportion=False)
-    return _reload(page)
+    page = _reload(page)
+    if not front:
+        page = _send_back(page, dst)
+        # ตรวจว่ายังมองเห็น (ถ้ามีพื้นทึบวาดทับ รูปจะหายไปทั้งรูป) -> กลับไปไว้หน้าข้อความ
+        objs = image_objects(page)
+        me = min(objs, key=lambda o: max(abs(o.rect.x0 - dst.x0), abs(o.rect.y0 - dst.y0),
+                                         abs(o.rect.x1 - dst.x1), abs(o.rect.y1 - dst.y1)), default=None)
+        if me is not None and not _visible(page, me):
+            pg, _ = place_object(page, me, dst, True)
+            return pg, "hidden"
+    objs = image_objects(page)
+    me = next((o for o in objs if _near(tuple(o.rect), tuple(dst), 1.0)), None)
+    return page, me.layer if me else None
+
+
+def _visible(page, obj) -> bool:
+    """เทียบภาพจริงกับภาพเมื่อไม่มีรูปนี้: ถ้าเหมือนกันแปลว่าถูกบังมิด."""
+    clip = obj.rect & page.rect
+    if clip.is_empty:
+        return True
+    a = page.get_pixmap(clip=clip, dpi=36, alpha=False).samples
+    tmp = pymupdf.open()
+    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+    tp = tmp[0]
+    if not remove_images(tp, obj.parts):
+        return True
+    b = _reload(tp).get_pixmap(clip=clip, dpi=36, alpha=False).samples
+    diff = sum(1 for i in range(0, len(a), 3) if abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 24)
+    return diff > max(2, len(a) // 3 * 0.003)
+
+
+def move_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect):
+    """ย้าย/ย่อ/ขยายรูปไปที่กรอบ dst (คงชั้นเดิม). คืนหน้าที่โหลดใหม่ หรือ None ถ้าลบรูปเดิมไม่ได้."""
+    return place_object(page, obj, dst)[0]
 
 
 def delete_object(page: pymupdf.Page, obj: ImgObj):
