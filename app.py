@@ -506,6 +506,10 @@ class MainWindow(QMainWindow):
         self._build_edit_bar()
         self._update_ui()
         QTimer.singleShot(2500, lambda: self.check_update(manual=False))
+        # สแกนฟอนต์ในเครื่องล่วงหน้า (ครั้งแรกอาจใช้หลายวินาที ครั้งต่อไปใช้แคช) — ใช้ตอนแก้ข้อความ
+        import threading
+        from core import fontdb
+        threading.Thread(target=lambda: fontdb.database(), daemon=True).start()
 
     # ------------------------------------------------------------ แท็บ
     @property
@@ -1228,8 +1232,9 @@ class MainWindow(QMainWindow):
         old_s, new_s = ("…" if k else "") + old[k:k + 40], ("…" if k else "") + new[k:k + 40]
         self._changed(f"แก้ข้อความ หน้า {idx + 1}: '{old_s}' → '{new_s}' ({r.message})",
                       rebuild=False, pages=[idx], st=st)
-        if r.font_kind == "fallback":
-            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ฟอนต์เดิม ({para.first.font}) ไม่มีตัวอักษรครบและไม่พบในเครื่อง — ใช้ {r.font_label}")
+        if r.font_kind in ("fallback", "substitute"):
+            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {para.first.font} ในเครื่อง — ใช้ {r.font_label} "
+                     "(ติดตั้งฟอนต์นั้นใน Windows หรือเลือกฟอนต์เองในแถบแก้ข้อความ)")
             self.state_label.setText(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}")
         elif r.font_kind == "mixed":
             self.log(TAG_INFO, f"ฟอนต์: {r.font_label} (ฟอนต์เดิมไม่มีอักษรไทย)")

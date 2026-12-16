@@ -90,6 +90,12 @@ def run() -> int:
               and bool(search_page(q[0], "ข้อความไทยเพิ่มเติม")))
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] inline edit push-down: {rq and rq.message}")
 
+        # ระบุฟอนต์จากความกว้างตัวอักษร (กรณีชื่อฟอนต์ถูกลบ): Helvetica ต้องจับคู่กับ Arial/Helvetica ได้
+        from . import fontdb
+        hit = fontdb.identify(pymupdf.Font("helv").buffer, set("The quick brown fox 0123456789"))
+        ok = len(fontdb.database()) > 0 and hit is not None and hit[2] < 0.004
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] font identify: {len(fontdb.database())} fonts, match={hit and hit[1]}")
+
         add_watermark(b, [0], Watermark("สำเนา"))
         n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))
         t = b[0].get_text()

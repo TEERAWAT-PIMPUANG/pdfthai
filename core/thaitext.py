@@ -188,13 +188,20 @@ _THAI_RE = re.compile(r"[฀-๿]")
 
 
 def tokenize(text: str) -> list[str]:
-    """ตัดคำ (ไทยใช้พจนานุกรม PyThaiNLP; ถ้าไม่มี -> ตัดตามช่องว่าง)."""
-    try:
-        os.environ.setdefault("PYTHAINLP_READ_ONLY", "1")  # ไม่สร้างโฟลเดอร์ใน home
-        from pythainlp.tokenize import word_tokenize
-        return word_tokenize(text, engine="newmm", keep_whitespace=True)
-    except Exception:
-        return re.findall(r"\S+|\s+", text)
+    """ตัดคำ: ภาษาอังกฤษ/ตัวเลขตัดที่ช่องว่างเท่านั้น (ไม่แยก 'value(s)'),
+    ส่วนที่มีอักษรไทยใช้พจนานุกรม PyThaiNLP."""
+    out: list[str] = []
+    for chunk in re.findall(r"\s+|\S+", text):
+        if chunk.isspace() or not _THAI_RE.search(chunk):
+            out.append(chunk)
+            continue
+        try:
+            os.environ.setdefault("PYTHAINLP_READ_ONLY", "1")  # ไม่สร้างโฟลเดอร์ใน home
+            from pythainlp.tokenize import word_tokenize
+            out += word_tokenize(chunk, engine="newmm", keep_whitespace=True)
+        except Exception:
+            out.append(chunk)
+    return out
 
 
 _THAI_RUN = re.compile(r"[\u0e00-\u0e7f]+")
@@ -212,18 +219,21 @@ def thai_runs(text: str):
         yield text[pos:], False
 
 
-def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font_bytes: bytes | None = None) -> list[str]:
+def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font_bytes: bytes | None = None,
+              slack: float = 1.005) -> list[str]:
     """ตัดข้อความเป็นบรรทัดที่กว้างไม่เกิน width (pt) — คำไทยไม่ถูกหั่นกลางคำ.
     thai_font_bytes = ฟอนต์ที่ใช้กับตัวอักษรไทย (ถ้าฟอนต์หลักไม่มีอักษรไทย)."""
     font = pymupdf.Font(fontbuffer=font_bytes)
     tfont = pymupdf.Font(fontbuffer=thai_font_bytes) if thai_font_bytes else None
     if tfont:
-        meas = lambda s: sum((tfont if th else font).text_length(r, fontsize=size) for r, th in thai_runs(s)) * 1.02
+        meas = lambda s: sum((tfont if th else font).text_length(r, fontsize=size) for r, th in thai_runs(s)) * slack
     else:
-        meas = lambda s: font.text_length(s, fontsize=size) * 1.02  # เผื่อ 2%
+        meas = lambda s: font.text_length(s, fontsize=size) * slack  # เผื่อเล็กน้อย
     out: list[str] = []
     for para in text.split("\n"):
-        line = ""
+        stripped = para.lstrip()
+        line = re.sub(r"\s", "\u00a0", para[:len(para) - len(stripped)])  # คงช่องว่างย่อหน้าไว้
+        para = stripped
         for tok in tokenize(para):
             if tok.isspace() and not line:
                 continue
@@ -243,11 +253,11 @@ def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font
     return out
 
 
-def join_lines(lines: list[str]) -> str:
+def join_lines(lines: list[str], keep_lead: bool = False) -> str:
     """รวมบรรทัดเป็นย่อหน้า: ไทยต่อไทยไม่เว้นวรรค, อย่างอื่นเว้น 1 ช่อง."""
     out = ""
-    for ln in lines:
-        ln = ln.strip()
+    for k, ln in enumerate(lines):
+        ln = ln.rstrip() if (keep_lead and k == 0) else ln.strip()
         if not ln:
             continue
         if out and not (_THAI_RE.match(out[-1]) and _THAI_RE.match(ln[0])):

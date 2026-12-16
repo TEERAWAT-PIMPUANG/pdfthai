@@ -9,7 +9,7 @@ from __future__ import annotations
 import pymupdf
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPixmap, QTextBlockFormat, QTextCursor
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit
 
 from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, block_geometry
 
@@ -56,7 +56,7 @@ class InlineTextEditor(QObject):
         self.size = first.size
 
         z = zoom
-        fb = editor.font_for(self.original)[0]
+        fb = editor.fonts_for(self.original).primary[0]
         fam = _qt_family(fb, "Times New Roman" if first.font.lower().startswith("times") else "Arial")
         qf = QFont(fam)
         dpi = page_widget.logicalDpiY() or 96
@@ -71,7 +71,7 @@ class InlineTextEditor(QObject):
         self.edit.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.edit.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.edit.setLineWrapMode(QTextEdit.FixedPixelWidth)
-        self.edit.setLineWrapColumnOrWidth(int((self.right - self.x0) * z / 1.02))  # ตัวจัดหน้าเผื่อ 2%
+        self.edit.setLineWrapColumnOrWidth(int((self.right - self.x0) * z / 1.005))  # ตัวจัดหน้าเผื่อ 0.5%
         self.edit.setWordWrapMode(self.edit.wordWrapMode().WrapAtWordBoundaryOrAnywhere)
         self.edit.document().setDocumentMargin(0)
         c = QColor.fromRgbF(*first.color)
@@ -91,11 +91,24 @@ class InlineTextEditor(QObject):
         self.ck_push = QCheckBox("ดันเนื้อหาด้านล่างลง"); self.ck_push.setChecked(True)
         self.ck_fit = QCheckBox("ย่อให้พอดีที่เดิม")
         self.ck_push.toggled.connect(self._on_opts); self.ck_fit.toggled.connect(self._on_opts)
+        self.font_box = QComboBox()
+        self.font_box.setEditable(True)
+        self.font_box.setInsertPolicy(QComboBox.NoInsert)
+        self.font_box.setMinimumWidth(190)
+        self.font_box.setToolTip("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun")
+        self.font_box.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)", None)
+        try:
+            from .fontdb import font_list
+            for name, path in font_list():
+                self.font_box.addItem(name, path)
+        except Exception:
+            pass
+        self.font_box.currentIndexChanged.connect(self._on_font)
         self.status = QLabel("")
         self.status.setStyleSheet("font-weight:bold;")
-        self.font_label = QLabel(f"ฟอนต์: {editor.font_for(self.original)[2]}  •  {self.size:.1f} pt")
+        self.font_label = QLabel(f"ฟอนต์: {editor.fonts_for(self.original).label}  •  {self.size:.1f} pt")
         self.font_label.setStyleSheet("color:#333;")
-        for w in (b_ok, b_no, b_del, self.ck_push, self.ck_fit, self.status, self.font_label):
+        for w in (b_ok, b_no, b_del, self.ck_push, self.ck_fit, self.font_box, self.status, self.font_label):
             h.addWidget(w)
         h.addStretch(1)
 
@@ -144,6 +157,14 @@ class InlineTextEditor(QObject):
         self.opts = BlockOptions(push=self.ck_push.isChecked(), fit=self.ck_fit.isChecked())
         self.timer.start(10)
 
+    def _on_font(self, i):
+        self.ed.set_override(self.font_box.itemData(i))
+        path = self.font_box.itemData(i)
+        if path:
+            fam = _qt_family(open(path, "rb").read(), self.edit.font().family())
+            f = self.edit.font(); f.setFamily(fam); self.edit.setFont(f)
+        self.timer.start(10)
+
     def text(self) -> str:
         return self.edit.toPlainText()
 
@@ -172,7 +193,8 @@ class InlineTextEditor(QObject):
             self._set_status(f"[ย่อ {res.scale:.0%}] {res.lines} บรรทัด")
         else:
             self._set_status(f"[พอดี] {res.lines} บรรทัด")
-        self.font_label.setText(f"ฟอนต์: {res.font_label}  •  {self.size * res.scale:.1f} pt")
+        warn = "[ฟอนต์แทน] " if res.font_kind in ("fallback", "substitute") else ""
+        self.font_label.setText(f"{warn}ฟอนต์: {res.font_label}  •  {self.size * res.scale:.1f} pt")
 
     def _delete(self):
         self.edit.blockSignals(True); self.edit.setPlainText(""); self.edit.blockSignals(False)
