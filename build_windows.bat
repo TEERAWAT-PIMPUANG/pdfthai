@@ -31,7 +31,7 @@ python -m pip install --upgrade pip >> build_log.txt 2>&1
 python -m pip install -r requirements.txt >> build_log.txt 2>&1 || goto :err
 
 echo [3/4] Building exe...
-pyinstaller --noconfirm --clean --windowed --name PDFThai ^
+pyinstaller --noconfirm --clean --windowed --name PDFThai --icon assets\pdfthai.ico ^
   --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick ^
   --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia ^
   --exclude-module pandas --exclude-module numpy --exclude-module pymupdf4llm ^
@@ -42,6 +42,7 @@ echo [4/4] Copying OCR data...
 set OUT=dist\PDFThai
 xcopy /E /I /Y tessdata "%OUT%\tessdata" >nul
 xcopy /E /I /Y fonts "%OUT%\fonts" >nul
+xcopy /E /I /Y assets "%OUT%\assets" >nul
 if exist "C:\Program Files\Tesseract-OCR\tesseract.exe" (
   xcopy /E /I /Y "C:\Program Files\Tesseract-OCR" "%OUT%\tesseract" >nul
   rmdir /S /Q "%OUT%\tesseract\tessdata" 2>nul

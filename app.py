@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from core.ocr import ocr_document
 from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
 from core.inlineedit import InlineTextEditor
-from core.annots import add_freetext, free_spot, set_freetext
+from core.annots import add_freetext, annot_items, free_spot, move_annot, set_freetext
 from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, range_sel, sel_text, word_sel
 from core.objects import delete_object, fit_rect, image_objects, object_at, paste_image, place_object, render_object
 from core import i18n
@@ -151,6 +151,7 @@ class PageWidget(QLabel):
         self.drag_path: list = []
         self.last_pt: pymupdf.Point | None = None   # กำลังลากรูป: {"obj", "kind": move|tl|tr|bl|br, "start", "orig", "cur", "pix"}
         self.text_anchor: int | None = None          # กำลังลากเลือกข้อความ: ตำแหน่งเริ่ม
+        self.ann_drag: dict | None = None            # กำลังลากย้ายคอมเมนต์: {"item", "start", "orig", "cur", "pix"}
         self.setAlignment(Qt.AlignCenter)
         self.setFocusPolicy(Qt.ClickFocus)
         self.setStyleSheet("background:white;")
@@ -178,6 +179,16 @@ class PageWidget(QLabel):
         if e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
         self.setFocus()
+        if mode in ("select", "area"):   # คลิกบนคอมเมนต์ (กล่องข้อความ/โน้ต/รูปวาด) = เลือก แล้วลากย้ายได้
+            it = self.viewer.annot_at(self.index, self.to_pdf(e.position().toPoint()))
+            if it is not None:
+                self.viewer.clear_sel()
+                self.viewer.select_ann(self.index, it.xref)
+                r = self.disp_rect(it.box)
+                self.ann_drag = {"item": it, "start": e.position(), "orig": r, "cur": QRectF(r),
+                                 "pix": self.pixmap().copy(r.toAlignedRect()) if self.pixmap() else None}
+                return
+            self.viewer.select_ann(None)
         if mode in ("select", "area") or mode in TEXT_MARK_MODES:
             self.viewer.clear_sel()
             pt = self.to_pdf(e.position().toPoint())
@@ -221,6 +232,15 @@ class PageWidget(QLabel):
         mode = self.viewer.mode
         pt = self.to_pdf(e.position().toPoint())
         self.last_pt = pt
+        if self.ann_drag is not None:
+            d = self.ann_drag
+            d["cur"] = d["orig"].translated(e.position().x() - d["start"].x(), e.position().y() - d["start"].y())
+            self.update()
+            return
+        if mode in ("select", "area") and self.drag_start is None and self.text_anchor is None \
+                and self.viewer.annot_at(self.index, pt) is not None:
+            self.setCursor(Qt.SizeAllCursor)
+            return
         if self.text_anchor is not None:
             b = caret_at(self.viewer.ptext(self.index), pt)
             if b is not None:
@@ -264,6 +284,16 @@ class PageWidget(QLabel):
             self.update()
 
     def mouseReleaseEvent(self, e):
+        if self.ann_drag is not None:
+            d, self.ann_drag = self.ann_drag, None
+            dx, dy = d["cur"].left() - d["orig"].left(), d["cur"].top() - d["orig"].top()
+            if abs(dx) >= 2 or abs(dy) >= 2:
+                z = self.viewer.zoom
+                v = pymupdf.Point(dx / z, dy / z) * self.viewer.doc[self.index].derotation_matrix \
+                    - pymupdf.Point(0, 0) * self.viewer.doc[self.index].derotation_matrix
+                self.viewer.request_action.emit("annotmove", self.index, (d["item"], v.x, v.y))
+            self.update()
+            return
         if self.text_anchor is not None:
             self.text_anchor = None
             sel = self.viewer.sel
@@ -358,6 +388,12 @@ class PageWidget(QLabel):
     def mouseDoubleClickEvent(self, e):
         """ดับเบิลคลิกรูปในโหมดแก้ไข = แปลงตัวอักษรในรูปเป็นข้อความ, โหมดเลือกข้อความ = เลือกคำ."""
         if self.viewer.mode in ("select", "area") and e.button() == Qt.LeftButton:
+            it = self.viewer.annot_at(self.index, self.to_pdf(e.position().toPoint()))
+            if it is not None:
+                self.ann_drag = None
+                if it.kind in ("FreeText", "Text"):
+                    self.viewer.request_action.emit("annotedit", self.index, (it, None, None))
+                return
             idx = word_sel(self.viewer.ptext(self.index), self.to_pdf(e.position().toPoint()))
             self.text_anchor = None
             if idx:
@@ -377,6 +413,15 @@ class PageWidget(QLabel):
         """คลิกขวาในโหมดแก้ไข = เมนูเครื่องมือ: รูป (แม้มีข้อความทับ), ข้อความ, วางรูป."""
         if self.viewer.mode in ("select", "area") and not self.viewer.inline_active():
             m = QMenu(self)
+            it = self.viewer.annot_at(self.index, self.to_pdf(e.pos()))
+            if it is not None:
+                self.viewer.select_ann(self.index, it.xref)
+                emit = lambda mode: self.viewer.request_action.emit(mode, self.index, (it, None, None))
+                if it.kind in ("FreeText", "Text"):
+                    m.addAction("แก้ข้อความคอมเมนต์ (ดับเบิลคลิก)", lambda: emit("annotedit"))
+                m.addAction("ลบคอมเมนต์ (Delete)", lambda: emit("annotdelete"))
+                m.exec(e.globalPos())
+                return
             sel = self.viewer.sel
             if sel and sel["page"] == self.index:
                 self.viewer.bar.fill_menu(m)
@@ -423,6 +468,17 @@ class PageWidget(QLabel):
         sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
         k, ctrl = e.key(), bool(e.modifiers() & Qt.ControlModifier)
         if self.viewer.mode in ("select", "area"):
+            it = self.viewer.selected_ann(self.index)
+            if it is not None:
+                if k in (Qt.Key_Delete, Qt.Key_Backspace):
+                    self.viewer.request_action.emit("annotdelete", self.index, (it, None, None)); e.accept(); return
+                if k == Qt.Key_Escape:
+                    self.viewer.select_ann(None); e.accept(); return
+                if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+                    step = 10 if e.modifiers() & Qt.ShiftModifier else 1
+                    dx = {Qt.Key_Left: -step, Qt.Key_Right: step}.get(k, 0)
+                    dy = {Qt.Key_Up: -step, Qt.Key_Down: step}.get(k, 0)
+                    self.viewer.request_action.emit("annotmove", self.index, (it, dx, dy)); e.accept(); return
             if ctrl and k == Qt.Key_C and self.viewer.sel:
                 self.viewer.bar.run("sel_copy"); e.accept(); return
             if ctrl and k == Qt.Key_A:
@@ -505,6 +561,22 @@ class PageWidget(QLabel):
                 if r.left() < 0 or r.top() < 0 or r.right() > pr.width * z or r.bottom() > pr.height * z:
                     label += " [เตือน: เกินขอบกระดาษ]"
                 self._tag(p, r, label)
+        it = self.viewer.selected_ann(self.index)
+        if it is not None:   # คอมเมนต์ที่เลือก: กรอบน้ำเงินหนา + ป้ายข้อความ (ไม่ใช้สีอย่างเดียว)
+            d = self.ann_drag
+            r = d["cur"] if d else self.disp_rect(it.box)
+            if d and d["cur"] != d["orig"]:
+                p.fillRect(d["orig"], QColor(255, 255, 255, 170))
+                p.setPen(QPen(QColor(110, 110, 110), 1, Qt.DotLine)); p.drawRect(d["orig"])
+                if d["pix"] is not None:
+                    p.setOpacity(0.85); p.drawPixmap(r, d["pix"], QRectF(d["pix"].rect())); p.setOpacity(1)
+            p.setPen(QPen(HIT_PEN, 2, Qt.DashLine)); p.setBrush(Qt.NoBrush)
+            p.drawRect(r.adjusted(-2, -2, 2, 2))
+            f = p.font(); f.setPointSizeF(8); p.setFont(f)
+            tip = "ลากเพื่อย้าย • Delete = ลบ"
+            if it.kind in ("FreeText", "Text"):
+                tip = "ลากเพื่อย้าย • ดับเบิลคลิก = แก้ข้อความ • Delete = ลบ"
+            self._tag(p, r.adjusted(-2, -2, 2, 2), f"คอมเมนต์ที่เลือก — {tip}")
         sel = self.viewer.sel
         if sel and sel["page"] == self.index:
             if sel["area"] is not None:   # พื้นที่ที่เลือก: คลุมเทาเข้ม + เส้นประ + ป้ายข้อความ
@@ -644,7 +716,7 @@ class NoteEditor(QFrame):
     done = Signal(str)
     cancelled = Signal()
 
-    def __init__(self, pw: "PageWidget", r: QRectF, title: str):
+    def __init__(self, pw: "PageWidget", r: QRectF, title: str, text: str = ""):
         super().__init__(pw)
         self.closed = False
         self.setObjectName("noteed")
@@ -654,6 +726,8 @@ class NoteEditor(QFrame):
         self.edit = QPlainTextEdit(); self.edit.setPlaceholderText("พิมพ์ข้อความที่นี่…")
         self.edit.setStyleSheet("background:white; border:1px solid #999;")
         self.edit.installEventFilter(self)
+        if text:
+            self.edit.setPlainText(text); self.edit.moveCursor(self.edit.textCursor().MoveOperation.End)
         v.addWidget(self.edit, 1)
         h = QHBoxLayout(); h.setSpacing(4)
         ok = QPushButton("✓ ตกลง"); ok.setToolTip("Ctrl+Enter"); ok.clicked.connect(self.commit)
@@ -730,6 +804,8 @@ class DocViewer(QScrollArea):
         self.vbox.addWidget(self.placeholder)
         self.sel: dict | None = None     # {"page", "idx": ตัวอักษรที่เลือก, "area": กรอบพื้นที่ หรือ None}
         self._ptext: dict = {}
+        self._annots: dict = {}
+        self.sel_ann: tuple | None = None   # (หน้า, xref) ของคอมเมนต์ที่เลือก
         self.bar = SelBar(self)
         self._render_timer = QTimer(self); self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self.render_visible)
@@ -750,6 +826,34 @@ class DocViewer(QScrollArea):
         for i in {old, index} - {None}:
             if 0 <= i < len(self.pages):
                 self.pages[i].update()
+
+    # ---------------------------------------------------------------- คอมเมนต์ที่ลากย้ายได้
+    def annots_on(self, index: int) -> list:
+        if index not in self._annots:
+            try:
+                self._annots[index] = annot_items(self.doc[index])
+            except Exception:
+                self._annots[index] = []
+        return self._annots[index]
+
+    def annot_at(self, index: int, pt):
+        for it in reversed(self.annots_on(index)):   # อันบนสุดก่อน
+            r = it.box if it.box.width >= 8 and it.box.height >= 8 else it.box + (-4, -4, 4, 4)
+            if r.contains(pt):
+                return it
+        return None
+
+    def select_ann(self, index, xref=None):
+        old = self.sel_ann
+        self.sel_ann = None if index is None else (index, xref)
+        for i in {old[0] if old else None, index} - {None}:
+            if 0 <= i < len(self.pages):
+                self.pages[i].update()
+
+    def selected_ann(self, index: int):
+        if not self.sel_ann or self.sel_ann[0] != index:
+            return None
+        return next((it for it in self.annots_on(index) if it.xref == self.sel_ann[1]), None)
 
     def clear_sel(self):
         self.bar.hide()
@@ -897,6 +1001,8 @@ class DocViewer(QScrollArea):
         self._fields = {}
         self._objs = {}
         self._ptext = {}
+        self._annots = {}
+        self.sel_ann = None
         self.clear_sel()
         self.sel_obj = None
         self.obj_selected.emit()
@@ -990,8 +1096,9 @@ class DocViewer(QScrollArea):
             self.current_changed.emit(i)
 
     def rerender(self, indexes=None):
-        for i in (indexes if indexes is not None else set(self._lines) | set(self._objs) | set(self._fields) | set(self._ptext)):
+        for i in (indexes if indexes is not None else set(self._lines) | set(self._objs) | set(self._fields) | set(self._ptext) | set(self._annots)):
             self._ptext.pop(i, None)
+            self._annots.pop(i, None)
             self._lines.pop(i, None)
             self._fields.pop(i, None)
             self._objs.pop(i, None)
@@ -1453,6 +1560,9 @@ class MainWindow(QMainWindow):
                   self.a_merge, None, self.a_security, None,
                   self.a_txt, self.a_img, None, self.a_props, None, self.a_close):
             m.addSeparator() if a is None else m.addAction(a)
+        m.addAction(self._act("ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…", self.set_default_pdf, None, None,
+                              "ให้ไฟล์ PDF ในเครื่องแสดงไอคอน PDFThai และดับเบิลคลิกแล้วเปิดด้วย PDFThai"))
+        m.addSeparator()
         m.addAction(self._act("ออก", self.close, "Ctrl+Q"))
         self.comment_menu = QMenu("คอมเมนต์", self)
         for k in COMMENT_MODES:
@@ -1964,8 +2074,10 @@ class MainWindow(QMainWindow):
         text, ok = QInputDialog.getMultiLineText(self, "คอมเมนต์", "ข้อความคอมเมนต์:", a.info.get("content", ""))
         if ok:
             self._snapshot()
-            if a.type[1] == "FreeText" and self.doc.xref_get_key(a.xref, "RC")[0] != "null":
-                set_freetext(self.doc, a, text)
+            if a.type[1] == "FreeText":   # กล่องข้อความ: ปรับขนาดกล่องให้พอดีข้อความใหม่
+                x = a.xref
+                del a
+                move_annot(page, x, 0, 0, text=text, size=self._ft_size(text))
             else:
                 a.set_info(content=text); a.update()
             self._changed(f"แก้คอมเมนต์ หน้า {page.number + 1}", rebuild=False, pages=[page.number])
@@ -2288,10 +2400,48 @@ class MainWindow(QMainWindow):
             files = [str(self.tabs.widget(i).state.path) for i in range(self.tabs.count())
                      if self.tabs.widget(i).state.path]
             args = files if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())] + files
+            if getattr(self, "ipc", None) is not None:   # ปิดช่องรับไฟล์ก่อน ไม่งั้นตัวใหม่จะส่งไฟล์มาที่ตัวเก่าแล้วปิดไป
+                self.ipc.close()
             QProcess.startDetached(sys.executable, args)
         if getattr(self, "_install_on_exit", False):
             from core.updater import apply_and_restart
             apply_and_restart(restart=False)
+
+    def set_default_pdf(self):
+        from core import winassoc
+        if not winassoc.available():
+            QMessageBox.information(self, APP_NAME, "ใช้ได้เฉพาะ PDFThai.exe บน Windows"); return
+        try:
+            winassoc.register()
+        except Exception as e:
+            self.log(TAG_ERR, f"ลงทะเบียนโปรแกรมเปิด PDF ไม่สำเร็จ: {e}")
+            QMessageBox.warning(self, APP_NAME, f"ลงทะเบียนไม่สำเร็จ (เครื่ององค์กรอาจล็อกไว้):\n{e}"); return
+        self.log(TAG_OK, "ลงทะเบียน PDFThai เป็นตัวเลือกเปิดไฟล์ PDF แล้ว (คลิกขวาไฟล์ → Open with → PDFThai)")
+        if winassoc.is_default():
+            QMessageBox.information(self, APP_NAME, "PDFThai เป็นโปรแกรมเปิดไฟล์ PDF อยู่แล้ว"); return
+        QMessageBox.information(
+            self, APP_NAME,
+            "Windows ไม่ให้โปรแกรมตั้งตัวเองเป็นโปรแกรมหลัก — ต้องกดเลือกเองครั้งเดียว:\n\n"
+            "1. หน้า Settings จะเปิดขึ้นมา\n"
+            "2. ที่ .pdf กดแล้วเลือก PDFThai\n\n"
+            "เสร็จแล้วไฟล์ PDF ทุกไฟล์จะเป็นไอคอน PDFThai และดับเบิลคลิกจะเปิดเป็นแท็บในโปรแกรมนี้\n"
+            "(ถ้าองค์กรล็อกโปรแกรมเปิด PDF ไว้ จะเปลี่ยนไม่ได้ — ใช้ คลิกขวา → Open with → PDFThai แทน)")
+        winassoc.open_settings()
+
+    def _ipc_receive(self):
+        """มีคนดับเบิลคลิกไฟล์ PDF ขณะโปรแกรมเปิดอยู่: เปิดเป็นแท็บใหม่ในหน้าต่างนี้."""
+        while self.ipc.hasPendingConnections():
+            c = self.ipc.nextPendingConnection()
+            data = b""
+            while c.waitForReadyRead(800):
+                data += bytes(c.readAll())
+            c.close()
+            for f in data.decode("utf-8", "replace").splitlines():
+                if f.strip() and f != "<show>":
+                    self.load(f.strip())
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_(); self.activateWindow()
 
     def show_props(self):
         m = self.doc.metadata or {}
@@ -2410,6 +2560,8 @@ class MainWindow(QMainWindow):
     def _on_page_action(self, mode, index, rect):
         if mode.startswith("sel_"):
             return self._sel_action(mode[4:], index, rect)
+        if mode.startswith("annot"):
+            return self._annot_action(mode, index, *rect)
         if mode in TEXT_MARK_MODES and isinstance(rect, dict):   # ลากเลือกข้อความด้วยเครื่องมือไฮไลต์/ขีดฆ่า/คอมเมนต์
             return self._sel_action(mode, index, rect)
         if mode == "paracopy":
@@ -2590,6 +2742,58 @@ class MainWindow(QMainWindow):
         ed.done.connect(lambda t: self._comment_done(st, index, t, box, sb, strike_xref, short, note))
         ed.cancelled.connect(lambda: self._comment_done(st, index, "", box, sb, strike_xref, short, note))
 
+    @staticmethod
+    def _ft_size(text, fs=10):
+        """ขนาดกล่องคอมเมนต์ (pt) ที่พอดีข้อความ: กว้างสุด 200 pt แล้วตัดบรรทัด."""
+        doc = QTextDocument(); f = QFont("Tahoma"); f.setPixelSize(fs); doc.setDefaultFont(f)
+        doc.setDocumentMargin(0); doc.setPlainText(text)
+        W = min(max(doc.idealWidth() * 1.1 + 16, 70), 200)
+        doc.setTextWidth(W - 14)
+        return W, doc.size().height() * 1.3 + 12
+
+    # ---------------------------------------------------------------- ย้าย/แก้/ลบ คอมเมนต์ที่มีอยู่
+    def _annot_action(self, mode, index, it, dx, dy):
+        kind = ANN_TYPES.get(it.kind, it.kind)
+        if mode == "annotmove":
+            self._snapshot()
+            try:
+                x = move_annot(self.doc[index], it.xref, dx, dy)
+            except Exception as e:
+                self.history.pop()
+                return self.log(TAG_ERR, f"ย้ายคอมเมนต์ไม่สำเร็จ: {e}")
+            self._changed(f"ย้ายคอมเมนต์ ({kind}) หน้า {index + 1}", rebuild=False, pages=[index])
+            self.viewer.select_ann(index, x)
+            return
+        if mode == "annotdelete":
+            page = self.doc[index]
+            a = next((x for x in page.annots() or [] if x.xref == it.xref), None)
+            if a is None:
+                return
+            self._snapshot()
+            page.delete_annot(a)
+            del a, page
+            self.viewer.select_ann(None)
+            return self._changed(f"ลบคอมเมนต์ ({kind}) หน้า {index + 1}", rebuild=False, pages=[index])
+        if mode == "annotedit":   # พิมพ์แก้บนหน้า ตรงกล่องเดิม
+            viewer, st = self.viewer, self.cur
+            pw = viewer.pages[index]
+            r = pw.disp_rect(it.box if it.kind == "FreeText" else pymupdf.Rect(it.box.x0, it.box.y1, it.box.x0 + 200, it.box.y1 + 60))
+            ed = NoteEditor(pw, r, "แก้คอมเมนต์ — พิมพ์แล้วกด ตกลง (Ctrl+Enter)", it.content)
+            viewer.inline = ed
+            ed.done.connect(lambda t: self._annot_edit_done(st, index, it, t))
+
+    def _annot_edit_done(self, st, index, it, text):
+        text = text.strip()
+        if st is None or st.doc is None or text == it.content.strip():
+            return
+        if not text:
+            return self.state_label.setText("ข้อความว่าง — ถ้าจะลบคอมเมนต์ ให้เลือกแล้วกด Delete")
+        self._snapshot(st)
+        size = self._ft_size(text) if it.kind == "FreeText" else None
+        x = move_annot(st.doc[index], it.xref, 0, 0, text=text, size=size)
+        self._changed(f"แก้คอมเมนต์ หน้า {index + 1}: \"{text.replace(chr(10), ' / ')[:50]}\"", rebuild=False, pages=[index], st=st)
+        st.viewer.select_ann(index, x)
+
     def _comment_done(self, st, index, typed, box, sb, strike_xref, short, note):
         if st is None or st.doc is None:
             return
@@ -2606,12 +2810,7 @@ class MainWindow(QMainWindow):
             self._sign(a)
             del a, page
             return self._changed(f"โน้ต หน้า {index + 1}: \"{one_line}\"", rebuild=False, pages=[index], st=st)
-        fs = 10
-        doc = QTextDocument(); f = QFont("Tahoma"); f.setPixelSize(fs); doc.setDefaultFont(f)
-        doc.setDocumentMargin(0); doc.setPlainText(typed)
-        W = min(max(doc.idealWidth() * 1.1 + 16, 70), 200)   # กล่องพอดีข้อความ (กว้างสุด 200 pt)
-        doc.setTextWidth(W - 14)
-        H = doc.size().height() * 1.3 + 12
+        W, H = self._ft_size(typed)
         if strike_xref:   # วางในที่ว่างใกล้ข้อความที่ขีดฆ่า ไม่ทับข้อความอื่น
             obst = [pymupdf.Rect(ln.rect) for ln in st.viewer.ptext(index).lines]
             obst += [pymupdf.Rect(b[:4]) for b in page.get_text("blocks") if b[6] == 1]
@@ -3111,14 +3310,48 @@ def main():
     if "--selftest" in sys.argv:
         from core.selftest import run
         sys.exit(run())
+    if sys.platform == "win32":   # ไอคอนบนแถบงานเป็นของ PDFThai (ไม่ใช่ของ Python)
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PDFThai.PDFThai")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
+    ico = app_dir() / "assets" / "icon.png"
+    if ico.exists():
+        app.setWindowIcon(QIcon(str(ico)))
+    files = [str(Path(a).resolve()) for a in sys.argv[1:] if not a.startswith("--") and a.lower().endswith(".pdf")]
+    # เปิดอยู่แล้ว: ส่งไฟล์ไปเปิดเป็นแท็บในหน้าต่างเดิม แล้วจบ
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    import getpass
+    name = f"PDFThai-{getpass.getuser()}"
+    sock = QLocalSocket(); sock.connectToServer(name)
+    if sock.waitForConnected(400):
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ให้หน้าต่างเดิมขึ้นมาข้างหน้าได้
+            except Exception:
+                pass
+        sock.write(("\n".join(files) or "<show>").encode("utf-8"))
+        sock.waitForBytesWritten(2000); sock.disconnectFromServer()
+        sys.exit(0)
     i18n.install(app)
     w = MainWindow(); w.show()
-    for a in sys.argv[1:]:
-        if not a.startswith("--") and a.lower().endswith(".pdf"):
-            w.load(a)
+    QLocalServer.removeServer(name)
+    w.ipc = QLocalServer(w)
+    if w.ipc.listen(name):
+        w.ipc.newConnection.connect(w._ipc_receive)
+    try:
+        from core import winassoc
+        if winassoc.available() and winassoc.refresh_if_moved():
+            w.log(TAG_INFO, "ย้ายโฟลเดอร์โปรแกรมแล้ว — อัปเดตการเปิดไฟล์ PDF ให้ชี้ที่ใหม่")
+    except Exception:
+        pass
+    for a in files:
+        w.load(a)
     sys.exit(app.exec())
 
 

@@ -210,6 +210,15 @@ def run() -> int:
         ok = txt == "5,700.00 บาท\nภาษีมูลค่าเพิ่ม 399.00" and len(rects) == 2 and ft \
             and ft[0].info["content"] == "แก้เป็น 6,200.00 บาท" and not any(box.intersects(ln.rect) for ln in ptx.lines)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] select text + comment box: {txt!r}")
+        # ลากย้ายกล่องคอมเมนต์: กล่องย้ายพอดี เส้นชี้ยังชี้ที่ข้อความเดิม ข้อความไทยคงอยู่
+        from .annots import annot_items, move_annot
+        tip0 = pymupdf.Point(sb.x1, (sb.y0 + sb.y1) / 2)
+        ca = add_freetext(sp, pymupdf.Rect(300, 300, 420, 330), "ย้ายได้", (0, 0, 0), (tip0, pymupdf.Point(300, 310)))
+        x = move_annot(sp, ca.xref, 40, -20)
+        it = next(i for i in annot_items(sp) if i.xref == x)
+        ok = abs(it.box.x0 - 340) < 0.5 and abs(it.box.y0 - 280) < 0.5 and it.tip is not None \
+            and abs(it.tip.x - tip0.x) < 0.5 and it.content == "ย้ายได้"
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] move comment box: {[round(v) for v in it.box]}")
 
         add_watermark(b, [0], Watermark("สำเนา"))
         n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))

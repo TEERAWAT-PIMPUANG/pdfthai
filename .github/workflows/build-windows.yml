@@ -41,7 +41,7 @@ jobs:
       - name: Build exe
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --windowed --name PDFThai `
+          pyinstaller --noconfirm --clean --windowed --name PDFThai --icon assets\pdfthai.ico `
             --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick `
             --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia `
             --exclude-module pandas --exclude-module numpy --exclude-module pymupdf4llm `
@@ -55,6 +55,7 @@ jobs:
         run: |
           Copy-Item -Recurse tessdata dist\PDFThai\tessdata
           Copy-Item -Recurse fonts dist\PDFThai\fonts
+          Copy-Item -Recurse assets dist\PDFThai\assets
           Copy-Item -Recurse "C:\Program Files\Tesseract-OCR" dist\PDFThai\tesseract
           Remove-Item -Recurse -Force dist\PDFThai\tesseract\tessdata
           Copy-Item README.md dist\PDFThai\
@@ -70,6 +71,10 @@ jobs:
       - name: Test updater (range download + apply script)
         shell: pwsh
         run: python tests\ci_update_check.py dist\PDFThai
+
+      - name: Test PDF file icon / open-with registration
+        shell: pwsh
+        run: python tests\ci_assoc_check.py dist\PDFThai
 
       - name: Zip
         shell: pwsh

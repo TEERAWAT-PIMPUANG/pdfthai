@@ -3,8 +3,13 @@ from __future__ import annotations
 
 import math
 import os
+import re
+from dataclasses import dataclass
 
 import pymupdf
+
+# คอมเมนต์ที่ลากย้ายได้ (ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้ ผูกกับข้อความ — ไม่ย้าย)
+MOVABLE = {"FreeText", "Text", "Square", "Circle", "Ink", "Line", "Polygon", "PolyLine", "Stamp", "Caret"}
 
 
 def _rc_xml(text: str) -> str:
@@ -16,12 +21,12 @@ def _rc_xml(text: str) -> str:
             + body + "</body>")
 
 
-def add_freetext(page, rect, text, border, callout=None, fs=10):
+def add_freetext(page, rect, text, border, callout=None, fs=10, title=None):
     """กล่องคอมเมนต์ (FreeText) ภาษาไทยได้: rich text + เส้นชี้ (ถ้ามี)."""
     kw = {"callout": callout, "line_end": pymupdf.PDF_ANNOT_LE_OPEN_ARROW} if callout else {}
     a = page.add_freetext_annot(rect, "x", fontsize=fs, richtext=True, border_width=1, fill_color=(1, 1, 0.88),
                                 border_color=border, style=f"font-family:sans-serif;font-size:{fs}pt;color:#000000;padding:3pt;", **kw)
-    set_freetext(page.parent, a, text)
+    set_freetext(page.parent, a, text, title)
     return a
 
 
@@ -46,7 +51,130 @@ def free_spot(obstacles, pr, sb, w, h):
     return best or pymupdf.Rect(sb.x0, sb.y1 + 6, sb.x0 + w, sb.y1 + 6 + h)
 
 
-def set_freetext(doc, a, text):
+def set_freetext(doc, a, text, title=None):
     doc.xref_set_key(a.xref, "RC", pymupdf.get_pdf_str(_rc_xml(text)))
-    a.set_info(content=text, title=os.environ.get("USERNAME", "PDFThai"))
+    a.set_info(content=text, title=title or os.environ.get("USERNAME", "PDFThai"))
     a.update()
+
+
+@dataclass
+class AnnItem:
+    xref: int
+    kind: str                      # ชนิดใน PDF เช่น FreeText
+    box: pymupdf.Rect              # ส่วนที่คลิก/ลากได้ (กล่องข้อความ ไม่รวมเส้นชี้)
+    tip: pymupdf.Point | None = None   # ปลายเส้นชี้ (ชี้ไปที่ข้อความ)
+    content: str = ""
+
+
+def _num_array(doc, xref, key):
+    t, v = doc.xref_get_key(xref, key)
+    if t != "array":
+        return None
+    try:
+        return [float(x) for x in v.strip("[] ").split()]
+    except ValueError:
+        return None
+
+
+def freetext_geometry(page, a) -> tuple[pymupdf.Rect, pymupdf.Point | None]:
+    """กล่องข้อความจริงของ FreeText (ตัดส่วนเส้นชี้ออก) + ปลายเส้นชี้ (พิกัดหน้า)."""
+    doc = page.parent
+    r = pymupdf.Rect(a.rect)
+    rd = _num_array(doc, a.xref, "RD")
+    if rd and len(rd) == 4:   # RD = ระยะขอบ ซ้าย ล่าง ขวา บน (พิกัด PDF) -> พิกัดหน้า: บน=ล่าง
+        r = pymupdf.Rect(r.x0 + rd[0], r.y0 + rd[3], r.x1 - rd[2], r.y1 - rd[1])
+    hw = (a.border.get("width") or 0) / 2   # กรอบเส้นทำให้กล่องใหญ่ขึ้นครึ่งเส้น: ตัดออก ไม่งั้นย้ายแต่ละครั้งกล่องโตขึ้น
+    r = pymupdf.Rect(r.x0 + hw, r.y0 + hw, r.x1 - hw, r.y1 - hw)
+    cl = _num_array(doc, a.xref, "CL")
+    tip = None
+    if cl and len(cl) >= 4:
+        tip = pymupdf.Point(cl[0], cl[1]) * page.transformation_matrix
+    return r, tip
+
+
+def annot_items(page) -> list[AnnItem]:
+    out = []
+    for a in page.annots() or []:
+        t = a.type[1]
+        if t not in MOVABLE:
+            continue
+        if t == "FreeText":
+            box, tip = freetext_geometry(page, a)
+        else:
+            box, tip = pymupdf.Rect(a.rect), None
+        out.append(AnnItem(a.xref, t, box, tip, (a.info.get("content") or "")))
+    return out
+
+
+def border_rgb(doc, a, default=(0, 0, 0)):
+    """สีกรอบของกล่องข้อความ (อ่านจากภาพที่วาดไว้ เพราะ rich text ไม่เก็บสีกรอบแยก)."""
+    try:
+        ap = doc.xref_get_key(a.xref, "AP/N")
+        x = int(ap[1].split()[0]) if ap[0] == "xref" else 0
+        stream = doc.xref_stream(x).decode("latin-1") if x else ""
+        m = re.search(r"([\d.]+) ([\d.]+) ([\d.]+) RG", stream)
+        if m:
+            return tuple(float(v) for v in m.groups())
+    except Exception:
+        pass
+    return default
+
+
+def _clamp(p: pymupdf.Point, r: pymupdf.Rect) -> pymupdf.Point:
+    return pymupdf.Point(min(max(p.x, r.x0), r.x1), min(max(p.y, r.y0), r.y1))
+
+
+def _copy_props(src_info, colors, border, opacity, dst):
+    dst.set_info(content=src_info.get("content", ""), title=src_info.get("title", ""), subject=src_info.get("subject", ""))
+    if colors.get("stroke"):
+        dst.set_colors(stroke=colors["stroke"], fill=colors.get("fill") or None)
+    if border and border.get("width") is not None:
+        dst.set_border(width=border["width"], dashes=border.get("dashes") or None)
+    if opacity is not None and 0 <= opacity < 1:
+        dst.set_opacity(opacity)
+    dst.update()
+
+
+def move_annot(page, xref: int, dx: float, dy: float, text: str | None = None,
+               size: tuple[float, float] | None = None) -> int:
+    """ย้ายคอมเมนต์ dx, dy (pt). กล่องข้อความ: ย้ายเฉพาะกล่อง เส้นชี้ยังชี้ที่ข้อความเดิม.
+    text/size = เปลี่ยนข้อความ/ขนาดกล่องไปด้วย. คืน xref ใหม่ (บางชนิดต้องสร้างใหม่)."""
+    a = next((x for x in page.annots() or [] if x.xref == xref), None)
+    if a is None:
+        raise ValueError("ไม่พบคอมเมนต์")
+    t = a.type[1]
+    if t == "FreeText":
+        box, tip = freetext_geometry(page, a)
+        box = box + (dx, dy, dx, dy)
+        if size:
+            box = pymupdf.Rect(box.x0, box.y0, box.x0 + size[0], box.y0 + size[1])
+        txt = a.info.get("content", "") if text is None else text
+        title = a.info.get("title") or None
+        border = border_rgb(page.parent, a)
+        callout = (tip, _clamp(tip, box)) if tip is not None and not box.contains(tip) else None
+        page.delete_annot(a)
+        return add_freetext(page, box, txt, border, callout, title=title).xref
+    if t in ("Line", "Ink"):   # ไม่มี Rect ให้ตั้ง: สร้างใหม่ตรงตำแหน่งใหม่
+        info, colors, border, op = dict(a.info), dict(a.colors), dict(a.border), a.opacity
+        if t == "Line":
+            p1, p2 = [pymupdf.Point(v) + (dx, dy) for v in a.vertices[:2]]
+            ends = a.line_ends
+            page.delete_annot(a)
+            n = page.add_line_annot(p1, p2)
+            if ends:
+                n.set_line_ends(*ends)
+        else:
+            pts = [[(x + dx, y + dy) for x, y in stroke] for stroke in a.vertices]
+            page.delete_annot(a)
+            n = page.add_ink_annot(pts)
+        _copy_props(info, colors, border, op, n)
+        return n.xref
+    if text is not None:
+        a.set_info(content=text)
+    target = a.rect + (dx, dy, dx, dy)
+    a.set_rect(target); a.update()
+    got = a.rect   # บางชนิดบวกความหนาเส้นเพิ่มเอง: แก้ให้ได้ขนาดเดิมพอดี
+    if max(abs(got.x0 - target.x0), abs(got.y0 - target.y0), abs(got.x1 - target.x1), abs(got.y1 - target.y1)) > 0.01:
+        a.set_rect(pymupdf.Rect(2 * target.x0 - got.x0, 2 * target.y0 - got.y0, 2 * target.x1 - got.x1, 2 * target.y1 - got.y1))
+        a.update()
+    return a.xref
