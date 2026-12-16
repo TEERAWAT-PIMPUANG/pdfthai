@@ -31,14 +31,11 @@ python -m pip install --upgrade pip >> build_log.txt 2>&1
 python -m pip install -r requirements.txt >> build_log.txt 2>&1 || goto :err
 
 echo [3/4] Building exe...
-for /f "delims=" %%i in ('python -c "import pythainlp,os;print(os.path.dirname(pythainlp.__file__))"') do set THAICORPUS=%%i\corpus
 pyinstaller --noconfirm --clean --windowed --name PDFThai ^
   --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick ^
   --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia ^
   --exclude-module pandas --exclude-module numpy --exclude-module pymupdf4llm ^
-  --exclude-module onnxruntime --hidden-import pythainlp.tokenize.newmm ^
-  --add-data "%THAICORPUS%\words_th.txt;pythainlp\corpus" ^
-  --add-data "%THAICORPUS%\stopwords_th.txt;pythainlp\corpus" ^
+  --exclude-module onnxruntime --additional-hooks-dir hooks ^
   app.py >> build_log.txt 2>&1 || goto :err
 
 echo [4/4] Copying OCR data...
