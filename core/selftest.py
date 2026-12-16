@@ -160,10 +160,12 @@ def run() -> int:
         try:
             t1 = i18n.tr("[สำเร็จ] ย้าย/ปรับขนาดรูป หน้า 2 → 33×14 มม. (อยู่หลังข้อความ)")
             t2 = i18n.tr("    ไว้หน้าข้อความ (Ctrl+])")
+            t3 = i18n.tr("[สำเร็จ] ลบคอมเมนต์ (ขีดฆ่า) หน้า 1")
         finally:
             i18n.LANG = old_lang
         ok = t1 == "[OK] Moved/resized image, page 2 → 33×14 mm (behind text)" and t2 == "    In front of text (Ctrl+])" \
-            and i18n.tr("บันทึก") == "บันทึก"
+            and i18n.tr("บันทึก") == "บันทึก" \
+            and t3 == "[OK] Deleted comment (Strikethrough), page 1"
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] english ui: {t1}")
 
         add_watermark(b, [0], Watermark("สำเนา"))

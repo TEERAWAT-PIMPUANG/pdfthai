@@ -112,6 +112,23 @@ EN: dict[str, str] = {
     "แทนที่รูป หน้า {}": "Replaced image, page {}", "บันทึกรูปแล้ว: {}": "Image saved: {}",
     "คัดลอกข้อความแล้ว ({} ตัวอักษร)": "Text copied ({} characters)",
     "เลือกรูปใหม่": "Choose new image", "บันทึกรูป": "Save image", "รูป PNG (*.png)": "PNG image (*.png)",
+    # ---- คอมเมนต์
+    "ขีดเส้นใต้ — ลากคลุมข้อความ": "Underline — drag over text", "ขีดฆ่า — ลากคลุมข้อความ": "Strikethrough — drag over text",
+    "ลูกศร — ลากจากหางไปหัวลูกศร": "Arrow — drag from tail to head", "เส้นตรง — ลากจากจุดเริ่มไปจุดจบ": "Line — drag from start to end",
+    "กรอบสี่เหลี่ยม — ลากกรอบ": "Rectangle — drag a box", "วงรี/วงกลม — ลากกรอบ": "Ellipse/circle — drag a box",
+    "ปากกา — ลากเพื่อวาดอิสระ": "Pen — drag to draw freehand",
+    "ขีดเส้นใต้": "Underline", "ขีดฆ่า": "Strikethrough", "ลูกศร": "Arrow", "เส้นตรง": "Line", "กรอบสี่เหลี่ยม": "Rectangle",
+    "วงรี": "Ellipse", "ปากกา": "Pen", "วงรี/วงกลม": "Ellipse/circle", "คอมเมนต์": "Comment", "สีเส้น": "Line colour",
+    "ความหนาเส้น": "Line width", "แดง": "Red", "น้ำเงิน": "Blue", "ดำ": "Black", "เขียว": "Green", "ม่วง": "Purple",
+    "บาง 1 pt": "Thin 1 pt", "กลาง 2 pt": "Medium 2 pt", "หนา 3 pt": "Thick 3 pt", "รายการคอมเมนต์": "Comment list",
+    "ดูคอมเมนต์ทั้งหมดในไฟล์ — ไปที่หน้า, แก้ข้อความ, ลบ": "See all comments in the file — go to page, edit text, delete",
+    "เส้นหยัก": "Squiggly", "กล่องข้อความ": "Text box", "เส้น/ลูกศร": "Line/arrow", "รูปหลายเหลี่ยม": "Polygon",
+    "เส้นหลายช่วง": "Polyline", "ตรา": "Stamp", "ไฟล์แนบ": "Attachment", "แทรกข้อความ": "Insert text", "เสียง": "Sound",
+    "แก้ข้อความคอมเมนต์": "Edit comment text", "ลบคอมเมนต์": "Delete comment", "ข้อความคอมเมนต์:": "Comment text:",
+    "{} {} คำ หน้า {}": "{}: {} words, page {}", "{} หน้า {}": "{}, page {}",
+    "คอมเมนต์ทั้งหมด {} รายการ — คลิกเพื่อไปที่หน้า, ดับเบิลคลิกเพื่อแก้ข้อความ": "{} comments — click to go to the page, double-click to edit",
+    "สี": "colour ", "เหลือง": "Yellow", "ส้ม": "Orange",
+    "แก้คอมเมนต์ หน้า {}": "Edited comment, page {}", "ลบคอมเมนต์ ({}) หน้า {}": "Deleted comment ({}), page {}",
     # ---- ภาษา
     "เปลี่ยนภาษาเป็น {} — ต้องเปิดโปรแกรมใหม่": "Language changed to {} — restart required",
     # ---- ข้อความไดนามิกหลัก
@@ -388,6 +405,18 @@ def tr(s, _depth: int = 0):
         return s
     if s in EN:
         return EN[s]
+    if s.startswith("["):  # แม่แบบที่ขึ้นต้นด้วยแท็กเอง เช่น "[ดันลง {} pt] ..."
+        for _, rx, en in _templates:
+            if rx.pattern.startswith("^\\["):
+                mm = rx.match(s)
+                if mm:
+                    try:
+                        return en.format(*(tr(g, _depth + 1) for g in mm.groups()))
+                    except (IndexError, KeyError, ValueError):
+                        pass
+    m = _TAG.match(s)    # แท็กสถานะมาตรฐาน [สำเร็จ] ฯลฯ ก่อนแม่แบบกว้างๆ
+    if m and m.group(1) in EN and m.group(3):
+        return EN[m.group(1)] + m.group(2) + tr(m.group(3), _depth + 1)
     m = _WRAP.match(s)   # ช่องว่าง/เครื่องหมาย ✓ หัวท้าย
     if m and (m.group(1) or m.group(3)):
         return m.group(1) + tr(m.group(2), _depth + 1) + m.group(3)
