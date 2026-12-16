@@ -187,6 +187,30 @@ def run() -> int:
             and t3 == "[OK] Deleted comment (Strikethrough), page 1"
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] english ui: {t1}")
 
+        # เลือกข้อความ (เคอร์เซอร์ตัว I) + คัดลอก + คอมเมนต์ (ขีดฆ่า + กล่องข้อความภาษาไทย)
+        from .textsel import page_text, caret_at, range_sel, sel_text, line_rects
+        from .annots import add_freetext, free_spot
+        sd = pymupdf.open(); sp = sd.new_page()
+        sp.insert_font(fontname="th", fontfile=str(font))
+        sp.insert_text((72, 100), "ค่าขนส่ง 5,700.00 บาท", fontname="th", fontsize=16)
+        sp.insert_text((72, 130), "ภาษีมูลค่าเพิ่ม 399.00 บาท", fontname="th", fontsize=16)
+        ptx = page_text(sp)
+        w0 = [w for w in sp.get_text("words") if w[4] == "5,700.00"][0]
+        w1 = [w for w in sp.get_text("words") if w[4] == "399.00"][0]
+        idx = range_sel(ptx, caret_at(ptx, pymupdf.Point(w0[0] + 0.5, (w0[1] + w0[3]) / 2)),
+                        caret_at(ptx, pymupdf.Point(w1[2] - 0.5, (w1[1] + w1[3]) / 2)))
+        txt = sel_text(ptx, idx)
+        rects = line_rects(ptx, idx)
+        sp.add_strikeout_annot([r.quad for r in rects])
+        sb = rects[0] | rects[-1]
+        box = free_spot([ln.rect for ln in ptx.lines], sp.rect, sb, 120, 30)
+        add_freetext(sp, box, "แก้เป็น 6,200.00 บาท", (0, 0, 0))
+        sd2 = pymupdf.open("pdf", sd.tobytes())
+        ft = [a for a in sd2[0].annots() if a.type[1] == "FreeText"]
+        ok = txt == "5,700.00 บาท\nภาษีมูลค่าเพิ่ม 399.00" and len(rects) == 2 and ft \
+            and ft[0].info["content"] == "แก้เป็น 6,200.00 บาท" and not any(box.intersects(ln.rect) for ln in ptx.lines)
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] select text + comment box: {txt!r}")
+
         add_watermark(b, [0], Watermark("สำเนา"))
         n_hf = add_header_footer(b, [0], HeaderFooter(slots={"fr": "{bates}"}, bates_prefix="RCL-"))
         t = b[0].get_text()

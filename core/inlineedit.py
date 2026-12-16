@@ -136,7 +136,11 @@ class InlineTextEditor(QObject):
         top = first.origin.y - self.size * 1.0
         x = int(self.x0 * z) - 3
         y = int(top * z) - 2
-        w = int((self.right - self.x0) * z) + 8
+        # กรอบพอดีข้อความ: กว้างเท่าย่อหน้าเดิม/บรรทัดที่ยาวที่สุด (ไม่เกินระยะตัดบรรทัด)
+        wrap = (self.right - self.x0) * z
+        para_w = (self.para.bbox.x1 - self.x0) * z
+        ideal = self.edit.document().idealWidth()
+        w = int(min(wrap, max(para_w, ideal))) + 8
         h = int((max(n_lines, 1) * self.lh + self.size * 0.4) * z) + 6
         doc_h = int(self.edit.document().size().height()) + 6
         self.edit.setGeometry(x, y, w, max(h, doc_h))
@@ -150,6 +154,7 @@ class InlineTextEditor(QObject):
         if self._busy:
             return
         self._apply_line_height()
+        self._place(self.result.lines if self.result else len(self.para.lines))
         self.timer.start()
 
     def _on_opts(self, *_):
