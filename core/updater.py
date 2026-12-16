@@ -30,7 +30,7 @@ ASSET = "PDFThai-windows.zip"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 UA = {"User-Agent": "PDFThai-updater"}
 UPDATE_DIR = "_update"
-SKIP = {"selftest.txt"}
+SKIP = {"selftest.txt", "_apply_update.cmd"}
 
 
 def _ctx():
@@ -185,27 +185,29 @@ def pending_version(base: Path | None = None) -> str | None:
     return f.read_text("ascii").strip() if f.exists() else None
 
 
-def make_script(base: Path, exe: str, restart: bool) -> str:
-    """สคริปต์คำสั่งล้วน ไม่มีข้อความไทย (cmd ของ Windows อ่าน UTF-8 ในไฟล์ .cmd ไม่ถูก)."""
+SCRIPT = "_apply_update.cmd"
+
+
+def make_script(exe: str, restart: bool) -> str:
+    """สคริปต์ ASCII ล้วน วางไว้ในโฟลเดอร์โปรแกรม และอ้างโฟลเดอร์ด้วย %~dp0
+    -> ไม่ต้องเขียนชื่อโฟลเดอร์ลงไฟล์ (ชื่อภาษาไทยใช้ได้แม้ Windows ตั้งภาษาระบบเป็นอังกฤษ)."""
     lines = [
         "@echo off",
-        f'cd /d "{base}"',
+        'cd /d "%~dp0"',
         "ping -n 3 127.0.0.1 >nul",  # รอโปรแกรมปิด
         f'robocopy "{UPDATE_DIR}" . /E /MOV /R:30 /W:1 /XF _version.txt /NFL /NDL /NJH /NJS >nul',
         f'rmdir /s /q "{UPDATE_DIR}" 2>nul',
     ]
     if restart:
-        lines.append(f'start "" "{base / exe}" --updated')
+        lines.append(f'start "" "%~dp0{exe}" --updated')
     lines.append('(goto) 2>nul & del "%~f0"')
     return "\r\n".join(lines) + "\r\n"
 
 
 def apply_and_restart(restart: bool = True) -> None:
     """รันสคริปต์ย้ายไฟล์แยกจากโปรแกรม — โปรแกรมต้องปิดตัวเองทันทีหลังเรียก."""
-    script = Path(tempfile.gettempdir()) / "pdfthai_update.cmd"
-    # mbcs = code page ของ Windows (cp874 รองรับชื่อโฟลเดอร์ภาษาไทย)
-    script.write_text(make_script(app_dir(), Path(sys.executable).name, restart),
-                      encoding="mbcs" if os.name == "nt" else "ascii")
+    script = app_dir() / SCRIPT
+    script.write_text(make_script(Path(sys.executable).name, restart), encoding="ascii")
     flags = 0x00000008 | 0x08000000  # DETACHED_PROCESS | CREATE_NO_WINDOW
     subprocess.Popen(["cmd", "/c", str(script)], creationflags=flags, close_fds=True)
 
