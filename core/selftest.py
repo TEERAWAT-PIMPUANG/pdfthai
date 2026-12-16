@@ -154,6 +154,25 @@ def run() -> int:
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] image layer: {o1.layer} -> {r_back} -> {r_front}, "
                                       f"solid background case: {r_hid}")
 
+        # ตัวอักษรที่เป็นรูป (สแกนแยกชั้น) -> ข้อความจริงที่แก้ได้
+        if exe and td:
+            from . import scan2text
+            from .objects import image_objects as _io
+            from .thaitext import insert_text_box as _itb
+            tsrc = pymupdf.open(); tp = tsrc.new_page(width=300, height=60)
+            sb = (app_dir() / "fonts" / "Sarabun-Bold.ttf").read_bytes()
+            _itb(tp, tp.rect, "ค่าขนส่ง 5,700.00", "@font-face{font-family:s;src:url(s.ttf);}"
+                 "*{font-family:s;font-size:16px;color:#1f2a55;white-space:pre}", sb, "s.ttf")
+            tpix = tp.get_pixmap(clip=pymupdf.Rect(0, 0, 170, 30), dpi=300, alpha=True)
+            sd = pymupdf.open(); spg = sd.new_page(width=400, height=200)
+            spg.insert_image(pymupdf.Rect(40, 40, 210, 70), pixmap=tpix)
+            ot = scan2text.recognize(spg, _io(spg)[0], exe, td)
+            spg, sn = scan2text.apply(spg, ot, [x.text for x in ot.segments],
+                                      str(app_dir() / "fonts" / "Sarabun-Regular.ttf"), str(app_dir() / "fonts" / "Sarabun-Bold.ttf"))
+            stext = spg.get_text()
+            ok = "5,700.00" in stext and "ขนส่ง" in stext and not spg.get_image_info() and ot.segments[0].bold
+            fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] image text -> editable text: {stext.strip()!r}")
+
         # ภาษาอังกฤษ: แปลข้อความที่มีตัวแปร/แท็กได้ และสลับภาษาได้
         from . import i18n
         old_lang = i18n.LANG; i18n.LANG = "en"

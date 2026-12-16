@@ -115,7 +115,10 @@ def find_line(page: pymupdf.Page, pt: pymupdf.Point) -> LineInfo | None:
 def _system_fonts() -> dict[str, str]:
     """ชื่อฟอนต์ (normalize) -> ไฟล์ ในเครื่อง."""
     from . import fontdb
-    return fontdb.by_name()
+    idx = dict(fontdb.by_name())
+    for f in (app_dir() / "fonts").glob("*.ttf"):   # ฟอนต์ที่มากับโปรแกรม (Sarabun) นับเป็นฟอนต์ในเครื่อง
+        idx.setdefault(fontdb.norm(f.stem), str(f))
+    return idx
 
 
 def _chars_used_with_font(doc: pymupdf.Document, font: str) -> set[str]:

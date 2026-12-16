@@ -228,7 +228,7 @@ def _reload(page):
         return doc[n]
 
 
-def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300) -> pymupdf.Pixmap:
+def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300, alpha: bool = True) -> pymupdf.Pixmap:
     """ภาพของรูปที่ประกอบจากหลายชิ้น — เฉพาะชิ้นของรูปนี้ พื้นโปร่งใส."""
     tmp = pymupdf.open()
     tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
@@ -243,7 +243,7 @@ def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300) -> pymupdf.Pi
               and pymupdf.Rect(i["bbox"]).intersects(obj.rect)]
     if others and remove_images(tp, others):
         tp = _reload(tp)
-    return tp.get_pixmap(clip=obj.rect, dpi=dpi, alpha=True, annots=False)
+    return tp.get_pixmap(clip=obj.rect, dpi=dpi, alpha=alpha, annots=False)
 
 
 def _send_back(page, dst):
@@ -297,9 +297,9 @@ def fit_rect(box: pymupdf.Rect, w: float, h: float) -> pymupdf.Rect:
     return pymupdf.Rect(cx - w * s / 2, cy - h * s / 2, cx + w * s / 2, cy + h * s / 2)
 
 
-def render_object(page: pymupdf.Page, obj: ImgObj, dpi: int = 300) -> pymupdf.Pixmap:
-    """ภาพของรูปนี้อย่างเดียว (ไม่มีข้อความ/เส้นทับ) พื้นโปร่งใส — ใช้คัดลอก/บันทึกเป็นไฟล์."""
-    return _render_parts(page, obj, dpi)
+def render_object(page: pymupdf.Page, obj: ImgObj, dpi: int = 300, alpha: bool = True) -> pymupdf.Pixmap:
+    """ภาพของรูปนี้อย่างเดียว (ไม่มีข้อความ/เส้นทับ) พื้นโปร่งใส (alpha=False = พื้นขาว) — ใช้คัดลอก/บันทึก/OCR."""
+    return _render_parts(page, obj, dpi, alpha)
 
 
 def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool | None = None,

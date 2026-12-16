@@ -129,6 +129,27 @@ EN: dict[str, str] = {
     "คอมเมนต์ทั้งหมด {} รายการ — คลิกเพื่อไปที่หน้า, ดับเบิลคลิกเพื่อแก้ข้อความ": "{} comments — click to go to the page, double-click to edit",
     "สี": "colour ", "เหลือง": "Yellow", "ส้ม": "Orange",
     "แก้คอมเมนต์ หน้า {}": "Edited comment, page {}", "ลบคอมเมนต์ ({}) หน้า {}": "Deleted comment ({}), page {}",
+    # ---- แปลงรูปเป็นข้อความ
+    "แปลงตัวอักษรในรูปนี้เป็นข้อความ (OCR)…": "Convert text in this image to editable text (OCR)…",
+    "แปลงตัวอักษรที่เป็นรูปทั้งหน้านี้ (OCR)…": "Convert all image text on this page (OCR)…",
+    "แปลงตัวอักษรในรูปเป็นข้อความ (OCR)": "Convert image text to editable text (OCR)",
+    "ตรวจทานทุกบรรทัดเทียบกับภาพต้นฉบับทางซ้ายก่อนกดแปลง — OCR อาจอ่านวรรณยุกต์/ตัวเลขผิด\n"
+    "บรรทัดที่มี [ตรวจ] = โปรแกรมไม่มั่นใจ • ลบข้อความในช่องจนว่าง = ลบบรรทัดนั้นออกจากหน้า":
+        "Check every line against the original image on the left before converting — OCR may misread tone marks/digits\n"
+        "[Check] = low confidence • empty a box = remove that line from the page",
+    "ฟอนต์:": "Font:", "ตัวหนา:": "Bold:", "ตามต้นฉบับ (อัตโนมัติ)": "As in original (auto)",
+    "ตัวหนาทั้งหมด": "All bold", "ตัวธรรมดาทั้งหมด": "All regular", "ภาพต้นฉบับ": "Original image",
+    "ข้อความที่อ่านได้ (แก้ได้)": "Recognized text (editable)", "สถานะ": "Status", "[ตรวจ] ": "[Check] ",
+    "ตัวธรรมดา": "regular", "แปลงเป็นข้อความ": "Convert to text", "Sarabun (ในโปรแกรม)": "Sarabun (built-in)",
+    "ต้องมี Tesseract และโมเดลภาษาไทยจึงจะแปลงตัวอักษรในรูปได้": "Tesseract and the Thai model are needed to convert image text",
+    "กำลังอ่านตัวอักษรในรูป…": "Reading text in images…", "อ่านรูปไม่สำเร็จ: {}": "Could not read image: {}",
+    "ไม่พบตัวอักษรในรูป": "No text found in the image", "แปลงเป็นข้อความไม่สำเร็จ: {}": "Conversion failed: {}",
+    "แปลงตัวอักษรในรูปเป็นข้อความ {} บรรทัด หน้า {} — คลิกย่อหน้าเพื่อแก้ได้เลย":
+        "Converted {} lines of image text to text, page {} — click a paragraph to edit",
+    "ตรวจทานตัวเลขและวรรณยุกต์อีกครั้ง — ข้อความมาจาก OCR": "Double-check numbers and tone marks — the text comes from OCR",
+    "รูปที่เลือก: ลากเพื่อย้าย • ดับเบิลคลิก = แปลงตัวอักษรในรูปเป็นข้อความ • คลิกขวา = เมนูเครื่องมือ":
+        "Image selected: drag to move • double-click = convert its text to editable text • right-click = tools menu",
+    "[ตรวจ] ตัวหนา": "[Check] bold", "[ตรวจ] ตัวธรรมดา": "[Check] regular",
     # ---- ภาษา
     "เปลี่ยนภาษาเป็น {} — ต้องเปิดโปรแกรมใหม่": "Language changed to {} — restart required",
     # ---- ข้อความไดนามิกหลัก

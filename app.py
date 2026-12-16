@@ -276,6 +276,17 @@ class PageWidget(QLabel):
             dst = pymupdf.Rect(cur.left() / z, cur.top() / z, cur.right() / z, cur.bottom() / z)
         self.viewer.request_action.emit("objmove", self.index, (obj, dst))
 
+    def mouseDoubleClickEvent(self, e):
+        """ดับเบิลคลิกรูปในโหมดแก้ไข = แปลงตัวอักษรในรูปเป็นข้อความ."""
+        if self.viewer.mode == "edittext" and not self.viewer.inline_active() and e.button() == Qt.LeftButton:
+            pt = self.to_pdf(e.position().toPoint())
+            ob = None if self.viewer.para_at(self.index, pt) else self.viewer.obj_at(self.index, pt)
+            if ob is not None:
+                self.obj_drag = None
+                self.viewer.request_action.emit("objocr", self.index, (ob, None))
+                return
+        super().mouseDoubleClickEvent(e)
+
     def contextMenuEvent(self, e):
         """คลิกขวาในโหมดแก้ไข = เมนูเครื่องมือ: รูป (แม้มีข้อความทับ), ข้อความ, วางรูป."""
         if self.viewer.mode != "edittext" or self.viewer.inline_active():
@@ -288,6 +299,8 @@ class PageWidget(QLabel):
         if ob is not None:
             self.viewer.select_obj(self.index, ob.rect)
             layer = self.viewer.layer_of(self.index, ob)
+            m.addAction("แปลงตัวอักษรในรูปนี้เป็นข้อความ (OCR)…", lambda: emit("objocr", (ob, None)))
+            m.addSeparator()
             sub = m.addMenu("จัดชั้น")
             sub.addAction(("✓ " if layer == "front" else "    ") + "ไว้หน้าข้อความ (Ctrl+])",
                           lambda: emit("objlayer", (ob, True)))
@@ -302,6 +315,9 @@ class PageWidget(QLabel):
         if pa is not None:
             m.addAction("แก้ข้อความย่อหน้านี้", lambda: self.viewer.request_action.emit("edittext", self.index, pymupdf.Rect(pt, pt)))
             m.addAction("คัดลอกข้อความย่อหน้านี้", lambda: emit("paracopy", (pa, None)))
+            m.addSeparator()
+        if self.viewer.objs_on(self.index):
+            m.addAction("แปลงตัวอักษรที่เป็นรูปทั้งหน้านี้ (OCR)…", lambda: emit("pageocr", (None, None)))
             m.addSeparator()
         has = not QApplication.clipboard().image().isNull()
         a = m.addAction("วางรูป (Ctrl+V)" if has else "วางรูป (ไม่มีรูปในคลิปบอร์ด)", lambda: emit("objpaste", (None, pt)))
@@ -928,6 +944,8 @@ class MainWindow(QMainWindow):
         v, th = t.viewer, t.thumbs
         v.current_changed.connect(lambda i, v=v: v is self.viewer and self._on_page_changed(i))
         v.request_action.connect(self._on_page_action)
+        v.obj_selected.connect(lambda v=v: v is self.viewer and v.sel_obj and self.state_label.setText(
+            "รูปที่เลือก: ลากเพื่อย้าย • ดับเบิลคลิก = แปลงตัวอักษรในรูปเป็นข้อความ • คลิกขวา = เมนูเครื่องมือ"))
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.reordered.connect(self.reorder_pages)
         th.files_dropped.connect(lambda files, at: self._merge(files, at=at))
@@ -1335,6 +1353,56 @@ class MainWindow(QMainWindow):
         if res == "hidden":
             self.log(TAG_WARN, "ไว้หลังข้อความไม่ได้: ข้อความกับพื้นหลังทึบอยู่ในชั้นเดียวกัน รูปจะถูกบังมิด — คงไว้หน้าข้อความ")
 
+    def _scan_to_text(self, index, objs):
+        """OCR รูป -> ตรวจทาน -> แทนด้วยข้อความจริงที่แก้ได้."""
+        from core import scan2text
+        from core.scandialog import ScanTextDialog
+        if not self.tess_exe or not self.tessdata:
+            QMessageBox.warning(self, APP_NAME, "ต้องมี Tesseract และโมเดลภาษาไทยจึงจะแปลงตัวอักษรในรูปได้")
+            return
+        page = self.doc[index]
+        prog = QProgressDialog("กำลังอ่านตัวอักษรในรูป…", "ยกเลิก", 0, len(objs), self)
+        prog.setWindowModality(Qt.WindowModal); prog.setMinimumDuration(400)
+        items = []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for k, ob in enumerate(objs):
+                prog.setValue(k); QApplication.processEvents()
+                if prog.wasCanceled():
+                    return
+                try:
+                    ot = scan2text.recognize(page, ob, self.tess_exe, self.tessdata)
+                except Exception as ex:
+                    self.log(TAG_WARN, f"อ่านรูปไม่สำเร็จ: {ex}")
+                    continue
+                if ot and ot.segments:
+                    items.append(ot)
+        finally:
+            prog.close()
+            QApplication.restoreOverrideCursor()
+        if not items:
+            self.state_label.setText("ไม่พบตัวอักษรในรูป")
+            QMessageBox.information(self, APP_NAME, "ไม่พบตัวอักษรในรูป")
+            return
+        dlg = ScanTextDialog(self, items)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        texts, (fr, fb), bold = dlg.result_values()
+        self._snapshot()
+        n = 0
+        try:
+            for ot, tx in zip(items, texts):
+                page, c = scan2text.apply(self.doc[index], ot, tx, fr, fb, bold)
+                n += c
+        except Exception as ex:
+            self.doc = pymupdf.open("pdf", self.history.pop())
+            self.log(TAG_ERR, f"แปลงเป็นข้อความไม่สำเร็จ: {ex}")
+            return self._changed("เลิกทำแล้ว")
+        self.viewer.select_obj(None)
+        self._changed(f"แปลงตัวอักษรในรูปเป็นข้อความ {n} บรรทัด หน้า {index + 1} — คลิกย่อหน้าเพื่อแก้ได้เลย",
+                      rebuild=False, pages=[index])
+        self.log(TAG_WARN, "ตรวจทานตัวเลขและวรรณยุกต์อีกครั้ง — ข้อความมาจาก OCR")
+
     def _obj_export(self, mode, index, obj):
         try:
             pix = render_object(self.doc[index], obj, 300)
@@ -1537,27 +1605,36 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, e):
         allf = [u.toLocalFile() for u in e.mimeData().urls()]
+        e.acceptProposedAction()
+        # ถามหลังจบการลาก: ถ้าเปิดหน้าต่างถามระหว่าง drop, Explorer บน Windows จะค้างรอ
+        QTimer.singleShot(0, lambda: self._handle_drop(allf))
+
+    def _handle_drop(self, allf):
         images = [f for f in allf if Path(f).suffix.lower() in pagetools.IMAGE_EXT]
-        files = [f for f in allf if f.lower().endswith(".pdf")]
-        if images and not files and not self.doc:
-            return self.images_to_pdf(images)
-        files += images if self.doc else []
-        if not files:
+        pdfs = [f for f in allf if f.lower().endswith(".pdf")]
+        if not pdfs and not images:
             return
-        if self.doc:
-            mb = QMessageBox(self); mb.setWindowTitle(APP_NAME)
-            mb.setText(f"ลากมา {len(files)} ไฟล์ — ต้องการทำอะไร?")
-            b_tab = mb.addButton("เปิดเป็นแท็บใหม่", QMessageBox.AcceptRole)
-            b_merge = mb.addButton("รวมต่อท้ายไฟล์นี้", QMessageBox.ActionRole)
-            mb.addButton("ยกเลิก", QMessageBox.RejectRole)
-            mb.exec()
-            if mb.clickedButton() is b_merge:
-                return self._merge(files)
-            if mb.clickedButton() is not b_tab:
-                return
-        for f in files:
-            if f.lower().endswith(".pdf"):
+        if not self.doc:
+            for f in pdfs:
                 self.load(f)
+            if images:
+                self.images_to_pdf(images)
+            return
+        mb = QMessageBox(self); mb.setWindowTitle(APP_NAME)
+        mb.setText(f"ลากมา {len(pdfs) + len(images)} ไฟล์ — ต้องการทำอะไร?")
+        mb.addButton("เปิดเป็นแท็บใหม่", QMessageBox.AcceptRole)
+        mb.addButton("รวมต่อท้ายไฟล์นี้", QMessageBox.ActionRole)
+        mb.addButton("ยกเลิก", QMessageBox.RejectRole)
+        mb.exec()
+        role = mb.buttonRole(mb.clickedButton()) if mb.clickedButton() is not None else QMessageBox.RejectRole
+        if role == QMessageBox.ActionRole:
+            return self._merge(pdfs + images)
+        if role != QMessageBox.AcceptRole:
+            return
+        for f in pdfs:
+            self.load(f)
+        if images:   # รูปเปิดเป็นแท็บใหม่ = สร้าง PDF จากรูป
+            self.images_to_pdf(images)
 
     def open_dialog(self):
         files, _ = QFileDialog.getOpenFileNames(self, "เปิดไฟล์ (เลือกได้หลายไฟล์ — เปิดเป็นแท็บ)", "",
@@ -1831,6 +1908,9 @@ class MainWindow(QMainWindow):
         if mode == "paracopy":
             QApplication.clipboard().setText(rect[0].text)
             return self.log(TAG_OK, f"คัดลอกข้อความแล้ว ({len(rect[0].text)} ตัวอักษร)")
+        if mode in ("objocr", "pageocr"):
+            objs = [rect[0]] if mode == "objocr" else list(self.viewer.objs_on(index))
+            return self._scan_to_text(index, objs)
         if mode in ("objcopy", "objsave"):
             return self._obj_export(mode, index, rect[0])
         if mode == "objpaste":
