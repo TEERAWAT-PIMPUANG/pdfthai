@@ -146,6 +146,29 @@ class OcrWorker(QThread):
 
 
 # ---------------------------------------------------------------- page view
+def _dpr(w) -> float:
+    """สเกลจอของ Windows (125% = 1.25): วาดหน้า PDF ที่ความละเอียดจริงของจอ ไม่ให้ภาพถูกยืดจนเบลอ."""
+    try:
+        return max(1.0, float(w.devicePixelRatioF()))
+    except Exception:
+        return 1.0
+
+
+def _pix_to_qpixmap(pix, dpr: float = 1.0) -> QPixmap:
+    img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+    pm = QPixmap.fromImage(img)
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
+def _crop(pm: QPixmap, r) -> QPixmap:
+    """ตัดภาพบางส่วน (r เป็นพิกัดบนจอ) — คำนึงถึงสเกลจอ."""
+    d = pm.devicePixelRatio()
+    out = pm.copy(QRectF(r.x() * d, r.y() * d, r.width() * d, r.height() * d).toAlignedRect())
+    out.setDevicePixelRatio(d)
+    return out
+
+
 class PageWidget(QLabel):
     def __init__(self, viewer: "DocViewer", index: int):
         super().__init__()
@@ -196,7 +219,7 @@ class PageWidget(QLabel):
                 if it.movable:
                     r = self.disp_rect(it.box)
                     self.ann_drag = {"item": it, "start": e.position(), "orig": r, "cur": QRectF(r),
-                                     "pix": self.pixmap().copy(r.toAlignedRect()) if self.pixmap() else None}
+                                     "pix": _crop(self.pixmap(), r) if self.pixmap() else None}
                 return
             self.viewer.select_ann(None)
             if mode == "pointer":
@@ -228,7 +251,7 @@ class PageWidget(QLabel):
                 sel, kind = ob, "move"
             r = self.disp_rect(sel.rect)
             self.obj_drag = {"obj": sel, "kind": kind, "start": pos, "orig": r, "cur": QRectF(r),
-                             "pix": self.pixmap().copy(r.toAlignedRect()) if self.pixmap() else None}
+                             "pix": _crop(self.pixmap(), r) if self.pixmap() else None}
             self.setFocus()
             self.update()
             return
@@ -1109,7 +1132,10 @@ class DocViewer(QScrollArea):
             w.setFixedSize(int(r.width * self.zoom), int(r.height * self.zoom))
             w.rendered_zoom = None
             if pm is not None and not pm.isNull():   # ภาพเดิมขยายชั่วคราว (ไม่กะพริบขาว) จนกว่าจะวาดใหม่
-                w.setPixmap(pm.scaled(w.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation))
+                d = pm.devicePixelRatio()
+                sp = pm.scaled(w.size() * d, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+                sp.setDevicePixelRatio(d)
+                w.setPixmap(sp)
             else:
                 w.clear()
         self._render_timer.start(120)
@@ -1128,6 +1154,12 @@ class DocViewer(QScrollArea):
         if self.fit_width and self.doc and not self.inline_active():
             self.relayout()
 
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        from PySide6.QtCore import QEvent
+        if e.type() == getattr(QEvent.Type, "DevicePixelRatioChange", None) or e.type() == QEvent.ScreenChangeInternal:
+            self._render_timer.start(50)   # ย้ายหน้าต่างไปจอที่สเกลต่างกัน: วาดใหม่ให้คม
+
     def _visible_range(self):
         top = self.verticalScrollBar().value()
         bottom = top + self.viewport().height()
@@ -1137,12 +1169,15 @@ class DocViewer(QScrollArea):
         if not self.doc:
             return
         vis = self._visible_range()
+        dpr = _dpr(self.viewport())
         for w in vis:
-            if w.rendered_zoom != self.zoom:
+            pm = w.pixmap()
+            stale_dpr = pm is not None and not pm.isNull() and abs(pm.devicePixelRatio() - dpr) > 0.01
+            if w.rendered_zoom != self.zoom or stale_dpr:
                 page = self.doc[w.index]
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(self.zoom, self.zoom), alpha=False, annots=True)
-                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-                w.setPixmap(QPixmap.fromImage(img))
+                k = self.zoom * dpr
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(k, k), alpha=False, annots=True)
+                w.setPixmap(_pix_to_qpixmap(pix, dpr))
                 w.rendered_zoom = self.zoom
         # คืนหน่วยความจำหน้าที่อยู่ไกล
         if vis:
@@ -1324,10 +1359,10 @@ class ThumbList(QListWidget):
         if not doc:
             return
         for i, page in enumerate(doc):
-            s = 120 / max(page.rect.width, page.rect.height) * 1.3
+            d = _dpr(self)
+            s = 120 / max(page.rect.width, page.rect.height) * 1.3 * d
             pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
-            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-            it = QListWidgetItem(QIcon(QPixmap.fromImage(img)), tr(f"หน้า {i + 1}"))
+            it = QListWidgetItem(QIcon(_pix_to_qpixmap(pix, d)), tr(f"หน้า {i + 1}"))
             it.setData(Qt.UserRole, i)
             it.setTextAlignment(Qt.AlignHCenter)
             self.addItem(it)
@@ -1335,10 +1370,10 @@ class ThumbList(QListWidget):
     def refresh_page(self, doc, i):
         if 0 <= i < self.count():
             page = doc[i]
-            s = 120 / max(page.rect.width, page.rect.height) * 1.3
+            d = _dpr(self)
+            s = 120 / max(page.rect.width, page.rect.height) * 1.3 * d
             pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
-            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-            self.item(i).setIcon(QIcon(QPixmap.fromImage(img)))
+            self.item(i).setIcon(QIcon(_pix_to_qpixmap(pix, d)))
 
     def selected_pages(self):
         return sorted(it.data(Qt.UserRole) for it in self.selectedItems())

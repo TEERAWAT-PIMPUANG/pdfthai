@@ -219,13 +219,15 @@ class InlineTextEditor(QObject):
         if self.closed:
             return
         try:
-            pix, res = self.ed.preview(self.text(), self.opts, self.zoom)
+            dpr = max(1.0, float(self.pw.devicePixelRatioF()))   # สเกลจอ Windows: พรีวิวคมเท่าหน้าปกติ
+            pix, res = self.ed.preview(self.text(), self.opts, self.zoom * dpr)
         except Exception as e:  # พรีวิวพลาดไม่ควรทำให้แก้ไม่ได้
             self._set_status(f"[ผิดพลาด] พรีวิวไม่ได้: {e}")
             return
         self.result = res
         img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-        self.pw.setPixmap(QPixmap.fromImage(img))
+        pm = QPixmap.fromImage(img); pm.setDevicePixelRatio(dpr)
+        self.pw.setPixmap(pm)
         self.pw.rendered_zoom = self.zoom  # กันตัวแสดงผลวาดทับพรีวิว
         self._place(res.lines)
         if not res.ok:
