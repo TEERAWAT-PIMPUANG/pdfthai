@@ -3546,6 +3546,23 @@ class MainWindow(QMainWindow):
         self.log(TAG_OK, f"ส่งออก {self.doc.page_count} รูป ไปที่ {d}")
 
 
+def _show_on_screen(w) -> None:
+    """เปิดหน้าต่างให้อยู่ในจอเสมอ: จอเล็ก/สเกล 125-150% (หน้าต่างสูงเกินจอ) = เปิดเต็มจอ ไม่ให้แถบชื่อหลุดขอบบน."""
+    from PySide6.QtGui import QCursor, QGuiApplication
+    scr = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+    if scr is None:
+        w.show(); return
+    av = scr.availableGeometry()
+    width, height = 1400, 900
+    if width > av.width() - 40 or height > av.height() - 60:
+        w.setGeometry(av)
+        w.showMaximized()
+        return
+    w.resize(width, height)
+    w.move(av.x() + (av.width() - width) // 2, av.y() + max(0, (av.height() - height) // 2 - 10))
+    w.show()
+
+
 def main():
     if "--selftest" in sys.argv:
         from core.selftest import run
@@ -3579,7 +3596,8 @@ def main():
         sock.waitForBytesWritten(2000); sock.disconnectFromServer()
         sys.exit(0)
     i18n.install(app)
-    w = MainWindow(); w.show()
+    w = MainWindow()
+    _show_on_screen(w)
     QLocalServer.removeServer(name)
     w.ipc = QLocalServer(w)
     if w.ipc.listen(name):
