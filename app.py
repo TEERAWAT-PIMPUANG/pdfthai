@@ -1318,8 +1318,8 @@ class ThumbList(QListWidget):
         self.viewport().setMouseTracking(True)
         self._hover_row = -1
         self.rot_bar = QWidget(self.viewport())
-        hb = QHBoxLayout(self.rot_bar); hb.setContentsMargins(0, 0, 0, 0); hb.setSpacing(2)
-        for text, tip, deg in (("⟲", "หมุนซ้าย", -90), ("⟳", "หมุนขวา", 90)):
+        hb = QVBoxLayout(self.rot_bar); hb.setContentsMargins(0, 0, 0, 0); hb.setSpacing(4)
+        for text, tip, deg in (("⟳", "หมุนขวา", 90), ("⟲", "หมุนซ้าย", -90)):   # ขวาอยู่บน ซ้ายอยู่ล่าง
             b = QToolButton(self.rot_bar); b.setText(text); b.setToolTip(tip); b.setAutoRaise(False)
             b.setFixedSize(26, 24)
             b.setStyleSheet("QToolButton{background:white; border:1px solid #444; border-radius:3px; font-size:15px;}"
@@ -1329,6 +1329,20 @@ class ThumbList(QListWidget):
         self.rot_bar.hide()
 
     # ---------------------------------------------------------------- ปุ่มหมุนบนภาพย่อ
+    def _icon_rect(self, it) -> QRect:
+        """กรอบภาพหน้ากระดาษในช่องรายการ (ไม่รวมข้อความ 'หน้า N' ด้านล่าง)."""
+        r = self.visualItemRect(it)
+        sz = it.icon().availableSizes()
+        box = self.iconSize()
+        if sz and sz[0].width() > 0 and sz[0].height() > 0:   # สัดส่วนภาพจริง ย่อให้พอดีช่องไอคอน
+            k = min(box.width() / sz[0].width(), box.height() / sz[0].height())
+            w, h = int(sz[0].width() * k), int(sz[0].height() * k)
+        else:
+            w, h = box.width(), box.height()
+        w, h = min(w, r.width()), min(h, r.height() - 20)
+        x = r.center().x() - w // 2
+        return QRect(x, r.top() + 2, w, h)
+
     def _rot_clicked(self, deg):
         if 0 <= self._hover_row < self.count():
             self.rotate_page.emit(self._hover_row, deg)
@@ -1344,7 +1358,9 @@ class ThumbList(QListWidget):
             else:
                 r = self.visualItemRect(it)
                 self.rot_bar.adjustSize()
-                self.rot_bar.move(r.center().x() - self.rot_bar.width() // 2, r.top() + 6)
+                ir = self._icon_rect(it)   # ชิดขอบขวาของภาพย่อ กึ่งกลางแนวตั้ง
+                self.rot_bar.move(min(ir.right() - self.rot_bar.width() - 4, self.viewport().width() - self.rot_bar.width() - 2),
+                                  ir.center().y() - self.rot_bar.height() // 2)
                 self.rot_bar.show(); self.rot_bar.raise_()
 
     def leaveEvent(self, e):
