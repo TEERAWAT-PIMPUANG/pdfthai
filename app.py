@@ -1299,7 +1299,7 @@ class ThumbList(QListWidget):
         self.setWrapping(False)
         self.setIconSize(QSize(120, 160))
         self.setSpacing(6)
-        self.setMovement(QListWidget.Snap)
+        self.setMovement(QListWidget.Static)     # ไม่ให้ภาพย่อลอยไปทับกัน: ลากแล้วแทรกตามเส้นบอกตำแหน่ง
         self.setDragDropMode(QAbstractItemView.DragDrop)
         self.setDefaultDropAction(Qt.MoveAction)
         self.setAcceptDrops(True)
@@ -1309,6 +1309,8 @@ class ThumbList(QListWidget):
         self.setToolTip("ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\n"
                         "ลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า")
         self._drop_at: int | None = None
+        self._drop_kind = "files"      # files = ไฟล์จากข้างนอก, move = ย้ายหน้าในไฟล์นี้
+        self.setDragEnabled(True)
         self.viewport().setMouseTracking(True)
         self._hover_row = -1
         self.rot_bar = QWidget(self.viewport())
@@ -1367,17 +1369,41 @@ class ThumbList(QListWidget):
         r = self.visualItemRect(it)
         return self.row(it) + (1 if pos.y() > r.center().y() else 0)
 
+    @staticmethod
+    def _internal(md) -> bool:
+        return md.hasFormat("application/x-qabstractitemmodeldatalist")
+
     def dragEnterEvent(self, e):
-        if self._files(e.mimeData()):
+        if self._files(e.mimeData()) or self._internal(e.mimeData()):
             e.acceptProposedAction(); return
         super().dragEnterEvent(e)
 
     def dragMoveEvent(self, e):
-        if self._files(e.mimeData()):
+        md = e.mimeData()
+        if self._files(md) or self._internal(md):
+            self._drop_kind = "files" if self._files(md) else "move"
             self._drop_at = self._insert_index(e.position().toPoint())
+            self._autoscroll(e.position().toPoint())
             self.viewport().update()
-            e.acceptProposedAction(); return
+            e.setDropAction(Qt.CopyAction if self._drop_kind == "files" else Qt.MoveAction)
+            e.accept(); return
         super().dragMoveEvent(e)
+
+    def _autoscroll(self, pos):
+        """ลากใกล้ขอบบน/ล่าง = เลื่อนรายการตาม (ไฟล์หลายหน้า)."""
+        sb, h = self.verticalScrollBar(), self.viewport().height()
+        if pos.y() < 30:
+            sb.setValue(sb.value() - 20)
+        elif pos.y() > h - 30:
+            sb.setValue(sb.value() + 20)
+
+    def move_order(self, rows: list[int], at: int) -> list[int]:
+        """ลำดับหน้าใหม่เมื่อย้ายหน้าที่เลือก (rows) ไปแทรกก่อนตำแหน่ง at (นับตามลำดับเดิม)."""
+        rows = sorted(set(rows))
+        keep = [r for r in range(self.count()) if r not in rows]
+        before = [r for r in keep if r < at]
+        after = [r for r in keep if r >= at]
+        return [self.item(r).data(Qt.UserRole) for r in before + rows + after]
 
     def dragLeaveEvent(self, e):
         self._drop_at = None; self.viewport().update()
@@ -1391,12 +1417,19 @@ class ThumbList(QListWidget):
             e.acceptProposedAction()
             self.files_dropped.emit(files, at)
             return
-        if e.source() is not self:
+        if not self._internal(e.mimeData()):
             e.ignore(); return
-        super().dropEvent(e)
-        order = [self.item(r).data(Qt.UserRole) for r in range(self.count())]
+        at = self._insert_index(e.position().toPoint())
+        self._drop_at = None; self.viewport().update()
+        rows = sorted(self.row(it) for it in self.selectedItems())
+        e.setDropAction(Qt.CopyAction)   # จัดการเอง: ไม่ให้ Qt ลบรายการต้นทาง
+        e.accept()
+        if not rows:
+            return
+        order = self.move_order(rows, at)
+        self.moved_pages = [self.item(r).data(Qt.UserRole) for r in rows]
         if order != sorted(order):
-            self.reordered.emit(order)
+            QTimer.singleShot(0, lambda: self.reordered.emit(order))   # หลังจบการลาก ค่อยเรียงไฟล์ใหม่
 
     def paintEvent(self, e):
         super().paintEvent(e)
@@ -1411,7 +1444,12 @@ class ThumbList(QListWidget):
         p = QPainter(self.viewport())
         p.setPen(QPen(QColor(0, 0, 0), 3)); p.drawLine(8, y, self.viewport().width() - 8, y)
         f = p.font(); f.setBold(True); p.setFont(f)
-        txt = tr(f"แทรกที่นี่ (ก่อนหน้า {self._drop_at + 1})") if self._drop_at < self.count() else tr("ต่อท้ายไฟล์")
+        if self._drop_kind == "move":   # แถบหน้าแคบ: บอกสั้นๆ ว่าจะกลายเป็นหน้าที่เท่าไร
+            sel = sorted(self.row(it) for it in self.selectedItems())
+            pos = self._drop_at - sum(1 for r in sel if r < self._drop_at) + 1
+            txt = tr(f"วางเป็นหน้า {pos}") if len(sel) <= 1 else tr(f"วาง {len(sel)} หน้า เริ่มหน้า {pos}")
+        else:
+            txt = tr(f"แทรกที่นี่ (ก่อนหน้า {self._drop_at + 1})") if self._drop_at < self.count() else tr("ต่อท้ายไฟล์")
         w = p.fontMetrics().horizontalAdvance(txt) + 10
         box = QRect(10, y - 22 if y > 24 else y + 4, w, 18)
         p.fillRect(box, QColor(255, 255, 255)); p.setPen(QPen(QColor(0, 0, 0), 1)); p.drawRect(box)
@@ -2687,9 +2725,23 @@ class MainWindow(QMainWindow):
         self._changed(f"แทรกหน้าว่างหลังหน้า {i + 1}")
 
     def reorder_pages(self, order):
+        moved = [p for p in getattr(self.thumbs, "moved_pages", []) if p in order]
+        self.thumbs.moved_pages = []
         self._snapshot()
         self.doc.select(order)
-        self._changed("เรียงหน้าใหม่แล้ว")
+        if moved:
+            new = [order.index(p) for p in moved]
+            self._changed(f"ย้ายหน้า {self._fmt(moved)} ไปเป็นหน้า {self._fmt(new)}")
+            th = self.thumbs
+            th.clearSelection()
+            for i in new:
+                if 0 <= i < th.count():
+                    th.item(i).setSelected(True)
+            if 0 <= new[0] < th.count():
+                th.scrollToItem(th.item(new[0]))
+                self.viewer.goto(new[0])
+        else:
+            self._changed("เรียงหน้าใหม่แล้ว")
 
     def extract_pages(self):
         pages = self._target_pages()

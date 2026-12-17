@@ -443,6 +443,9 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- ลากภาพย่อเพื่อย้ายหน้า (v0.6.29)
+    "วางเป็นหน้า {}": "Drop as page {}", "วาง {} หน้า เริ่มหน้า {}": "Drop {} pages from page {}",
+    "ย้ายหน้า {} ไปเป็นหน้า {}": "Moved page(s) {} to position {}",
     # ---- ย้ายข้อความ / แก้ข้อความ OCR ให้เหมือนต้นฉบับ (v0.6.27)
     "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย": "Click inside = edit text • drag the frame edge = move",
     "กำลังย้ายข้อความ — ปล่อยเมาส์เพื่อวาง (ที่เดิมจะว่าง)": "Moving text — release to drop (the old spot becomes blank)",
