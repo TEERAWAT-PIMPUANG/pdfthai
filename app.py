@@ -1304,7 +1304,11 @@ class ThumbList(QListWidget):
         self.setDefaultDropAction(Qt.MoveAction)
         self.setAcceptDrops(True)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.setFixedWidth(170)
+        self.setMinimumWidth(130)        # ลากขอบแถบหน้าเพื่อขยาย/ย่อ: ภาพย่อโตตามความกว้าง
+        self.setResizeMode(QListWidget.Adjust)
+        self._doc = None
+        self._resize_timer = QTimer(self); self._resize_timer.setSingleShot(True)
+        self._resize_timer.timeout.connect(self._fit_icons)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.setToolTip("ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\n"
                         "ลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า")
@@ -1456,26 +1460,56 @@ class ThumbList(QListWidget):
         p.drawText(box, Qt.AlignCenter, txt)
         p.end()
 
+    def sizeHint(self):
+        return QSize(170, 400)
+
+    def _icon_for(self, page) -> QIcon:
+        d = _dpr(self)
+        isz = self.iconSize()
+        s = min(isz.width() / page.rect.width, isz.height() / page.rect.height) * d
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
+        return QIcon(_pix_to_qpixmap(pix, d))
+
+    def _target_icon(self) -> QSize:
+        w = max(100, min(self.viewport().width() - 2 * self.spacing() - 22, 520))
+        return QSize(w, int(w * 4 / 3))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._resize_timer.start(150)
+
+    def _fit_icons(self):
+        """ความกว้างแถบหน้าเปลี่ยน -> ภาพย่อขนาดตามแถบ (วาดใหม่ให้คม)."""
+        t = self._target_icon()
+        if abs(t.width() - self.iconSize().width()) < 8:
+            return
+        self.setIconSize(t)
+        doc = self._doc
+        if doc is None:
+            return
+        try:
+            for i in range(min(self.count(), doc.page_count)):
+                self.item(i).setIcon(self._icon_for(doc[self.item(i).data(Qt.UserRole)]))
+        except Exception:
+            pass
+        self.rot_bar.hide(); self._hover_row = -1
+
     def load(self, doc):
         self.clear()
+        self._doc = doc
         if not doc:
             return
+        self.setIconSize(self._target_icon())
         for i, page in enumerate(doc):
-            d = _dpr(self)
-            s = 120 / max(page.rect.width, page.rect.height) * 1.3 * d
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
-            it = QListWidgetItem(QIcon(_pix_to_qpixmap(pix, d)), tr(f"หน้า {i + 1}"))
+            it = QListWidgetItem(self._icon_for(page), tr(f"หน้า {i + 1}"))
             it.setData(Qt.UserRole, i)
             it.setTextAlignment(Qt.AlignHCenter)
             self.addItem(it)
 
     def refresh_page(self, doc, i):
         if 0 <= i < self.count():
-            page = doc[i]
-            d = _dpr(self)
-            s = 120 / max(page.rect.width, page.rect.height) * 1.3 * d
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
-            self.item(i).setIcon(QIcon(_pix_to_qpixmap(pix, d)))
+            self._doc = doc
+            self.item(i).setIcon(self._icon_for(doc[i]))
 
     def selected_pages(self):
         return sorted(it.data(Qt.UserRole) for it in self.selectedItems())
