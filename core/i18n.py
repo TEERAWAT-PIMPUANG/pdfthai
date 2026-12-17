@@ -46,9 +46,9 @@ EN: dict[str, str] = {
     "อยู่หน้าข้อความ": "in front of text", "อยู่หลังข้อความ": "behind text", "ไม่ทับข้อความ": "not over text",
     # ---- โหมด
     "เลือก/เลื่อน": "Select / scroll",
-    "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
+    "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) ลากขอบกรอบข้อความ = ย้าย | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
     "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวา = เมนูเครื่องมือ":
-        "Edit — click a paragraph to edit text (Ctrl+Enter = OK) | click an image/signature/stamp and drag to move, "
+        "Edit — click a paragraph to edit text (Ctrl+Enter = OK), drag a text frame's edge = move | click an image/signature/stamp and drag to move, "
         "drag a corner to resize (Shift = free ratio), arrows = nudge, Delete = remove | right-click = tools menu",
     "ไฮไลต์ — ลากคลุมข้อความ": "Highlight — drag over text",
     "โน้ต — คลิกตำแหน่งที่ต้องการ": "Note — click where you want it",
@@ -443,6 +443,14 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- ย้ายข้อความ / แก้ข้อความ OCR ให้เหมือนต้นฉบับ (v0.6.27)
+    "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย": "Click inside = edit text • drag the frame edge = move",
+    "กำลังย้ายข้อความ — ปล่อยเมาส์เพื่อวาง (ที่เดิมจะว่าง)": "Moving text — release to drop (the old spot becomes blank)",
+    "ย้ายข้อความ หน้า {}: \"{}\" ({}, {} มม.)": "Moved text, page {}: \"{}\" ({}, {} mm)",
+    "ย้ายข้อความจากภาพสแกน หน้า {}: \"{}\" ({}, {} มม.)": "Moved scanned text, page {}: \"{}\" ({}, {} mm)",
+    "ย้ายข้อความไม่สำเร็จ หน้า {}: {}": "Could not move text, page {}: {}",
+    "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนย้ายข้อความ": "This page is rotated — rotate it back to 0° before moving text",
+    "{} (เลียนแบบตัวพิมพ์ในภาพสแกน)": "{} (matching the scanned print)",
     # ---- ขนาดตัวอักษรในโหมดแก้ข้อความ (v0.6.24)
     "ขนาดตัวอักษร (ทั้งย่อหน้า) — Ctrl+] ขยาย, Ctrl+[ ย่อ": "Font size (whole paragraph) — Ctrl+] bigger, Ctrl+[ smaller",
     "ขนาด ": "Size ", "ขนาด — pt": "Size — pt", "ขนาด {} pt": "size {} pt", "ย่อเหลือ {} pt": "shrunk to {} pt",

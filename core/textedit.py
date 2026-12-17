@@ -55,6 +55,7 @@ class LineInfo:
     cell: bool = False      # ช่องตาราง (มีข้อความอื่นในแถวเดียวกัน) — ไม่รวมกับแถวบน
     lim_l: float = 0.0      # ขอบซ้าย/ขวาที่ห้ามล้ำ (เส้นตาราง/ข้อความข้างเคียง) 0 = ไม่มี
     lim_r: float = 0.0
+    ocr: bool = False       # ข้อความ OCR ที่มองไม่เห็นวางทับภาพสแกน (หน้าตาจริงอยู่ในภาพ)
 
 
 @dataclass
@@ -74,28 +75,33 @@ def _page_rules(page: pymupdf.Page) -> tuple[list, list]:
     except Exception:
         return hr, vr
 
-    def add_rect(r):
+    def add_rect(r, box_v=True):
         if r.width >= 4 and r.height <= 2.5:
             hr.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
         elif r.height >= 4 and r.width <= 2.5:
             vr.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
         elif r.width >= 4 and r.height >= 4:
             hr.extend([(r.y0, r.x0, r.x1), (r.y1, r.x0, r.x1)])
-            vr.extend([(r.x0, r.y0, r.y1), (r.x1, r.y0, r.y1)])
+            if box_v:
+                vr.extend([(r.x0, r.y0, r.y1), (r.x1, r.y0, r.y1)])
 
     for d in drawings:
+        fill_only = d.get("type") == "f"
+        if fill_only and all(c >= 0.95 for c in (d.get("fill") or (0, 0, 0))):
+            continue     # พื้นขาว (เช่น ทาลบตัวอักษรในภาพสแกน) มองไม่เห็น = ไม่ใช่เส้นตาราง
+        box_v = not fill_only      # กล่องสีทึบ: ใช้แค่ขอบบน-ล่างแบ่งย่อหน้า ไม่ใช่เส้นแบ่งคอลัมน์
         items = d.get("items") or []
         if not items:
-            add_rect(pymupdf.Rect(d["rect"]))
+            add_rect(pymupdf.Rect(d["rect"]), box_v)
             continue
         for it in items:
             if it[0] == "l":
                 a, b = it[1], it[2]
-                add_rect(pymupdf.Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
+                add_rect(pymupdf.Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)), box_v)
             elif it[0] == "re":
-                add_rect(pymupdf.Rect(it[1]))
+                add_rect(pymupdf.Rect(it[1]), box_v)
             elif it[0] == "qu":
-                add_rect(it[1].rect)
+                add_rect(it[1].rect, box_v)
     return hr, vr
 
 
@@ -191,6 +197,13 @@ def lines_on_page(page: pymupdf.Page, rules=None) -> list[LineInfo]:
                     trail=full != full.rstrip(),
                 ))
     _mark_cells(out, vr)
+    try:
+        hidden = [pymupdf.Rect(t["bbox"]) for t in page.get_texttrace() if t.get("type") == 3]
+    except Exception:
+        hidden = []
+    if hidden:
+        for L in out:
+            L.ocr = any(any(h.contains((r.tl + r.br) / 2) for h in hidden) for r in L.span_bboxes)
     return out
 
 
@@ -397,7 +410,10 @@ def _erase(page, lines: list[LineInfo]) -> None:
     for ln in lines:
         y, s = ln.origin.y, ln.size
         for r in ln.span_bboxes:
-            page.add_redact_annot(pymupdf.Rect(r.x0, y - s * 0.55, r.x1, y + s * 0.05), fill=False)
+            if ln.ocr:   # ข้อความล่องหนของ OCR: ลบทั้งกรอบ (ภาพไม่ถูกแตะ)
+                page.add_redact_annot(pymupdf.Rect(r), fill=False)
+            else:
+                page.add_redact_annot(pymupdf.Rect(r.x0, y - s * 0.55, r.x1, y + s * 0.05), fill=False)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
 
@@ -421,6 +437,7 @@ class Paragraph:
     col_right: float = 0.0     # ขอบขวาของคอลัมน์ (ใช้ตัดบรรทัด)
     align: str = "left"        # บรรทัดเดียว: left | right | center (ข้อความยาวขึ้น/สั้นลงยังชิดตำแหน่งเดิม)
     margins: tuple = (0.0, 0.0)  # ขอบซ้าย-ขวาของเนื้อหาในหน้า
+    cover: list = field(default_factory=list)   # ข้อความ OCR: [(กรอบ, สีพื้น)] ทาทับตัวอักษรเดิมในภาพก่อนวางข้อความใหม่
 
     @property
     def bbox(self) -> pymupdf.Rect:
@@ -789,11 +806,41 @@ class BlockEditor:
         self.src = pymupdf.open()
         self.src.insert_pdf(doc, from_page=para.page_no, to_page=para.page_no)
         self.src_bytes = self.src.tobytes()
+        self.scan_fonts = None
+        if any(l.ocr for l in para.lines) and not page.rotation:
+            self._prepare_scan(page)
         self.base_text, self.base_styles = para.text_styles()
         self._pre: dict = {}
         self._fonts: dict = {}
         self._k: float | None = None
         self.override: str | None = None
+
+    def _prepare_scan(self, page):
+        """ข้อความ OCR: อ่านสี/ขนาด/ตัวหนา/ตำแหน่งจากหมึกในภาพ -> ข้อความใหม่หน้าตาเหมือนต้นฉบับ."""
+        import dataclasses
+        from . import scanstyle
+        reg, bold = _scan_font_files()
+        if not reg:
+            return
+        self.scan_fonts = (reg, bold or reg)
+        para = self.para
+        para.cover = []
+        for i, ln in enumerate(para.lines):
+            st = scanstyle.sample(page, ln.bbox)
+            if st is None:
+                continue
+            b = scanstyle.is_bold(st)
+            fb = Path(self.scan_fonts[1] if b else self.scan_fonts[0]).read_bytes()
+            size, base = scanstyle.size_and_baseline(st, ln.text, fb)
+            if not (2 <= size <= 200):
+                continue
+            name = pymupdf.Font(fontbuffer=fb).name
+            key = (name, b, False, round(size, 2), st.color)
+            para.lines[i] = dataclasses.replace(
+                ln, size=size, color=st.color, bold=b, font=name, origin=pymupdf.Point(st.ink.x0, base),
+                styles=[key] * (len(ln.lead) + len(ln.text)))
+            pad = max(0.8, st.ink.height * 0.12)
+            para.cover.append(((st.ink | ln.bbox) + (-pad, -pad, pad, pad), st.bg))
 
     # ---------------------------------------------------------------- ฟอนต์
     def set_override(self, path: str | None):
@@ -842,6 +889,15 @@ class BlockEditor:
         page = self.doc[self.para.page_no]
         thai = {c for c in need if _THAI.match(c)}
         sb = app_dir() / "fonts" / ("Sarabun-Bold.ttf" if line.bold else "Sarabun-Regular.ttf")
+        if self.scan_fonts and not self.override:   # ข้อความจากภาพสแกน: ฟอนต์ไม่มีเชิงแบบเอกสารพิมพ์
+            path = self.scan_fonts[1] if line.bold else self.scan_fonts[0]
+            fb = Path(path).read_bytes()
+            res = (fb, Path(path).suffix[1:], f"{pymupdf.Font(fontbuffer=fb).name} (เลียนแบบตัวพิมพ์ในภาพสแกน)",
+                   "scan", None, 1.0)
+            if thai and not _has_all(fb, thai):
+                res = (*res[:2], res[2] + " + Sarabun เฉพาะคำไทย", "scan", sb.read_bytes(), 1.0)
+            self._fonts[ck] = res
+            return res
         if self.override:
             fb = Path(self.override).read_bytes()
             res = (fb, Path(self.override).suffix[1:], f"{pymupdf.Font(fontbuffer=fb).name} (เลือกเอง)", "user", None, 1.0)
@@ -907,6 +963,21 @@ class BlockEditor:
         return apply_block(self.doc[self.para.page_no], self.para, text, self.fonts_for(text), opts)
 
 
+_SCAN_REG = ["arial", "liberationsans", "liberationsansregular", "helvetica", "dejavusans"]
+_SCAN_BOLD = ["arialbold", "arialbd", "liberationsansbold", "helveticabold", "dejavusansbold"]
+
+
+def _scan_font_files() -> tuple[str | None, str | None]:
+    """ฟอนต์สำหรับข้อความที่มาจากภาพสแกน: Arial (Windows) / Liberation Sans / DejaVu Sans."""
+    try:
+        from . import fontdb
+        idx = fontdb.by_name()
+    except Exception:
+        return None, None
+    pick = lambda names: next((idx[n] for n in names if n in idx and Path(idx[n]).exists()), None)
+    return pick(_SCAN_REG), pick(_SCAN_BOLD)
+
+
 def block_geometry(page: pymupdf.Page, para: Paragraph) -> tuple[float, float, float]:
     """(ขอบซ้าย, ขอบขวาที่ตัดบรรทัด, ระยะบรรทัด) ของย่อหน้า."""
     lines, first = para.lines, para.first
@@ -958,6 +1029,8 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
     next_top = min((r.y0 for r in below), default=page.rect.y1)
     page_limit = page.rect.y1 - 14
     _erase(page, lines)
+    for r, bg in para.cover:     # ข้อความจากภาพสแกน: ทาพื้นทับตัวอักษรเดิมในภาพ
+        page.draw_rect(r, color=None, fill=bg, overlay=True)
     if not new_text:
         return BlockResult(True, 0, 1.0, font_label=label, font_kind=kind, message="ลบทั้งย่อหน้าแล้ว",
                            bottom=first.origin.y)

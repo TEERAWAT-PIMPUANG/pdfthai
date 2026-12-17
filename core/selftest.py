@@ -107,6 +107,43 @@ def run() -> int:
               and rt is not None and rt.ok and hit and abs(hit[0].x1 - 347) < 2 and hit[0].x0 > 250)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] table cell edit in place: {[x.text for x in tps]}")
 
+        # ภาพสแกน + ข้อความ OCR ล่องหน: แก้แล้วต้องได้สีเดิม (แดง) และทาพื้นทับตัวเดิม • ลากย้าย: ที่เดิมว่าง
+        from .ocr import _add_invisible_text
+        from .textmove import move_paragraph
+        src = pymupdf.open(); sp_ = src.new_page(width=300, height=120)
+        sp_.insert_text((20, 40), "TO: BANGKOK PORT", fontname="helv", fontsize=12, color=(0.95, 0.35, 0.38))
+        sp_.insert_text((20, 80), "VESSEL ALPHA", fontname="helv", fontsize=12)
+        scan = sp_.get_pixmap(dpi=200)
+        s2 = pymupdf.open(); s2p = s2.new_page(width=300, height=120)
+        s2p.insert_image(s2p.rect, pixmap=scan)
+        _add_invisible_text(s2p, [{"text": "TO: BANGKOK PORT", "bbox": (20, 31, 120, 40)},
+                                  {"text": "VESSEL ALPHA", "bbox": (20, 71, 102, 80)}], 1.0)
+        po = [x for x in paragraphs_on_page(s2p) if x.text.startswith("TO:")]
+        ro = BlockEditor(s2, po[0]).commit("TO: BANGKOK PORT - OK", BlockOptions(push=False)) if po else None
+        spans = [sp for b in s2p.get_text("dict")["blocks"] for l in b.get("lines", []) for sp in l["spans"]
+                 if "OK" in sp["text"]]
+        col = spans[0]["color"] if spans else 0
+        red = (col >> 16 & 255) > 200 and (col >> 8 & 255) < 150
+        pv = [x for x in paragraphs_on_page(s2p) if x.text.startswith("VESSEL")]
+        if pv:
+            move_paragraph(s2, pv[0], 120, 0)
+        old = s2p.get_pixmap(clip=pymupdf.Rect(20, 70, 100, 81), dpi=72)
+        blank = min(old.samples) > 200
+        moved = s2p.get_pixmap(clip=pymupdf.Rect(140, 70, 220, 81), dpi=72)
+        ok = bool(po and ro and ro.ok and red and pv and blank and min(moved.samples) < 120
+                  and any(x.text.startswith("VESSEL") and x.bbox.x0 > 130 for x in paragraphs_on_page(s2p)))
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] scanned text edit/move: red={red} blank={blank}")
+        # ย้ายข้อความปกติ: ฟอนต์เดิม ที่เดิมว่าง แก้ต่อได้
+        m = pymupdf.open(); mp = m.new_page(width=300, height=120)
+        mp.insert_text((20, 40), "Move me please", fontname="tiro", fontsize=11)
+        pm_ = [x for x in paragraphs_on_page(mp) if x.text == "Move me please"]
+        if pm_:
+            move_paragraph(m, pm_[0], 0, 50)
+        after = [x for x in paragraphs_on_page(mp) if x.text == "Move me please"]
+        ok = bool(after and abs(after[0].bbox.y0 - pm_[0].bbox.y0 - 50) < 1 and "Times" in after[0].first.font
+                  and not mp.search_for("Move", clip=pymupdf.Rect(0, 25, 300, 45)))
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] move text block: {after and after[0].first.font}")
+
         # ระบุฟอนต์จากความกว้างตัวอักษร (กรณีชื่อฟอนต์ถูกลบ): Helvetica ต้องจับคู่กับ Arial/Helvetica ได้
         from . import fontdb
         hit = fontdb.identify(pymupdf.Font("helv").buffer, set("The quick brown fox 0123456789"))
