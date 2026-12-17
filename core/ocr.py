@@ -76,12 +76,23 @@ def _group_lines(words: list[dict], min_conf: float) -> list[dict]:
     out = []
     for key in sorted(lines):
         ws = sorted(lines[key], key=lambda w: w["x"])
-        text = clean_thai(" ".join(w["text"] for w in ws))
-        if _is_mark_noise(text):
-            continue
-        x0 = min(w["x"] for w in ws); y0 = min(w["y"] for w in ws)
-        x1 = max(w["x"] + w["w"] for w in ws); y1 = max(w["y"] + w["h"] for w in ws)
-        out.append({"text": text, "bbox": (x0, y0, x1, y1), "block": key[0]})
+        # Tesseract มักรวม "ป้ายชื่อ ......... ตัวเลข" ที่ห่างกันมากเป็นบรรทัดเดียว: ตัดเป็นช่องแยก
+        # (ไม่งั้นแก้/ย้ายข้อความแล้วตัวอักษรถูกยืดคร่อมช่องว่าง และตำแหน่งตัวอักษรเพี้ยน)
+        h = sorted(w["h"] for w in ws)[len(ws) // 2]
+        parts, cur = [], [ws[0]]
+        for w in ws[1:]:
+            prev = cur[-1]
+            if w["x"] - (prev["x"] + prev["w"]) > 2.0 * h:
+                parts.append(cur); cur = []
+            cur.append(w)
+        parts.append(cur)
+        for ws in parts:
+            text = clean_thai(" ".join(w["text"] for w in ws))
+            if _is_mark_noise(text):
+                continue
+            x0 = min(w["x"] for w in ws); y0 = min(w["y"] for w in ws)
+            x1 = max(w["x"] + w["w"] for w in ws); y1 = max(w["y"] + w["h"] for w in ws)
+            out.append({"text": text, "bbox": (x0, y0, x1, y1), "block": key[0]})
     return out
 
 
@@ -99,6 +110,53 @@ def _add_invisible_text(page: pymupdf.Page, lines: list[dict], scale: float) -> 
         origin = pymupdf.Point(x0, y1 - (y1 - y0) * 0.2)
         page.insert_text(origin, ln["text"], fontname="ocrth", fontsize=size,
                          render_mode=3, morph=(origin, pymupdf.Matrix(sx, 1)))
+
+
+def is_scanned_page(page: pymupdf.Page) -> bool:
+    """หน้าสแกน = มีรูปแต่ไม่มีข้อความ (ต้อง OCR ก่อนจึงจะแก้ข้อความได้)."""
+    try:
+        return page_needs_ocr(page) and bool(page.get_images())
+    except Exception:
+        return False
+
+
+def page_scan_png(page: pymupdf.Page, dpi: int = 300) -> bytes:
+    """ภาพหน้าสำหรับ OCR (ทำในเธรดหลัก — เอกสาร MuPDF ใช้ข้ามเธรดไม่ได้)."""
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
+    pix.set_dpi(dpi, dpi)
+    return pix.tobytes("png")
+
+
+def ocr_png_lines(png: bytes, tessdata: str, exe: str, language: str = "tha+eng",
+                  min_conf: float = 30.0) -> list[dict]:
+    """OCR ภาพหน้าเดียว -> บรรทัด (พิกัดพิกเซล) — ทำในเธรดแยกได้."""
+    pix = pymupdf.Pixmap(png)
+    with tempfile.TemporaryDirectory() as tmp:
+        words = _run_tesseract_tsv(pix, exe, tessdata, language, tmp)
+    return _group_lines(words, min_conf)
+
+
+def add_ocr_layer(page: pymupdf.Page, lines: list[dict], dpi: int = 300) -> int:
+    """วางข้อความ OCR ล่องหนลงหน้าเดิม (ภาพไม่ถูกแตะ). คืนจำนวนบรรทัด."""
+    _add_invisible_text(page, lines, 72 / dpi)
+    return len(lines)
+
+
+def remove_ocr_text(page: pymupdf.Page, rects) -> int:
+    """ลบข้อความล่องหนของ OCR ที่อยู่ในกรอบรูปที่กำลังแปลงเป็นข้อความจริง (ไม่ให้ข้อความซ้อน 2 ชุด).
+    บรรทัด OCR หนึ่งอาจคร่อมหลายรูป: ลบเมื่อตัวอักษร >= ครึ่งหนึ่งอยู่ในกรอบรูปใดรูปหนึ่ง."""
+    rects, n = [pymupdf.Rect(r) for r in rects], 0
+    for sp in page.get_texttrace():
+        if sp.get("type") != 3:
+            continue
+        cs = [pymupdf.Rect(c[3]) for c in sp["chars"]]
+        inside = sum(any(r.contains((c.tl + c.br) / 2) for r in rects) for c in cs)
+        if cs and inside * 2 >= len(cs):
+            page.add_redact_annot(pymupdf.Rect(sp["bbox"]), fill=False); n += 1
+    if n:
+        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                              graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    return n
 
 
 def _ocr_page_builtin(pix, tessdata, language) -> tuple[bytes, str]:

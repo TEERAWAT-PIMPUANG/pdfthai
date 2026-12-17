@@ -443,6 +443,13 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- OCR อัตโนมัติในโหมดแก้ไข (v0.6.32)
+    "[กำลังอ่าน] หน้า {} เป็นภาพสแกน — กำลังอ่านข้อความ (OCR อัตโนมัติ) รอสักครู่…":
+        "[Reading] Page {} is a scan — reading its text (automatic OCR), please wait…",
+    "OCR อัตโนมัติไม่สำเร็จ หน้า {}: {}": "Automatic OCR failed, page {}: {}",
+    "หน้า {}: ไม่พบตัวอักษรในภาพสแกน": "Page {}: no text found in the scan",
+    "OCR อัตโนมัติ หน้า {}: อ่านได้ {} บรรทัด — คลิกข้อความเพื่อแก้ได้เลย":
+        "Automatic OCR, page {}: {} lines read — click the text to edit it",
     # ---- ลากภาพย่อเพื่อย้ายหน้า (v0.6.29)
     "วางเป็นหน้า {}": "Drop as page {}", "วาง {} หน้า เริ่มหน้า {}": "Drop {} pages from page {}",
     "ย้ายหน้า {} ไปเป็นหน้า {}": "Moved page(s) {} to position {}",

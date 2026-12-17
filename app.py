@@ -145,6 +145,22 @@ class OcrWorker(QThread):
             self.failed.emit(str(e))
 
 
+class PageOcrWorker(QThread):
+    """OCR หน้าเดียวเบื้องหลัง (โหมดแก้ไขบนหน้าสแกน) — ส่งภาพเข้า ได้บรรทัดข้อความออก."""
+    done = Signal(object, int, list, str)     # แท็บ, หน้า, บรรทัด, ข้อผิดพลาด
+
+    def __init__(self, st, index, png, tessdata, exe):
+        super().__init__()
+        self.st, self.index, self.png, self.tessdata, self.exe = st, index, png, tessdata, exe
+
+    def run(self):
+        from core.ocr import ocr_png_lines
+        try:
+            self.done.emit(self.st, self.index, ocr_png_lines(self.png, self.tessdata, self.exe), "")
+        except Exception as e:
+            self.done.emit(self.st, self.index, [], str(e))
+
+
 # ---------------------------------------------------------------- page view
 def _dpr(w) -> float:
     """สเกลจอของ Windows (125% = 1.25): วาดหน้า PDF ที่ความละเอียดจริงของจอ ไม่ให้ภาพถูกยืดจนเบลอ."""
@@ -1546,6 +1562,7 @@ class DocTab:
         self.dirty = False
         self.security: dict | None = None
         self.ocr_text = ""
+        self.auto_ocr_tried: set = set()   # หน้าที่ลอง OCR อัตโนมัติแล้ว (ไม่ทำซ้ำ)
 
 
 def _tab_attr(name, default):
@@ -2041,6 +2058,8 @@ class MainWindow(QMainWindow):
         self.a_next_tab.setEnabled(self.tabs.count() > 1); self.a_prev_tab.setEnabled(self.tabs.count() > 1)
 
     def _on_page_changed(self, i):
+        if self.mode == "edittext":
+            QTimer.singleShot(300, self._auto_ocr)
         self.page_spin.blockSignals(True); self.page_spin.setValue(i + 1); self.page_spin.blockSignals(False)
         if 0 <= i < self.thumbs.count():
             self.thumbs.blockSignals(True)
@@ -2073,6 +2092,54 @@ class MainWindow(QMainWindow):
         for w in self.viewer.pages:
             w.setCursor(cur)
         self._update_ui()
+        if key == "edittext":
+            QTimer.singleShot(0, self._auto_ocr)
+
+    # ---------------------------------------------------------------- OCR อัตโนมัติในโหมดแก้ไข
+    def _auto_ocr(self):
+        """โหมดแก้ไขบนหน้าสแกน: อ่านข้อความจากภาพให้เอง (ไม่ต้องกดเมนู OCR) แล้วคลิกแก้ได้เลย."""
+        from core.ocr import is_scanned_page, page_scan_png
+        st = self.cur
+        if (self.mode != "edittext" or not st or not st.doc or not self.tessdata or not self.tess_exe
+                or getattr(self, "_auto_ocr_worker", None) is not None):
+            return
+        i = st.viewer._current
+        if not (0 <= i < st.doc.page_count) or i in st.auto_ocr_tried:
+            return
+        st.auto_ocr_tried.add(i)
+        page = st.doc[i]
+        if not is_scanned_page(page) or page.rotation:
+            return
+        try:
+            png = page_scan_png(page)
+        except Exception as e:
+            return self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {e}")
+        msg = f"[กำลังอ่าน] หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ (OCR อัตโนมัติ) รอสักครู่…"
+        self.state_label.setText(msg)
+        self.log(TAG_INFO, msg)
+        w = PageOcrWorker(st, i, png, self.tessdata, self.tess_exe)
+        w.done.connect(self._auto_ocr_done)
+        self._auto_ocr_worker = w
+        w.start()
+
+    def _auto_ocr_done(self, st, i, lines, err):
+        from core.ocr import add_ocr_layer, is_scanned_page
+        w, self._auto_ocr_worker = self._auto_ocr_worker, None
+        if w is not None:
+            w.wait(2000); w.deleteLater()
+        if err:
+            self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
+        elif st in self._states() and st.doc and i < st.doc.page_count and is_scanned_page(st.doc[i]):
+            if not lines:
+                self.log(TAG_WARN, f"หน้า {i + 1}: ไม่พบตัวอักษรในภาพสแกน")
+            else:
+                self._snapshot(st)
+                add_ocr_layer(st.doc[i], lines)
+                st.viewer.rerender([i])
+                self._changed(f"OCR อัตโนมัติ หน้า {i + 1}: อ่านได้ {len(lines)} บรรทัด — คลิกข้อความเพื่อแก้ได้เลย",
+                              rebuild=False, pages=[i], st=st)
+                self.log(TAG_WARN, "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด")
+        QTimer.singleShot(0, self._auto_ocr)    # เลื่อนไปหน้าอื่นระหว่างรอ: ทำหน้าปัจจุบันต่อ
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.viewer.mode not in ("select", "area"):
@@ -2153,6 +2220,7 @@ class MainWindow(QMainWindow):
         """OCR รูป -> ตรวจทาน -> แทนด้วยข้อความจริงที่แก้ได้."""
         from core import scan2text
         from core.scandialog import ScanTextDialog
+        from core.ocr import remove_ocr_text
         if not self.tess_exe or not self.tessdata:
             QMessageBox.warning(self, APP_NAME, "ต้องมี Tesseract และโมเดลภาษาไทยจึงจะแปลงตัวอักษรในรูปได้")
             return
@@ -2187,6 +2255,7 @@ class MainWindow(QMainWindow):
         self._snapshot()
         n = 0
         try:
+            remove_ocr_text(self.doc[index], [ot.obj.rect for ot in items])   # OCR อัตโนมัติวางไว้แล้ว: ไม่ให้ซ้อน
             for ot, tx in zip(items, texts):
                 page, c = scan2text.apply(self.doc[index], ot, tx, fr, fb, bold)
                 n += c

@@ -34,6 +34,15 @@ def run() -> int:
         ok = len(hit) == 3 and bool(doc[0].search_for("บริษัท"))
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] thai ocr + search: {hit}")
         lines.append("OCR text:\n" + text)
+        # โหมดแก้ไขบนหน้าสแกน: OCR อัตโนมัติ -> ย่อหน้าคลิกแก้ได้ทันที (ไม่ต้องกดเมนู)
+        from .ocr import is_scanned_page, page_scan_png, ocr_png_lines, add_ocr_layer
+        from .textedit import paragraphs_on_page as _pop
+        ap = r.doc[0]
+        was = is_scanned_page(ap)
+        n_ocr = add_ocr_layer(ap, ocr_png_lines(page_scan_png(ap), td, exe))
+        aps = [x.text for x in _pop(ap)]
+        ok = was and n_ocr > 0 and not is_scanned_page(ap) and any("บริษัท" in t for t in aps)
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] auto ocr in edit mode: {aps}")
 
         # แก้ข้อความเดิม (ไทย) แล้วบันทึก-เปิดใหม่ ต้องอ่าน/ค้นหาได้ถูกต้องและ baseline ไม่เลื่อน
         from .textedit import find_line, replace_line
