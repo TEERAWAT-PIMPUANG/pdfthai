@@ -78,7 +78,7 @@ EN: dict[str, str] = {
     "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง": "Save as a new, structurally valid file",
     "ส่งออกข้อความ…": "Export text…", "ส่งออกเป็นรูปภาพ…": "Export as images…", "เลิกทำ": "Undo",
     "คุณสมบัติเอกสาร": "Document properties", "หน้าก่อน": "Previous page", "หน้าถัดไป": "Next page",
-    "ขยาย": "Zoom in", "ย่อ": "Zoom out", "พอดีความกว้าง": "Fit width", "พอดี": "Fit", "ออก": "Exit",
+    "ขยาย": "Zoom in", "ย่อ": "Zoom out", "พอดีความกว้าง": "Fit width", "พอดีจอ": "Fit width", "พอดี": "Fit", "ออก": "Exit",
     "ค้นหา": "Find", "ตรวจสอบอัปเดต…": "Check for updates…", "เกี่ยวกับ": "About", "ค้นหา:": "Find:",
     "พิมพ์คำแล้วกด Enter": "Type and press Enter", "แก้ไขและคอมเมนต์": "Edit and comment",
     "ลายเซ็นและฟอร์ม": "Sign and forms", "ปกป้องข้อมูล": "Protect", "หน้ากระดาษ": "Pages", "สแกนและ OCR": "Scan and OCR",
@@ -443,6 +443,26 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- หน้าตาแบบ D (v0.6.34)
+    "เครื่องมือทั้งหมด": "All tools", "ทั้งหมด": "All tools", "ค้นหาเครื่องมือ… (Ctrl+K)": "Search tools… (Ctrl+K)",
+    "กด Alt เพื่อแสดงแถบเมนูแบบเดิม • Esc = ปิด": "Press Alt to show the classic menu bar • Esc = close",
+    "แถบหน้า": "Page panel", "ซ่อน/แสดงแถบหน้า": "Show/hide the page panel", "ชื่อไฟล์": "File name",
+    "เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่": "Open a PDF or drop a file here",
+    "แก้ไขแล้ว · ยังไม่บันทึก · {} หน้า": "Edited · not saved · {} pages", "{} หน้า": "{} pages",
+    "หน้า {} · กำลังดู": "Page {} · viewing", "จัดหน้า": "Pages", "หมุน แทรก แยก รวม ลบหน้า": "Rotate, insert, extract, merge, delete pages",
+    "วาด: ลูกศร เส้นตรง กรอบ วงรี ปากกา (กดลูกศรเล็กเพื่อเลือกแบบ/สี)":
+        "Draw: arrow, line, rectangle, ellipse, pen (small arrow = choose shape/colour)",
+    "ธีม": "Theme", "ธีมสว่าง": "Light theme", "ธีมมืด": "Dark theme", "ภาษาไทย": "ภาษาไทย (Thai)",
+    "ต้องเปิดโปรแกรมใหม่เพื่อเปลี่ยนธีม — เปิดใหม่เลยไหม?\nRestart PDFThai now to change the theme?":
+        "Restart PDFThai now to change the theme?",
+    "ข้อความ": "Text", "ยังไม่ได้เลือกย่อหน้า": "No paragraph selected",
+    "ข้อความจากภาพสแกน หน้า {}": "Scanned text, page {}", "ย่อหน้า หน้า {}": "Paragraph, page {}",
+    "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ": "[Waiting] Click the paragraph you want to edit",
+    "คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • Esc = ออกจากโหมดแก้ไข":
+        "Click an image/signature to move or resize • drag a text frame edge = move • Esc = leave edit mode",
+    "ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร":
+        "Drag the frame edge = move the text (old spot left blank) • Ctrl+Enter = OK • Esc = cancel • Ctrl+] / Ctrl+[ = bigger/smaller text",
+    "ฟอนต์: —": "Font: —", "ปรับแต่งและส่งออก": "Optimize and export", "โปรแกรม": "App",
     # ---- OCR ไทยแม่นขึ้น + ป้าย [ตรวจ] (v0.6.33)
     "[ตรวจ]": "[Check]",
     "เติมวรรณยุกต์/สระที่ OCR อ่านหล่นให้ {} บรรทัด (เทียบพจนานุกรม)":

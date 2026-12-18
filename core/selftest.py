@@ -314,6 +314,14 @@ def run() -> int:
         ok = n == 2 and cnt == 2
         fails += not ok
         lines.append(f"[{'PASS' if ok else 'FAIL'}] print 2 pages -> {cnt} sheets")
+        # หน้าตา (v0.6.34): ไอคอน SVG + แผง 'ทั้งหมด' สร้างได้ในตัว exe
+        from PySide6.QtGui import QAction
+        from . import chrome
+        ic = chrome.icon("draw"); css = chrome.qss()
+        at = chrome.AllTools(None, [("ทดสอบ", [QAction("แก้ข้อความ", _app)])])
+        ok = (not ic.isNull() and not ic.pixmap(22, 22).isNull() and "toolGroup" in css and len(at.chips) == 1)
+        fails += not ok
+        lines.append(f"[{'PASS' if ok else 'FAIL'}] ui chrome: icon={not ic.isNull()} chips={len(at.chips)}")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())

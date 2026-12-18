@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import QItemSelectionModel, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QPainter,
     QPen, QPixmap, QTextDocument,
@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
 
 from core.ocr import ocr_document
 from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
+from core import chrome
+from core.chrome import AllTools
 from core.inlineedit import InlineTextEditor
 from core.annots import add_freetext, annot_items, delete_group, free_spot, group_of, link_group, move_annot, set_freetext
 from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, range_sel, sel_text, word_sel
@@ -82,31 +84,6 @@ MODES = {
 
 
 # หน้าตาโปรแกรม: สว่าง เรียบ ปุ่มที่เลือกอยู่ = กรอบหนา + ตัวหนา (ไม่ใช้สีอย่างเดียวบอกสถานะ)
-APP_QSS = """
-QMainWindow { background:#f1f3f6; }
-QToolBar#maintb { background:#ffffff; border:none; border-bottom:1px solid #d3d7de; padding:3px 6px; spacing:1px; }
-QToolBar#maintb QToolButton { border:1px solid transparent; border-radius:6px; padding:2px 5px; margin:1px; color:#1f2328; }
-QToolBar#maintb QToolButton:hover { background:#eaf0fd; border-color:#b9c9f0; }
-QToolBar#maintb QToolButton:checked { background:#dce7ff; border:2px solid #1f3f99; font-weight:bold; }
-QToolBar#maintb QToolButton:disabled { color:#a0a5ad; }
-QToolBar#maintb QToolButton[popupMode="1"] { padding-right:14px; }
-QToolBar#maintb QToolButton::menu-button { border:none; width:13px; }
-QTabWidget::pane { border:none; }
-QTabBar::tab { background:#e6e9ee; border:1px solid #cfd4db; border-bottom:none; padding:5px 10px;
-               margin-right:2px; border-top-left-radius:6px; border-top-right-radius:6px; }
-QTabBar::tab:selected { background:#ffffff; font-weight:bold; }
-QDockWidget::title { background:#e9ecf1; padding:5px 6px; }
-QStatusBar { background:#ffffff; border-top:1px solid #d3d7de; }
-QListWidget { background:#ffffff; border:1px solid #d3d7de; }
-QLineEdit, QComboBox, QSpinBox { border:1px solid #c3c8d0; border-radius:4px; padding:2px 5px; background:#ffffff; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border:2px solid #1f3f99; }
-QMenu { background:#ffffff; color:#1f2328; border:1px solid #9aa1ab; padding:3px; }
-QMenu::item { padding:5px 26px 5px 22px; border:1px solid transparent; color:#1f2328; background:transparent; }
-QMenu::item:selected { background:#dce7ff; border:1px solid #1f3f99; color:#000000; }
-QMenu::item:disabled { color:#9aa0a6; }
-QMenu::separator { height:1px; background:#d3d7de; margin:4px 8px; }
-QMenu::right-arrow { width:8px; height:8px; }
-"""
 
 
 def glyph_icon(ch: str, size: int = 28) -> QIcon:
@@ -778,9 +755,10 @@ class SelBar(QFrame):
         super().__init__(viewer.container)
         self.viewer = viewer
         self.setObjectName("selbar")
-        self.setStyleSheet("#selbar{background:white; border:1px solid #8a8f98; border-radius:7px;}"
-                           "QToolButton{border:1px solid transparent; border-radius:5px; padding:3px 6px;}"
-                           "QToolButton:hover{background:#e8eefc; border-color:#9db4ee;}")
+        P = chrome.P
+        self.setStyleSheet(f"#selbar{{background:{P['bar']}; border:1px solid {P['line']}; border-radius:10px;}}"
+                           f"QToolButton{{border:1px solid transparent; border-radius:7px; padding:4px 8px; color:{P['ink']};}}"
+                           f"QToolButton:hover{{background:{P['hover']}; border-color:{P['accent']};}}")
         h = QHBoxLayout(self); h.setContentsMargins(4, 3, 4, 3); h.setSpacing(2)
         self.buttons = {}
         for key, glyph, text in (("sel_copy", "⧉", "คัดลอก"), ("sel_copyimg", "▣", "คัดลอกเป็นรูป"),
@@ -865,11 +843,11 @@ class NoteEditor(QFrame):
         super().__init__(pw)
         self.closed = False
         self.setObjectName("noteed")
-        self.setStyleSheet("#noteed{background:#fffde7; border:2px solid #333; border-radius:4px;}")
+        self.setStyleSheet("#noteed{background:#fffde7; border:2px solid #333; border-radius:4px;} #noteed QLabel{color:#1c1c1e;}")
         v = QVBoxLayout(self); v.setContentsMargins(6, 4, 6, 6); v.setSpacing(4)
         lab = QLabel(title); lab.setStyleSheet("font-weight:bold;"); v.addWidget(lab)
         self.edit = QPlainTextEdit(); self.edit.setPlaceholderText("พิมพ์ข้อความที่นี่…")
-        self.edit.setStyleSheet("background:white; border:1px solid #999;")
+        self.edit.setStyleSheet("background:white; color:#1c1c1e; border:1px solid #999;")
         self.edit.installEventFilter(self)
         if text:
             self.edit.setPlainText(text); self.edit.moveCursor(self.edit.textCursor().MoveOperation.End)
@@ -936,7 +914,7 @@ class DocViewer(QScrollArea):
         self._current = 0
         self.container = QWidget()
         self.container.setObjectName("pages")
-        self.container.setStyleSheet("#pages{background:#d5d8de;}")
+        self.container.setStyleSheet(f"#pages{{background:{chrome.P['stage']};}}")
         self.vbox = QVBoxLayout(self.container)
         self.vbox.setSpacing(14)
         self.vbox.setContentsMargins(20, 20, 20, 20)
@@ -946,7 +924,7 @@ class DocViewer(QScrollArea):
         self.setWidgetResizable(True)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self.placeholder = QLabel("ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)")
-        self.placeholder.setStyleSheet("color:#333; font-size:18px; padding:80px;")
+        self.placeholder.setStyleSheet(f"color:{chrome.P['sub']}; font-size:18px; padding:80px;")
         self.vbox.addWidget(self.placeholder)
         self.sel: dict | None = None     # {"page", "idx": ตัวอักษรที่เลือก, "area": กรอบพื้นที่ หรือ None}
         self._ptext: dict = {}
@@ -1329,6 +1307,7 @@ class ThumbList(QListWidget):
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("thumbs")
         self.setViewMode(QListWidget.IconMode)
         self.setFlow(QListWidget.TopToBottom)
         self.setWrapping(False)
@@ -1357,7 +1336,7 @@ class ThumbList(QListWidget):
         for text, tip, deg in (("⟳", "หมุนขวา", 90), ("⟲", "หมุนซ้าย", -90)):   # ขวาอยู่บน ซ้ายอยู่ล่าง
             b = QToolButton(self.rot_bar); b.setText(text); b.setToolTip(tip); b.setAutoRaise(False)
             b.setFixedSize(26, 24)
-            b.setStyleSheet("QToolButton{background:white; border:1px solid #444; border-radius:3px; font-size:15px;}"
+            b.setStyleSheet("QToolButton{background:white; color:#1c1c1e; border:1px solid #444; border-radius:3px; font-size:15px;}"
                             "QToolButton:hover{background:#dde6f5;}")
             b.clicked.connect(lambda _=False, d=deg: self._rot_clicked(d))
             hb.addWidget(b)
@@ -1633,7 +1612,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.resize(1400, 900)
-        self.setStyleSheet(APP_QSS)
+        self.setStyleSheet(chrome.qss())
         self.setAcceptDrops(True)
         self.stamp_path: Path | None = None
         self.mode = "area"
@@ -1653,6 +1632,11 @@ class MainWindow(QMainWindow):
         self.thumb_stack = QStackedWidget(); self.thumb_stack.addWidget(self.home_thumbs)
         d = QDockWidget("หน้า", self); d.setWidget(self.thumb_stack)
         d.setFeatures(QDockWidget.DockWidgetClosable)
+        head = QWidget(); head.setObjectName("dockHead"); hl = QHBoxLayout(head); hl.setContentsMargins(14, 12, 14, 6)
+        t = QLabel("หน้า"); t.setObjectName("dockTitle"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f)
+        self.thumb_count = QLabel(""); self.thumb_count.setObjectName("sub")
+        hl.addWidget(t); hl.addStretch(1); hl.addWidget(self.thumb_count)
+        d.setTitleBarWidget(head)
         self.addDockWidget(Qt.LeftDockWidgetArea, d)
         self.dock_thumbs = d
 
@@ -1668,16 +1652,22 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self._build_menus()
         self._build_toolbars()
-        self._build_tools_panel()
         self._build_comments_panel()
         self._build_history_panel()
-        self.dock_tools.raise_()
-        self.resizeDocks([self.dock_tools], [270], Qt.Horizontal)
+        self.dock_comments.hide(); self.dock_history.hide()   # หน้าจอโล่ง: เปิดจาก "ทั้งหมด" เมื่อต้องการ
         self.mode_actions["highlight"].setText(f"ไฮไลต์ ({HL['name']})")
         self._build_statusbar()
         self._report_engines()
         self._build_update_bar()
         self._build_edit_bar()
+        self._build_all_tools()
+        # แถบเมนูแบบเดิมซ่อนไว้ (ทุกคำสั่งอยู่ในแถบเครื่องมือ + "ทั้งหมด") — กด Alt เพื่อแสดง; คีย์ลัดใช้ได้ตลอด
+        for a in self.findChildren(QAction):
+            if a.shortcut() and a not in self.actions():
+                self.addAction(a)
+        self.menuBar().hide()
+        QApplication.instance().installEventFilter(self)
+        self._alt_alone = False
         self._update_ui()
         QTimer.singleShot(2500, lambda: self.check_update(manual=False))
         # สแกนฟอนต์ในเครื่องล่วงหน้า (ครั้งแรกอาจใช้หลายวินาที ครั้งต่อไปใช้แคช) — ใช้ตอนแก้ข้อความ
@@ -1856,8 +1846,9 @@ class MainWindow(QMainWindow):
                   self.a_merge, None, self.a_security, None,
                   self.a_txt, self.a_img, None, self.a_props, None, self.a_close):
             m.addSeparator() if a is None else m.addAction(a)
-        m.addAction(self._act("ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…", self.set_default_pdf, None, None,
-                              "ให้ไฟล์ PDF ในเครื่องแสดงไอคอน PDFThai และดับเบิลคลิกแล้วเปิดด้วย PDFThai"))
+        self.a_default_pdf = self._act("ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…", self.set_default_pdf, None, None,
+                                       "ให้ไฟล์ PDF ในเครื่องแสดงไอคอน PDFThai และดับเบิลคลิกแล้วเปิดด้วย PDFThai")
+        m.addAction(self.a_default_pdf)
         m.addSeparator()
         m.addAction(self._act("ออก", self.close, "Ctrl+Q"))
         self.comment_menu = QMenu("คอมเมนต์", self)
@@ -1892,7 +1883,7 @@ class MainWindow(QMainWindow):
                 m.addAction(a)
         m.addMenu(self.comment_menu)
         m.addSeparator()
-        m.addAction(self._act("ค้นหา", lambda: self.search.setFocus(), "Ctrl+F"))
+        m.addAction(self._act("ค้นหา", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F"))
         m = mb.addMenu("มุมมอง")
         for a in (self.a_zin, self.a_zout, self.a_fit, None, self.a_prev, self.a_next, None,
                   self.a_next_tab, self.a_prev_tab):
@@ -1903,11 +1894,20 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         lm = m.addMenu("ภาษา / Language")
         grp = QActionGroup(self)
-        for code, label in (("th", "ไทย"), ("en", "English")):
+        self.lang_actions = []
+        for code, label in (("th", "ภาษาไทย"), ("en", "English")):
             a = QAction(label, self, checkable=True)
             a.setChecked(i18n.LANG == code)
             a.triggered.connect(lambda _=False, c=code: self.set_language(c))
-            grp.addAction(a); lm.addAction(a)
+            grp.addAction(a); lm.addAction(a); self.lang_actions.append(a)
+        tm = m.addMenu("ธีม")
+        grp = QActionGroup(self)
+        self.theme_actions = []
+        for code, label in (("light", "ธีมสว่าง"), ("dark", "ธีมมืด")):
+            a = QAction(label, self, checkable=True)
+            a.setChecked(chrome.THEME == code)
+            a.triggered.connect(lambda _=False, c=code: self.set_theme(c))
+            grp.addAction(a); tm.addAction(a); self.theme_actions.append(a)
         m = mb.addMenu("จัดระเบียบหน้า")
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
@@ -1915,56 +1915,222 @@ class MainWindow(QMainWindow):
         for a in (self.a_ocr, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("ช่วยเหลือ")
-        m.addAction(self._act("ตรวจสอบอัปเดต…", lambda: self.check_update(manual=True)))
+        self.a_check_upd = self._act("ตรวจสอบอัปเดต…", lambda: self.check_update(manual=True))
+        m.addAction(self.a_check_upd)
         m.addSeparator()
-        m.addAction(self._act("เกี่ยวกับ", lambda: QMessageBox.about(
+        self.a_about = self._act("เกี่ยวกับ", lambda: QMessageBox.about(
             self, APP_NAME, f"{APP_NAME} v{VERSION}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\n"
-            "ใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)")))
+            "ใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)"))
+        m.addAction(self.a_about)
 
     def _build_toolbars(self):
-        tb = QToolBar("หลัก"); tb.setMovable(False); tb.setObjectName("maintb")
-        tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        tb.setIconSize(QSize(22, 22))
-        self.addToolBar(tb)
+        """แบบ D: แถวบน = แท็บไฟล์ + ชื่อไฟล์ + ค้นหา/พิมพ์/บันทึก, แถวสอง = เครื่องมือมีชื่อกำกับทุกปุ่ม."""
+        from PySide6.QtWidgets import QSizePolicy, QTabBar
+        ma = self.mode_actions
+        for k, name in (("pointer", "pointer"), ("area", "area"), ("select", "select"), ("edittext", "edittext"),
+                        ("textbox", "textbox"), ("highlight", "highlight"), ("comment", "comment")):
+            ma[k].setIcon(chrome.icon(name))
+        self.a_stamp.setIcon(chrome.icon("sign")); self.a_ocr.setIcon(chrome.icon("ocr"))
+        self.a_undo.setIcon(chrome.icon("undo", 20, tint=True)); self.a_redo.setIcon(chrome.icon("redo", 20, tint=True))
+        self.a_print.setIcon(chrome.icon("print", 20, tint=True))
 
-        def split(default, menu):
-            b = QToolButton(); b.setPopupMode(QToolButton.MenuButtonPopup)
-            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            b.setMenu(menu); b.setDefaultAction(default)
+        def spacer():
+            w = QWidget(); w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); return w
+
+        def flat(action=None, text_beside=False):
+            b = QToolButton(); b.setObjectName("flat")
+            if action is not None:
+                b.setDefaultAction(action)
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if text_beside else Qt.ToolButtonIconOnly)
+            b.setIconSize(QSize(20, 20))
             return b
-        # ไฮไลต์: กดปุ่ม = เครื่องมือไฮไลต์, ลูกศร = เลือกสี (มีชื่อสีกำกับ)
-        self.hl_btn = split(self.mode_actions["highlight"], self.hl_menu)
+
+        # ---- แถวบน
+        tt = QToolBar("ชื่อไฟล์"); tt.setObjectName("titletb"); tt.setMovable(False); tt.setFloatable(False)
+        tt.toggleViewAction().setVisible(False)
+        self.addToolBar(Qt.TopToolBarArea, tt)
+        self.a_side = QAction(chrome.icon("side", 20, tint=True), "แถบหน้า", self)
+        self.a_side.setToolTip("ซ่อน/แสดงแถบหน้า"); self.a_side.triggered.connect(
+            lambda: self.dock_thumbs.setVisible(not self.dock_thumbs.isVisible()))
+        tt.addWidget(flat(self.a_side))
+        self.seg_tabs = QTabBar(); self.seg_tabs.setObjectName("segTabs")
+        self.seg_tabs.setDrawBase(False); self.seg_tabs.setExpanding(False); self.seg_tabs.setTabsClosable(True)
+        self.seg_tabs.setMovable(True); self.seg_tabs.setElideMode(Qt.ElideMiddle); self.seg_tabs.setUsesScrollButtons(True)
+        self.seg_tabs.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed); self.seg_tabs.setMaximumWidth(560)
+        self.seg_tabs.currentChanged.connect(lambda i: i >= 0 and i != self.tabs.currentIndex() and self.tabs.setCurrentIndex(i))
+        self.seg_tabs.tabCloseRequested.connect(self.close_tab)
+        self.seg_tabs.tabMoved.connect(lambda a, b: self.tabs.tabBar().moveTab(a, b))
+        tt.addWidget(self.seg_tabs)
+        self.tabs.tabBar().hide()
+        tt.addWidget(spacer())
+        title = QWidget(); tv = QVBoxLayout(title); tv.setContentsMargins(0, 0, 0, 0); tv.setSpacing(0)
+        self.doc_title = QLabel(APP_NAME); self.doc_title.setObjectName("docTitle"); self.doc_title.setAlignment(Qt.AlignCenter)
+        self.doc_sub = QLabel("เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่"); self.doc_sub.setObjectName("docSub")
+        self.doc_sub.setAlignment(Qt.AlignCenter)
+        tv.addWidget(self.doc_title); tv.addWidget(self.doc_sub)
+        tt.addWidget(title)
+        tt.addWidget(spacer())
+        self.search = QLineEdit(placeholderText="ค้นหา (Ctrl+F)"); self.search.setObjectName("searchField")
+        self.search.setClearButtonEnabled(True); self.search.setMaximumWidth(240)
+        self.search.addAction(chrome.icon("search", 18), QLineEdit.LeadingPosition)
+        self.search.returnPressed.connect(self.do_search)
+        tt.addWidget(self.search)
+        self.search_info = QLabel(""); self.search_info.setObjectName("docSub")
+        tt.addWidget(self.search_info)
+        tt.addWidget(flat(self.a_open)); self.a_open.setIcon(chrome.icon("open", 20, tint=True))
+        tt.addWidget(flat(self.a_print))
+        self.save_btn = QPushButton("บันทึก"); self.save_btn.setObjectName("pill")
+        self.save_btn.setToolTip(self.a_save.toolTip()); self.save_btn.clicked.connect(self.a_save.trigger)
+        self.a_save.changed.connect(lambda: self.save_btn.setEnabled(self.a_save.isEnabled()))
+        tt.addWidget(self.save_btn)
+        self.addToolBarBreak(Qt.TopToolBarArea)
+
+        # ---- แถวเครื่องมือ
+        tb = QToolBar("เครื่องมือ"); tb.setObjectName("tooltb"); tb.setMovable(False); tb.setFloatable(False)
+        tb.toggleViewAction().setVisible(False)
+        self.addToolBar(Qt.TopToolBarArea, tb)
+        self._undo_btns = [flat(self.a_undo, True), flat(self.a_redo, True)]
+        for b in self._undo_btns:
+            tb.addWidget(b)
+        tb.addWidget(spacer())
+        grp = QFrame(); grp.setObjectName("toolGroup")
+        gl = QHBoxLayout(grp); gl.setContentsMargins(4, 4, 4, 4); gl.setSpacing(2)
+
+        def tool(action, menu=None, name=None):
+            b = QToolButton(); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon); b.setIconSize(QSize(22, 22))
+            b.setDefaultAction(action)
+            if menu is not None:
+                b.setPopupMode(QToolButton.MenuButtonPopup); b.setMenu(menu)
+            if name:
+                b.setIcon(chrome.icon(name))
+            gl.addWidget(b)
+            return b
+
+        def sep():
+            f = QFrame(); f.setObjectName("toolSep"); f.setFixedSize(1, 30); gl.addSpacing(3); gl.addWidget(f); gl.addSpacing(3)
+        for k in ("pointer", "area", "select", "edittext", "textbox"):
+            tool(ma[k])
+        sep()
+        self.hl_btn = tool(ma["highlight"], self.hl_menu)
+        self.cm_menu = QMenu("คอมเมนต์", self)
+        for k in ("comment", "note", "underline", "strike"):
+            self.cm_menu.addAction(ma[k])
+        self.cm_menu.addSeparator(); self.cm_menu.addAction(self.a_comments)
+        self.cm_btn = tool(ma["comment"], self.cm_menu)
         self.draw_menu = QMenu("วาด", self)
         for k in DRAW_MODES:
             self.draw_menu.addAction(self.mode_actions[k])
         self.draw_menu.addSeparator()
         self.draw_menu.addMenu(self.color_menu); self.draw_menu.addMenu(self.width_menu)
-        self.draw_btn = split(self.mode_actions["arrow"], self.draw_menu)
-        self.rot_menu = QMenu("หมุน", self)
-        self.rot_menu.addAction(self.a_rot_l); self.rot_menu.addAction(self.a_rot_r)
-        self.rot_btn = split(self.a_rot_r, self.rot_menu)
+        self.a_draw = QAction(chrome.icon("draw"), "วาด", self, checkable=True)
+        self.a_draw.setToolTip("วาด: ลูกศร เส้นตรง กรอบ วงรี ปากกา (กดลูกศรเล็กเพื่อเลือกแบบ/สี)")
+        self.a_draw.triggered.connect(lambda: self.set_mode(self._last_draw))
+        self._last_draw = "pen"
+        self.draw_btn = tool(self.a_draw, self.draw_menu)
+        tool(self.a_stamp)
+        sep()
+        self.page_menu = QMenu("จัดหน้า", self)
+        for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, self.a_merge, None, self.a_delete):
+            self.page_menu.addSeparator() if a is None else self.page_menu.addAction(a)
+        self.a_pages = QAction(chrome.icon("pages"), "จัดหน้า", self)
+        self.a_pages.setToolTip("หมุน แทรก แยก รวม ลบหน้า")
+        self.pages_btn = tool(self.a_pages)
+        self.pages_btn.setPopupMode(QToolButton.InstantPopup); self.pages_btn.setMenu(self.page_menu)
+        tool(self.a_ocr)
+        sep()
+        self.a_all = QAction(chrome.icon("more"), "ทั้งหมด", self)
+        self.a_all.setShortcut(QKeySequence("Ctrl+K")); self.a_all.setToolTip(tr("เครื่องมือทั้งหมด") + "  (Ctrl+K)")
+        self.a_all.triggered.connect(lambda: self.all_tools.popup(self.all_btn))
+        self.all_btn = tool(self.a_all)
+        tb.addWidget(grp)
+        tb.addWidget(spacer())
+        pill = QFrame(); pill.setObjectName("pill2"); pl = QHBoxLayout(pill); pl.setContentsMargins(3, 2, 3, 2); pl.setSpacing(0)
+        zo = QToolButton(); zo.setText("−"); zo.setToolTip(self.a_zout.toolTip()); zo.clicked.connect(self.a_zout.trigger)
+        zi = QToolButton(); zi.setText("+"); zi.setToolTip(self.a_zin.toolTip()); zi.clicked.connect(self.a_zin.trigger)
+        self.zoom_box = QComboBox(); self.zoom_box.setEditable(True)
+        self.zoom_box.addItems(["พอดีจอ", "50%", "75%", "100%", "125%", "150%", "200%", "300%"])
+        self.zoom_box.activated.connect(self._zoom_from_box)
+        self.zoom_box.lineEdit().returnPressed.connect(self._zoom_from_box)
+        self.zoom_box.lineEdit().setAlignment(Qt.AlignCenter)
+        pl.addWidget(zo); pl.addWidget(self.zoom_box); pl.addWidget(zi)
+        self._zoom_btns = (zo, zi)
+        tb.addWidget(pill)
+        self.tool_tb, self.title_tb = tb, tt
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_toolbar()
+
+    def _fit_toolbar(self):
+        """จอแคบ (เช่น 1366/1280): ย่อแถวเครื่องมือ — เลิกทำ/ทำซ้ำเหลือแต่ไอคอน, ช่องซูมแคบลง — ไม่ให้ตกไปอยู่ใน »"""
+        if not hasattr(self, "_undo_btns"):
+            return
+        w = self.width()
+        for b in self._undo_btns:
+            b.setToolButtonStyle(Qt.ToolButtonIconOnly if w < 1500 else Qt.ToolButtonTextBesideIcon)
+        self.zoom_box.setFixedWidth(104 if w < 1340 else 118 if w < 1400 else 150)
+        for b in self._zoom_btns:   # จอ 1280: ปุ่ม −/+ หลบไป (ยังใช้ Ctrl+ล้อเมาส์ / Ctrl+= / Ctrl+- ได้)
+            b.setVisible(w >= 1340)
+
+    def _build_all_tools(self):
         ma = self.mode_actions
-        for a in (self.a_open, self.a_save, self.a_print, None, self.a_undo, self.a_redo, None,
-                  ma["pointer"], ma["area"], ma["select"], ma["edittext"], ma["textbox"], None,
-                  self.hl_btn, ma["underline"], ma["strike"], ma["comment"], ma["note"], self.draw_btn, None,
-                  self.a_stamp, self.rot_btn, self.a_merge):
-            if a is None:
-                tb.addSeparator()
-            elif isinstance(a, QToolButton):
-                tb.addWidget(a)
-            else:
-                tb.addAction(a)
-        spacer = QWidget(); spacer.setSizePolicy(spacer.sizePolicy().horizontalPolicy().Expanding,
-                                                 spacer.sizePolicy().verticalPolicy().Preferred)
-        tb.addWidget(spacer)
-        box = QWidget(); h = QHBoxLayout(box); h.setContentsMargins(0, 0, 8, 0)
-        self.search = QLineEdit(placeholderText="ค้นหา (Ctrl+F)")
-        self.search.setMinimumWidth(170); self.search.setClearButtonEnabled(True)
-        self.search.returnPressed.connect(self.do_search)
-        h.addWidget(self.search)
-        self.search_info = QLabel("")
-        h.addWidget(self.search_info)
-        tb.addWidget(box)
+        groups = [
+            ("เลือกและแก้ไข", [ma[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
+             + [self.a_undo, self.a_redo, self.a_history]),
+            ("คอมเมนต์", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [self.a_comments]),
+            ("วาด", [ma[k] for k in DRAW_MODES]),
+            ("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_merge, self.a_img2pdf, self.a_props, self.a_close]),
+            ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
+            ("ลายเซ็นและฟอร์ม", [self.a_stamp, self.a_clearform]),
+            ("ปกป้องข้อมูล", [self.a_security, ma["redact"]]),
+            ("หน้ากระดาษ", [self.a_watermark, self.a_hf]),
+            ("สแกนและ OCR", [self.a_ocr]),
+            ("ปรับแต่งและส่งออก", [self.a_compress, self.a_repair, self.a_txt, self.a_img]),
+            ("โปรแกรม", [*self.theme_actions, *self.lang_actions, self.dock_thumbs.toggleViewAction(),
+                         self.dock_log.toggleViewAction(), self.a_default_pdf, self.a_check_upd, self.a_about]),
+        ]
+        self.dock_log.toggleViewAction().setText("บันทึกการทำงาน")
+        self.dock_thumbs.toggleViewAction().setText("แถบหน้า")
+        self.all_tools = AllTools(self, groups)
+
+    def set_theme(self, code):
+        if code == chrome.THEME:
+            return
+        chrome.set_theme(code)
+        r = QMessageBox.question(self, APP_NAME, "ต้องเปิดโปรแกรมใหม่เพื่อเปลี่ยนธีม — เปิดใหม่เลยไหม?\n"
+                                 "Restart PDFThai now to change the theme?")
+        if r == QMessageBox.Yes:
+            self._restart = True
+            self.close()
+
+    def eventFilter(self, obj, e):
+        # กด Alt อย่างเดียวแล้วปล่อย = แสดง/ซ่อนแถบเมนูแบบเดิม (เหมือนโปรแกรม Windows ทั่วไป)
+        t = e.type()
+        if t == QEvent.KeyPress:
+            self._alt_alone = e.key() == Qt.Key_Alt and not e.isAutoRepeat()
+        elif t == QEvent.KeyRelease and e.key() == Qt.Key_Alt and getattr(self, "_alt_alone", False):
+            self._alt_alone = False
+            if QApplication.activeWindow() is self:
+                self.menuBar().setVisible(not self.menuBar().isVisible())
+        elif t == QEvent.MouseButtonPress:
+            self._alt_alone = False
+        return False
+
+    def _sync_tabs(self):
+        """แท็บไฟล์แบบ segmented ด้านบน = กระจกของแท็บจริง (QTabWidget ซ่อนแถบตัวเองไว้)."""
+        sb, tw = self.seg_tabs, self.tabs
+        sb.blockSignals(True)
+        while sb.count() > tw.count():
+            sb.removeTab(sb.count() - 1)
+        while sb.count() < tw.count():
+            sb.addTab("")
+        for i in range(tw.count()):
+            if sb.tabText(i) != tw.tabText(i):
+                sb.setTabText(i, tw.tabText(i))
+            sb.setTabToolTip(i, tw.tabToolTip(i))
+        sb.setCurrentIndex(tw.currentIndex())
+        sb.setVisible(tw.count() > 0)
+        sb.blockSignals(False)
 
     def _fill_hl_menu(self):
         self.hl_menu.clear()
@@ -1978,40 +2144,6 @@ class MainWindow(QMainWindow):
         self.mode_actions["highlight"].setText(f"ไฮไลต์ ({name})")
         self.set_mode("highlight")
 
-    def _build_tools_panel(self):
-        panel = QWidget(); v = QVBoxLayout(panel); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(4)
-        groups = [
-            ("เลือกและแก้ไข", [self.mode_actions[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
-             + [self.a_undo, self.a_redo, self.a_history]),
-            ("คอมเมนต์", [self.mode_actions[k] for k in COMMENT_MODES] + [self.a_comments]),
-            ("ไฟล์", [self.a_open, self.a_saveas, self.a_print, self.a_merge, self.a_img2pdf]),
-            ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
-            ("ลายเซ็นและฟอร์ม", [self.a_stamp, self.a_clearform]),
-            ("ปกป้องข้อมูล", [self.a_security, self.mode_actions["redact"]]),
-            ("หน้ากระดาษ", [self.a_watermark, self.a_hf]),
-            ("สแกนและ OCR", [self.a_ocr]),
-            ("ปรับแต่งไฟล์", [self.a_compress, self.a_repair]),
-            ("ส่งออก", [self.a_txt, self.a_img]),
-        ]
-        for title, acts in groups:
-            lab = QLabel(title); lab.setStyleSheet("font-weight:bold; margin-top:8px;")
-            v.addWidget(lab)
-            for a in acts:
-                b = QPushButton(a.icon(), "  " + tr(a.text().rstrip("…")))
-                b.setStyleSheet("text-align:left; padding:5px 8px;")
-                b.setToolTip(a.toolTip())
-                b.clicked.connect(a.trigger)
-                a.changed.connect(lambda b=b, a=a: b.setEnabled(a.isEnabled()))
-                v.addWidget(b)
-        v.addStretch(1)
-        sc = QScrollArea(); sc.setWidget(panel); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame)
-        d = QDockWidget("เครื่องมือ", self); d.setWidget(sc)
-        d.setFeatures(QDockWidget.DockWidgetClosable)
-        d.setMinimumWidth(220)
-        self.addDockWidget(Qt.RightDockWidgetArea, d)
-        self.dock_tools = d
-        self.menuBar().actions()[2].menu().addAction(d.toggleViewAction())
-
     def _build_statusbar(self):
         sb = self.statusBar()
         self.state_label = QLabel(""); sb.addWidget(self.state_label, 1)
@@ -2021,15 +2153,10 @@ class MainWindow(QMainWindow):
         self.page_spin.editingFinished.connect(lambda: self.viewer.goto(self.page_spin.value() - 1))
         sb.addPermanentWidget(self.page_spin)
         self.page_total = QLabel("/ 0"); sb.addPermanentWidget(self.page_total)
-        self.zoom_box = QComboBox(); self.zoom_box.setEditable(True)
-        self.zoom_box.addItems(["พอดีความกว้าง", "50%", "75%", "100%", "125%", "150%", "200%", "300%"])
-        self.zoom_box.activated.connect(self._zoom_from_box)
-        self.zoom_box.lineEdit().returnPressed.connect(self._zoom_from_box)
-        sb.addPermanentWidget(self.zoom_box)
 
     def _zoom_from_box(self, *_):
         t = self.zoom_box.currentText().strip().rstrip("%")
-        if t.startswith("พอดี") or t == tr("พอดีความกว้าง"):
+        if t.startswith("พอดี") or t in (tr("พอดีจอ"), tr("พอดีความกว้าง")):
             self.viewer.set_zoom(None)
         else:
             try:
@@ -2068,13 +2195,25 @@ class MainWindow(QMainWindow):
         if has:
             self.page_spin.setMaximum(self.doc.page_count)
             self.page_total.setText(f"/ {self.doc.page_count}")
-            self.zoom_box.setEditText(tr("พอดีความกว้าง") if self.viewer.fit_width else f"{round(self.viewer.zoom * 72 / 96 * 100)}%")
+            self.zoom_box.setEditText(tr("พอดีจอ") if self.viewer.fit_width else f"{round(self.viewer.zoom * 72 / 96 * 100)}%")
         self.mode_label.setText(f"โหมด: {MODES[self.mode]}")
         i = self.tabs.currentIndex()
         if has and i >= 0:
             self.tabs.setTabText(i, f"{'* ' if self.dirty else ''}{self.path.name if self.path else 'ไม่มีชื่อ'}")
             self.tabs.setTabToolTip(i, str(self.path) if self.path else "ยังไม่ได้บันทึก")
         self.a_next_tab.setEnabled(self.tabs.count() > 1); self.a_prev_tab.setEnabled(self.tabs.count() > 1)
+        self.a_draw.setEnabled(has); self.a_pages.setEnabled(has); self.save_btn.setEnabled(has)
+        self.a_draw.setChecked(self.mode in DRAW_MODES)
+        self._sync_tabs()
+        if has:
+            self.doc_title.setText(self.path.name if self.path else "ไม่มีชื่อ")
+            n = self.doc.page_count
+            self.doc_sub.setText(f"แก้ไขแล้ว · ยังไม่บันทึก · {n} หน้า" if self.dirty else f"{n} หน้า")
+            self.thumb_count.setText(f"{n} หน้า")
+            self._mark_viewing(self.viewer.current)
+        else:
+            self.doc_title.setText(APP_NAME); self.doc_sub.setText("เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่")
+            self.thumb_count.setText("")
 
     def _on_page_changed(self, i):
         if self.mode == "edittext":
@@ -2084,6 +2223,20 @@ class MainWindow(QMainWindow):
             self.thumbs.blockSignals(True)
             self.thumbs.setCurrentRow(i, QItemSelectionModel.NoUpdate)
             self.thumbs.blockSignals(False)
+            self._mark_viewing(i)
+
+    def _mark_viewing(self, i):
+        """ภาพย่อหน้าที่กำลังดู: กรอบเน้น + ข้อความ "· กำลังดู" (ไม่บอกด้วยสีอย่างเดียว)."""
+        th = self.thumbs
+        if not (0 <= i < th.count()):
+            return
+        prev = getattr(self, "_viewing", None)
+        if prev and prev[0] is th and prev[1] != i and prev[1] < th.count():
+            th.item(prev[1]).setText(tr(f"หน้า {prev[1] + 1}"))
+        want = tr(f"หน้า {i + 1} · กำลังดู")
+        if th.item(i).text() != want:
+            th.item(i).setText(want)
+        self._viewing = (th, i)
 
     def set_mode(self, key):
         if key != "edittext":
@@ -2094,8 +2247,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "edit_bar") and not self.viewer.inline_active():
             self._edit_bar_idle()
         self.viewer.ann_color, self.viewer.ann_width = self.ann_color, self.ann_width
-        if key in DRAW_MODES and hasattr(self, "draw_btn"):
-            self.draw_btn.setDefaultAction(self.mode_actions[key])
+        if key in DRAW_MODES:
+            self._last_draw = key
+        if hasattr(self, "a_draw"):
+            self.a_draw.setChecked(key in DRAW_MODES)
         if key in self.mode_actions:
             self.mode_actions[key].setChecked(True)
         else:  # โหมดพิเศษ (วางลายเซ็น) — ไม่มีปุ่มโหมดค้างไว้
@@ -2371,8 +2526,6 @@ class MainWindow(QMainWindow):
         d = QDockWidget("คอมเมนต์", self); d.setWidget(w)
         d.setFeatures(QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.RightDockWidgetArea, d)
-        self.tabifyDockWidget(self.dock_tools, d)
-        self.dock_tools.raise_()
         d.visibilityChanged.connect(lambda vis: vis and self._refresh_comments())
         self.dock_comments = d
         self.menuBar().actions()[2].menu().addAction(d.toggleViewAction())
@@ -3260,12 +3413,8 @@ class MainWindow(QMainWindow):
         ie = InlineTextEditor(pw, ed, para, viewer.zoom)
         viewer.inline = ie
         pw.update()
-        self.edit_bar.clear()
-        lab = QLabel("  แก้ข้อความ:  "); lab.setStyleSheet("font-weight:bold;")
-        self.edit_bar.addWidget(lab)
-        self.edit_bar.addWidget(ie.bar)
-        self.edit_bar.show()
-        ie.finished.connect(lambda: (self._edit_bar_idle(), ie.bar.deleteLater()))
+        self._set_inspector(ie.bar)
+        ie.finished.connect(self._edit_bar_idle)
         ie.committed.connect(lambda text, opts: self._inline_commit(viewer, ed, para, text, opts))
         ie.cancelled.connect(lambda: (viewer.rerender([index]), self.state_label.setText("ยกเลิกการแก้ข้อความ")))
         self.state_label.setText(f"กำลังแก้ข้อความหน้า {index + 1} — Ctrl+Enter หรือคลิกที่อื่น = ตกลง, Esc = ยกเลิก")
@@ -3492,37 +3641,39 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ update
     def _build_edit_bar(self):
-        bar = QToolBar("แก้ข้อความ"); bar.setMovable(False)
-        bar.setStyleSheet("QToolBar{background:#eef2f8; border-top:1px solid #8a9bb8; border-bottom:1px solid #8a9bb8;}")
-        self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
-        bar.hide()
-        self.edit_bar = bar
+        """แผงด้านขวา "ข้อความ": แสดงตลอดโหมดแก้ข้อความ (หน้ากระดาษไม่กระตุก), ปุ่มกดได้เมื่อคลิกย่อหน้า."""
+        d = QDockWidget("ข้อความ", self)
+        d.setFeatures(QDockWidget.NoDockWidgetFeatures)
+        d.setTitleBarWidget(QWidget())
+        d.setMinimumWidth(290)
+        self.addDockWidget(Qt.RightDockWidgetArea, d)
+        d.hide()
+        self.edit_bar = d
+
+    def _set_inspector(self, w):
+        old = self.edit_bar.widget()
+        self.edit_bar.setWidget(w)
+        if old is not None and old is not w and not getattr(old, "_keep", False):
+            old.deleteLater()
+        self.edit_bar.show()
 
     def _edit_bar_idle(self):
-        """แถบแก้ข้อความค้างไว้ตลอดโหมดแก้ไข (ไม่โผล่-หาย หน้ากระดาษไม่กระตุก): ปุ่มเหมือนตอนแก้ แต่กดไม่ได้จนกว่าจะคลิกย่อหน้า."""
-        bar = self.edit_bar
-        bar.clear()
         if self.mode != "edittext" or not self.cur:
-            bar.hide(); return
-        lab = QLabel("  แก้ข้อความ:  "); lab.setStyleSheet("font-weight:bold;")
-        bar.addWidget(lab)
-        from PySide6.QtWidgets import QSizePolicy
-        f = QFrame(); f.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        h = QHBoxLayout(f); h.setContentsMargins(4, 0, 4, 0); h.setSpacing(8)
-        for w in (QPushButton("✓ ตกลง"), QPushButton("✕ ยกเลิก"), QPushButton("ลบย่อหน้า"),
-                  QCheckBox("ดันเนื้อหาด้านล่างลง"), QCheckBox("ย่อให้พอดีที่เดิม")):
-            w.setEnabled(False); h.addWidget(w)
-        fb = QComboBox(); fb.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)"); fb.setMinimumWidth(170); fb.setEnabled(False)
-        h.addWidget(fb)
+            self.edit_bar.hide(); return
         from PySide6.QtWidgets import QDoubleSpinBox
-        sz = QDoubleSpinBox(); sz.setMinimumWidth(120); sz.setSpecialValueText("ขนาด — pt"); sz.setEnabled(False)
-        h.addWidget(sz)
-        hint = QLabel("[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข")
-        hint.setStyleSheet("font-weight:bold;")
-        hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); hint.setToolTip(hint.text())
-        h.addWidget(hint, 1)
-        bar.addWidget(f)
-        bar.show()
+        f = QFrame()
+        fb = QComboBox(); fb.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)")
+        sz = QDoubleSpinBox(); sz.setSpecialValueText("ขนาด — pt")
+        ws = [fb, QLabel("ฟอนต์: —"), sz, QCheckBox("ดันเนื้อหาด้านล่างลง"), QCheckBox("ย่อให้พอดีที่เดิม")]
+        status = QLabel("[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ")
+        hint = QLabel("คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • Esc = ออกจากโหมดแก้ไข")
+        bs = [QPushButton("ลบย่อหน้า"), QPushButton("ยกเลิก"), QPushButton("ตกลง")]
+        for w in ws + bs:
+            w.setEnabled(False)
+        status.setStyleSheet("font-weight:bold;")
+        chrome.build_inspector(f, "ข้อความ", "ยังไม่ได้เลือกย่อหน้า", ws[0], ws[1], ws[2], ws[3], ws[4],
+                               status, hint, *bs)
+        self._set_inspector(f)
 
     def _build_update_bar(self):
         bar = QToolBar("อัปเดต"); bar.setMovable(False)
@@ -3773,6 +3924,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
+    chrome.apply_palette(app)
     ico = app_dir() / "assets" / "icon.png"
     if ico.exists():
         app.setWindowIcon(QIcon(str(ico)))

@@ -98,9 +98,8 @@ class InlineTextEditor(QObject):
         self.edit.textChanged.connect(self._on_text)
 
         # แถบควบคุม — MainWindow นำไปใส่แถบเครื่องมือ "แก้ข้อความ" (ไม่บังเนื้อหาบนหน้า)
+        # แผงด้านขวา "ข้อความ" — MainWindow นำไปใส่แผงแก้ข้อความ (ไม่บังเนื้อหาบนหน้า)
         self.bar = QFrame()
-        self.bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)  # ใช้ความกว้างที่เหลือของแถบ (ป้ายไม่ซ้อนกัน)
-        h = QHBoxLayout(self.bar); h.setContentsMargins(4, 0, 4, 0); h.setSpacing(8)
         b_ok = QPushButton("✓ ตกลง"); b_ok.setToolTip("Ctrl+Enter หรือคลิกที่อื่นบนหน้า"); b_ok.clicked.connect(self.commit)
         b_no = QPushButton("✕ ยกเลิก"); b_no.setToolTip("Esc"); b_no.clicked.connect(self.cancel)
         b_del = QPushButton("ลบย่อหน้า"); b_del.clicked.connect(self._delete)
@@ -137,8 +136,12 @@ class InlineTextEditor(QObject):
         self.font_label.setMaximumWidth(320)
         self.font_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.font_label.setMinimumWidth(0)
-        for w in (b_ok, b_no, b_del, self.ck_push, self.ck_fit, self.font_box, self.size_box, self.status, self.font_label):
-            h.addWidget(w, 2 if w is self.status else (1 if w is self.font_label else 0))
+        hint = QLabel("ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร")
+        from .chrome import build_inspector
+        scan = any(getattr(ln, "ocr", False) for ln in para.lines)
+        build_inspector(self.bar, "ข้อความ", f"{'ข้อความจากภาพสแกน' if scan else 'ย่อหน้า'} หน้า {para.page_no + 1}",
+                        self.font_box, self.font_label, self.size_box, self.ck_push, self.ck_fit, self.status, hint,
+                        b_del, b_no, b_ok)
 
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(300)
         self.timer.timeout.connect(self._preview)
