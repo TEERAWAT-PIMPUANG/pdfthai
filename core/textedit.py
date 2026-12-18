@@ -452,7 +452,7 @@ class Paragraph:
             s = l.styles if len(l.styles) == len(l.lead) + len(l.text) else []
             return s or [None] * (len(l.lead) + len(l.text))
         f = self.lines[0]
-        out, sty = f.lead + f.text, st(f)
+        out, sty = f.lead + f.text, list(st(f))   # สำเนา: ห้ามแก้ styles ของบรรทัดแรก (เรียกซ้ำแล้วตัวหนาหาย)
         for prev_line, br, l in zip(self.lines, self.breaks, self.lines[1:]):
             ls = st(l)
             prev = sty[-1] if sty else None
@@ -502,6 +502,18 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
         x0, x1 = min(a.bbox.x0, b.bbox.x0), max(a.bbox.x1, b.bbox.x1)
         return any(lo < y < hi and rx1 > x0 and rx0 < x1 for y, rx0, rx1 in rules)
 
+    right_est = max((l.bbox.x1 for l in lines), default=page.rect.width)
+
+    def same_style(a: LineInfo, b: LineInfo) -> bool:
+        if a.bold == b.bold and a.font == b.font:
+            return True
+        # บรรทัดที่มีตัวหนาปนกลางประโยค (เช่น ชื่อบริษัทตัวหนายาวเกินครึ่งบรรทัด): ถ้าบรรทัดบนยาวจนตัดคำลงมา
+        # และใช้ฟอนต์ตระกูลเดียวกัน = ย่อหน้าเดียวกัน (ไม่งั้นแก้แล้วบรรทัดล่างไม่ถูกดันลง ข้อความทับกัน)
+        sa, sb = {k[:2] for k in a.styles if k}, {k[:2] for k in b.styles if k}
+        mixed = len({k[1] for k in sa}) > 1 or len({k[1] for k in sb}) > 1
+        return (mixed and bool({k[0] for k in sa} & {k[0] for k in sb})
+                and a.bbox.x1 >= right_est - a.size * 2.5)
+
     for ln in lines:
         target = None
         if not _tabbed(ln) and not ln.cell:     # ช่องตาราง: แก้เฉพาะช่องนั้น ไม่รวมกับแถวบน
@@ -511,7 +523,7 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
                 left = min(l.origin.x for l in p.lines)
                 indent_ok = (len(p.lines) == 1 and 0 < a.origin.x - ln.origin.x <= a.size * 8
                              and a.bbox.x1 > ln.bbox.x0 + (a.bbox.x1 - a.bbox.x0) * 0.5)  # ย่อหน้าบรรทัดแรก
-                if (not _tabbed(a) and a.bold == ln.bold and a.font == ln.font and not _separator(a)
+                if (not _tabbed(a) and same_style(a, ln) and not _separator(a)
                         and not _separator(ln) and abs(a.size - ln.size) <= a.size * 0.12
                         and a.size * 0.8 <= dy <= a.size * 1.75
                         and (abs(ln.origin.x - left) <= a.size * 1.2 or indent_ok) and not separated(a, ln)):

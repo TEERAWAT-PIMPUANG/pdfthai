@@ -322,6 +322,29 @@ def run() -> int:
         ok = (not ic.isNull() and not ic.pixmap(22, 22).isNull() and "toolGroup" in css and len(at.chips) == 1)
         fails += not ok
         lines.append(f"[{'PASS' if ok else 'FAIL'}] ui chrome: icon={not ic.isNull()} chips={len(at.chips)}")
+        # ย่อหน้าที่มีตัวหนายาวกลางบรรทัด (v0.6.36): รวมเป็นย่อหน้าเดียว + ตัวหนาไม่หายเมื่ออ่านรูปแบบซ้ำ/แก้ไข
+        from .textedit import BlockEditor, BlockOptions, paragraphs_on_page
+        bf = app_dir() / "fonts" / "Sarabun-Bold.ttf"
+        mb = pymupdf.open(); mp = mb.new_page(width=420, height=200)
+        mp.insert_font(fontname="r", fontfile=str(font)); mp.insert_font(fontname="b", fontfile=str(bf))
+        fr, fbd = pymupdf.Font(fontfile=str(font)), pymupdf.Font(fontfile=str(bf))
+        x = 40; segs = [("r", "แจ้งว่า "), ("b", "บริษัท ตัวอย่าง ชิปปิ้ง (ประเทศไทย) จำกัด"), ("r", " จะเริ่ม")]
+        for fn, t in segs:
+            mp.insert_text((x, 60), t, fontname=fn, fontsize=11); x += (fr if fn == "r" else fbd).text_length(t, fontsize=11)
+        mp.insert_text((40, 76), "ดำเนินการในวันที่ 1 ธันวาคม 2569", fontname="r", fontsize=11)
+        mb = pymupdf.open("pdf", mb.tobytes())
+        mps = [p_ for p_ in paragraphs_on_page(mb[0]) if p_.text.startswith("แจ้งว่า")]
+        n_bold = []
+        if mps:
+            for _ in range(3):
+                n_bold.append(sum(1 for k in mps[0].text_styles()[1] if k and k[1]))
+            BlockEditor(mb, mps[0]).commit(mps[0].text + " ทดสอบ", BlockOptions())
+        bold_after = any("Bold" in s_["font"] for b_ in mb[0].get_text("dict")["blocks"] for l_ in b_.get("lines", [])
+                         for s_ in l_["spans"])
+        ok = bool(mps) and len(mps[0].lines) == 2 and len(set(n_bold)) == 1 and n_bold[0] > 20 and bold_after
+        fails += not ok
+        lines.append(f"[{'PASS' if ok else 'FAIL'}] mixed-bold paragraph: lines={len(mps[0].lines) if mps else 0} "
+                     f"bold chars={n_bold} kept after edit={bold_after}")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())

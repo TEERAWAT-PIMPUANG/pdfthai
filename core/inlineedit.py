@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import pymupdf
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPixmap, QTextBlockFormat, QTextCursor
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPixmap, QTextBlockFormat, QTextCharFormat,
+                           QTextCursor)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QTextEdit)
 
@@ -82,20 +83,28 @@ class InlineTextEditor(QObject):
         self.edit.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.edit.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.edit.setLineWrapMode(QTextEdit.FixedPixelWidth)
-        self.edit.setLineWrapColumnOrWidth(int((self.right - self.x0) * z / 1.005))  # ตัวจัดหน้าเผื่อ 0.5%
+        self.edit.setLineWrapColumnOrWidth(int((self.right - self.x0) * z) + 2)  # = ตัวจัดหน้า (บรรทัดยาวสุดเดิมต้องไม่ถูกตัดก่อน)
         self.edit.setWordWrapMode(self.edit.wordWrapMode().WrapAtWordBoundaryOrAnywhere)
         if self.anchor_r is not None:
             opt = self.edit.document().defaultTextOption(); opt.setAlignment(Qt.AlignRight)
             self.edit.document().setDefaultTextOption(opt)
         self.edit.document().setDocumentMargin(0)
+        self.edit.document().setUseDesignMetrics(True)   # ระยะตัวอักษรแบบทศนิยม = กว้างเท่าที่ MuPDF วาด ทุกระดับซูม
         c = QColor.fromRgbF(*first.color)
         self.edit.setStyleSheet(f"QTextEdit{{background:white; color:{c.name()}; border:1px dashed #0050ff;}}")
         self.edit.setPlainText(self.original)
+        self.indent = 0.0
+        if len(para.lines) > 1 and para.breaks[0] == " " and self.anchor_r is None:
+            from .textedit import para_indent
+            self.indent = para_indent(para)       # บรรทัดแรกย่อหน้าเข้าไป
+        self._restyle()
         self._apply_line_height()
         self.edit.submit.connect(self.commit)
         self.edit.size_step.connect(lambda d: self.size_box.setValue(self.size_box.value() + d))
         self.edit.cancel.connect(self.cancel)
         self.edit.textChanged.connect(self._on_text)
+        sb = self.edit.verticalScrollBar()   # กล่องสูงพอดีตัวอักษร: ห้ามเลื่อน (ข้อความต้องอยู่ทับที่เดิม)
+        sb.valueChanged.connect(lambda v: v and sb.setValue(0))
 
         # แถบควบคุม — MainWindow นำไปใส่แถบเครื่องมือ "แก้ข้อความ" (ไม่บังเนื้อหาบนหน้า)
         # แผงด้านขวา "ข้อความ" — MainWindow นำไปใส่แผงแก้ข้อความ (ไม่บังเนื้อหาบนหน้า)
@@ -152,6 +161,92 @@ class InlineTextEditor(QObject):
         self._set_status("[แก้ไข] พิมพ์ได้เลย — หน้าจะแสดงผลจริงขณะพิมพ์")
 
     # ---------------------------------------------------------------- layout
+    def _char_format(self, key, sf, dpi) -> QTextCharFormat | None:
+        """รูปแบบตัวอักษรในกล่องแก้ = ของเดิมในไฟล์ (ฟอนต์ที่ฝัง, หนา/เอียง, ขนาด, สี) -> คลิกแล้วหน้าตาไม่เปลี่ยน."""
+        if not key or key not in sf.fonts:
+            return None
+        info = sf.fonts[key]
+        fam = _qt_family(info[0], self.edit.font().family())
+        if self.ed.override:
+            fam = self.edit.font().family()
+        k = info[5] if len(info) > 5 and info[5] else 1.0    # ฟอนต์แทนที่ถูกปรับขนาดให้กว้างเท่าเดิม
+        f = QFont(fam); f.setHintingPreference(QFont.PreferNoHinting)
+        f.setPointSizeF(max(1.0, key[3] * k * self.uk * self.zoom * 72 / dpi))
+        f.setBold(bool(key[1])); f.setItalic(bool(key[2]))
+        sp = getattr(self, "_spacing", 1.0)
+        if abs(sp - 1) > 1e-3:
+            f.setLetterSpacing(QFont.PercentageSpacing, sp * 100)
+        fmt = QTextCharFormat(); fmt.setFont(f)
+        try:
+            fmt.setForeground(QColor.fromRgbF(*key[4][:3]))
+        except Exception:
+            pass
+        return fmt
+
+    def _measure_spacing(self, sf, dpi) -> float:
+        """ตัวคูณระยะตัวอักษรให้ความกว้างบรรทัดในกล่องแก้ = ความกว้างจริงบนหน้า (ต่างกันได้ ~1% จาก kerning/ตัวสร้าง PDF)
+        -> บรรทัดที่เต็มความกว้างไม่ถูกตัดคำลงบรรทัดใหม่ตอนคลิกแก้ ทุกระดับซูม."""
+        ks = []
+        cache = {}
+        for ln in self.para.lines:
+            text = ln.lead + ln.text
+            if len(ln.text.strip()) < 12 or len(ln.styles) != len(text):
+                continue
+            w = 0.0
+            for ch, key in zip(text, ln.styles):
+                if key not in cache:
+                    fmt = self._char_format(key, sf, dpi)
+                    cache[key] = QFontMetricsF(fmt.font()) if fmt is not None else None
+                fm = cache[key]
+                if fm is None:
+                    w = 0.0; break
+                w += fm.horizontalAdvance(ch)
+            if w > 0:
+                ks.append((ln.bbox.x1 - ln.origin.x) * self.zoom / w)
+        if not ks:
+            return 1.0
+        k = min(ks) * 0.998    # บรรทัดที่ต้องการมากที่สุดต้องพอดี -> ทุกบรรทัดเดิมตัดคำที่เดิม
+        return k if 0.9 <= k <= 1.1 else 1.0
+
+    def _restyle(self):
+        """ใส่รูปแบบทีละช่วงตัวอักษรตามต้นฉบับ (เช่น ชื่อบริษัทตัวหนากลางประโยค) — ไม่ลงประวัติเลิกทำ."""
+        text = self.edit.toPlainText()
+        if not text:
+            return
+        try:
+            sf = self.ed.fonts_for(text)
+        except Exception:
+            return
+        dpi = self.pw.logicalDpiY() or 96
+        if not hasattr(self, "_spacing"):
+            self._spacing = 1.0
+            self._spacing = self._measure_spacing(sf, dpi)
+        fmts = {k: self._char_format(k, sf, dpi) for k in sf.fonts}
+        styles = sf.styles if len(sf.styles) == len(text) else [None] * len(text)
+        self._busy = True
+        doc = self.edit.document(); undo = doc.isUndoRedoEnabled(); doc.setUndoRedoEnabled(False)
+        cur = QTextCursor(doc)
+        i = 0
+        while i < len(text):
+            j = i
+            while j < len(text) and styles[j] == styles[i]:
+                j += 1
+            fmt = fmts.get(styles[i])
+            if fmt is not None:
+                cur.setPosition(i); cur.setPosition(j, QTextCursor.KeepAnchor); cur.setCharFormat(fmt)
+            i = j
+        if self.indent:
+            b = QTextBlockFormat(); b.setTextIndent(self.indent * self.uk * self.zoom)
+            c0 = QTextCursor(doc); c0.mergeBlockFormat(b)
+        doc.setUndoRedoEnabled(undo)
+        self._busy = False
+        first = next((f for f in (fmts.get(st) for st in styles[:80]) if f is not None), None)
+        fm = QFontMetricsF(first.font() if first else self.edit.font())
+        self._ascent = fm.ascent()
+        # ขอบล่าง = หางตัวอักษรที่ลึกสุดจริง (ไม่ใช้ descent ของฟอนต์ที่เผื่อไว้มาก) — ไม่บังสระ/วรรณยุกต์ของบรรทัดถัดไป
+        deep = "".join(sorted(set(text) & set("gjpqyQ,;()[]{}|/ฺุูฤฦญฐฎฏ"))) or "x"
+        self._descent = min(fm.descent(), max(fm.tightBoundingRect(deep).bottom(), fm.descent() * 0.35) + 1.5)
+
     def _apply_line_height(self):
         self._busy = True
         cur = QTextCursor(self.edit.document()); cur.select(QTextCursor.Document)
@@ -162,9 +257,9 @@ class InlineTextEditor(QObject):
     def _place(self, n_lines: int):
         z = self.zoom
         first = self.para.first
-        top = first.origin.y - self.size * 1.0
-        x = int(self.x0 * z) - 3
-        y = int(top * z) - 2
+        # ตัวอักษรในกล่องทับตำแหน่งเดิมพอดี: ขอบกรอบ 1px, เส้นฐานบรรทัดแรก = origin.y
+        x = round(self.x0 * z) - 1
+        y = round(first.origin.y * z - getattr(self, "_ascent", self.size * z)) - 1
         # กรอบพอดีข้อความ: กว้างเท่าย่อหน้าเดิม/บรรทัดที่ยาวที่สุด (ไม่เกินระยะตัดบรรทัด)
         wrap = (self.right - self.x0) * z
         para_w = (self.para.bbox.x1 - self.x0) * z
@@ -173,9 +268,17 @@ class InlineTextEditor(QObject):
         if self.anchor_r is not None:
             w = int(min(wrap, max(self.para.bbox.width * z, ideal))) + 8
             x = int(self.anchor_r * z) + 5 - w
-        h = int((max(n_lines, 1) * self.lh * self.uk + self.size * self.uk * 0.4) * z) + 6
-        doc_h = int(self.edit.document().size().height()) + 6
-        self.edit.setGeometry(x, y, w, max(h, doc_h))
+        # สูงพอดีตัวอักษร (บนสุดถึงหางตัวอักษรบรรทัดล่าง) — ขอบกรอบไม่พาดบรรทัดถัดไปจนดูเหมือนขีดฆ่า
+        doc = self.edit.document()
+        n_doc = 0
+        b = doc.begin()
+        while b.isValid():
+            n_doc += max(1, b.layout().lineCount() if b.layout() else 1); b = b.next()
+        n = max(n_lines, n_doc, 1)
+        asc = getattr(self, "_ascent", self.size * z); desc = getattr(self, "_descent", self.size * z * 0.25)
+        h = int(asc + (n - 1) * self.lh * self.uk * z + desc + 0.999) + 3
+        self.edit.setGeometry(x, y, w, h)
+        self.edit.verticalScrollBar().setValue(0)
 
     def _set_status(self, text: str):
         self.status.setText(text)
@@ -202,6 +305,7 @@ class InlineTextEditor(QObject):
         if abs(v - round(self.size, 1)) < 0.05:   # กลับมาขนาดเดิม = ขนาดเดิมเป๊ะ
             self.uk = 1.0
         f = self.edit.font(); f.setPointSizeF(self.base_pt * self.uk); self.edit.setFont(f)
+        self._restyle()
         self._apply_line_height()
         self.opts = BlockOptions(push=self.opts.push, fit=self.opts.fit, size_k=self.uk)
         self._place(self.result.lines if self.result else len(self.para.lines))
@@ -213,6 +317,7 @@ class InlineTextEditor(QObject):
         if path:
             fam = _qt_family(open(path, "rb").read(), self.edit.font().family())
             f = self.edit.font(); f.setFamily(fam); self.edit.setFont(f)
+        self._restyle()
         self.timer.start(10)
 
     def text(self) -> str:
