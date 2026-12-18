@@ -35,15 +35,19 @@ def page_needs_ocr(page: pymupdf.Page, min_chars: int = 20) -> bool:
     return len(page.get_text("text").strip()) < min_chars
 
 
-def _run_tesseract_tsv(pix, exe, tessdata, language, workdir) -> list[dict]:
+def _run_tesseract_tsv(pix, exe, tessdata, language, workdir, page_mode: bool = True) -> list[dict]:
     """คืนรายการคำ: text, conf, bbox (พิกัดพิกเซล), key บรรทัด."""
     img = Path(workdir) / "p.png"
     base = Path(workdir) / "out"
     pix.save(str(img))
     env = dict(os.environ, TESSDATA_PREFIX=tessdata)
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    # psm 4 (คอลัมน์เดียว ขนาดอักษรต่างกันได้) + Sauvola (ปรับเกณฑ์ขาวดำทีละบริเวณ): วัดกับชุดทดสอบไทย
+    # ข้อผิดพลาดลดจาก 5.4% -> 3.3% และไม่ทำให้ฟอร์ม 2 คอลัมน์แย่ลง (psm 6 พังกับฟอร์ม)
+    # รูปเล็กที่ตัดมาทีละรูป (scan2text) ใช้ค่าเดิม: ค่าใหม่อ่าน 'W/H' ในรูปเล็กผิด
     subprocess.run(
-        [exe, str(img), str(base), "-l", language, "--psm", "3", "tsv"],
+        [exe, str(img), str(base), "-l", language,
+         *(["--psm", "4", "-c", "thresholding_method=2"] if page_mode else ["--psm", "3"]), "tsv"],
         env=env, check=True, capture_output=True, creationflags=flags,
     )
     words = []
@@ -67,7 +71,37 @@ def _is_mark_noise(text: str) -> bool:
     return len(letters) <= 6 and all(len(t) <= 3 for t in text.split())
 
 
+REVIEW_CONF = 70     # คำที่ Tesseract มั่นใจต่ำกว่านี้ = ขึ้นป้าย [ตรวจ]
+
+
+def _review_boxes(ws: list[dict]) -> list[tuple]:
+    """คำที่ควรตรวจ: คำไทยที่ Tesseract มั่นใจ < 70% (วรรณยุกต์หลุดบ่อย) หรือคำใดๆ < 40%;
+    คำที่ติดกันรวมเป็นกรอบเดียว (ป้ายเดียว ไม่รกหน้า)."""
+    out = []
+    for w in ws:
+        th = bool(re.search(rf"[{_TH}]", w["text"]))
+        if w["conf"] < (REVIEW_CONF if th else 40):
+            b = (w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"])
+            if out and b[0] - out[-1][2] < 1.5 * w["h"]:
+                a = out[-1]
+                out[-1] = (a[0], min(a[1], b[1]), b[2], max(a[3], b[3]))
+            else:
+                out.append(b)
+    return out
+
+
+def join_words(ws: list[dict], h: float) -> str:
+    """ต่อคำ: ระหว่างคำไทยเว้นวรรคเฉพาะที่ช่องว่างกว้างจริง (Tesseract ตัดคำไทยเป็นท่อนๆ เอง)."""
+    t = ws[0]["text"]
+    for a, b in zip(ws, ws[1:]):
+        thai = re.match(rf"[{_TH}]", a["text"][-1]) and re.match(rf"[{_TH}]", b["text"][0])
+        t += (" " if b["x"] - (a["x"] + a["w"]) > 0.55 * h else "") if thai else " "
+        t += b["text"]
+    return t.replace("ํา", "ำ")
+
+
 def _group_lines(words: list[dict], min_conf: float) -> list[dict]:
+    from .thaifix import fix_thai
     lines: dict = {}
     for w in words:
         if w["conf"] < min_conf:
@@ -87,12 +121,15 @@ def _group_lines(words: list[dict], min_conf: float) -> list[dict]:
             cur.append(w)
         parts.append(cur)
         for ws in parts:
-            text = clean_thai(" ".join(w["text"] for w in ws))
-            if _is_mark_noise(text):
+            raw = join_words(ws, h)
+            if _is_mark_noise(raw):
                 continue
+            text = fix_thai(raw)          # เติมวรรณยุกต์/สระที่ OCR ทำหล่น (เทียบพจนานุกรม)
             x0 = min(w["x"] for w in ws); y0 = min(w["y"] for w in ws)
             x1 = max(w["x"] + w["w"] for w in ws); y1 = max(w["y"] + w["h"] for w in ws)
-            out.append({"text": text, "bbox": (x0, y0, x1, y1), "block": key[0]})
+            review = _review_boxes(ws)
+            out.append({"text": text, "bbox": (x0, y0, x1, y1), "block": key[0],
+                        "fixed": text != raw, "review": review})
     return out
 
 

@@ -34,6 +34,11 @@ def run() -> int:
         ok = len(hit) == 3 and bool(doc[0].search_for("บริษัท"))
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] thai ocr + search: {hit}")
         lines.append("OCR text:\n" + text)
+        # ซ่อมวรรณยุกต์ที่ OCR อ่านหล่น (ต้องใช้พจนานุกรม+ความถี่คำที่แพ็กมาด้วย) และไม่แตะคำที่ถูกอยู่แล้ว
+        from .thaifix import fix_thai
+        fx = [fix_thai(t) for t in ("ใบแจ้งหนีเลขที 2569/001", "น้าหนักรวม", "เปิดเป็นแท็บใหม่", "ลบหน้า", "ไม่ใช่แค่ทับสีดำ")]
+        ok = fx == ["ใบแจ้งหนี้เลขที่ 2569/001", "น้ำหนักรวม", "เปิดเป็นแท็บใหม่", "ลบหน้า", "ไม่ใช่แค่ทับสีดำ"]
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] thai ocr mark repair: {fx}")
         # โหมดแก้ไขบนหน้าสแกน: OCR อัตโนมัติ -> ย่อหน้าคลิกแก้ได้ทันที (ไม่ต้องกดเมนู)
         from .ocr import is_scanned_page, page_scan_png, ocr_png_lines, add_ocr_layer
         from .textedit import paragraphs_on_page as _pop

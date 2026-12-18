@@ -641,6 +641,15 @@ class PageWidget(QLabel):
             for pa in self.viewer.paras_on(self.index):
                 rr = pa.bbox * page.rotation_matrix
                 p.drawRect(QRect(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4))
+            rv = self.viewer.ocr_review.get(self.index)
+            if rv:   # คำที่ OCR ไม่มั่นใจ: กรอบเส้นประหนา + ป้ายข้อความ [ตรวจ] (ไม่ใช้สีอย่างเดียว)
+                f = p.font(); f.setPointSizeF(7); p.setFont(f)
+                for q in rv:
+                    rr = q * page.rotation_matrix
+                    qr = QRectF(rr.x0 * z - 2, rr.y0 * z - 2, rr.width * z + 4, rr.height * z + 4)
+                    p.setPen(QPen(QColor(40, 40, 40), 1.5, Qt.DashLine)); p.setBrush(Qt.NoBrush)
+                    p.drawRect(qr)
+                    self._tag(p, qr, "[ตรวจ]")
             d = self.para_drag
             if self.viewer.hover and self.viewer.hover[0] == self.index and d is None:
                 rr = pymupdf.Rect(self.viewer.hover[1]) * page.rotation_matrix
@@ -913,6 +922,7 @@ class DocViewer(QScrollArea):
         self.fit_width = True
         self.mode = "area"
         self.hits: list = []
+        self.ocr_review: dict = {}   # หน้า -> [Rect] คำที่ OCR ไม่มั่นใจ (ขึ้นป้าย [ตรวจ] ในโหมดแก้ไข)
         self.hover = None
         self._lines: dict[int, list] = {}
         self._fields: dict[int, list] = {}
@@ -1161,6 +1171,15 @@ class DocViewer(QScrollArea):
 
     def inline_active(self) -> bool:
         return self.inline is not None and not self.inline.closed
+
+    def clear_review(self, index: int, rect) -> None:
+        """แก้/ย้ายข้อความตรงนั้นแล้ว = ตรวจแล้ว: เอาป้าย [ตรวจ] ออก."""
+        r = pymupdf.Rect(rect)
+        left = [q for q in self.ocr_review.get(index, []) if not q.intersects(r)]
+        if left:
+            self.ocr_review[index] = left
+        else:
+            self.ocr_review.pop(index, None)
 
     def finish_inline(self) -> bool:
         """มีกล่องแก้ข้อความค้างอยู่ -> ตกลงก่อน. คืน True ถ้ามี."""
@@ -2135,10 +2154,15 @@ class MainWindow(QMainWindow):
             else:
                 self._snapshot(st)
                 add_ocr_layer(st.doc[i], lines)
-                st.viewer.rerender([i])
+                k = 72 / 300
+                st.viewer.ocr_review[i] = [pymupdf.Rect(b) * k for ln in lines for b in ln.get("review", [])]
+                n_fix = sum(1 for ln in lines if ln.get("fixed"))
+                n_rev = len(st.viewer.ocr_review[i])
                 self._changed(f"OCR อัตโนมัติ หน้า {i + 1}: อ่านได้ {len(lines)} บรรทัด — คลิกข้อความเพื่อแก้ได้เลย",
                               rebuild=False, pages=[i], st=st)
-                self.log(TAG_WARN, "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด")
+                if n_fix:
+                    self.log(TAG_INFO, f"เติมวรรณยุกต์/สระที่ OCR อ่านหล่นให้ {n_fix} บรรทัด (เทียบพจนานุกรม)")
+                self.log(TAG_WARN, f"ตรวจทานผลเสมอ — คำที่อ่านไม่ชัด {n_rev} จุด มีป้าย [ตรวจ] กำกับบนหน้า")
         QTimer.singleShot(0, self._auto_ocr)    # เลื่อนไปหน้าอื่นระหว่างรอ: ทำหน้าปัจจุบันต่อ
 
     def keyPressEvent(self, e):
@@ -2213,6 +2237,7 @@ class MainWindow(QMainWindow):
             return self.log(TAG_ERR, f"ย้ายข้อความไม่สำเร็จ หน้า {index + 1}: {ex}")
         mm = lambda v: v * 25.4 / 72
         self.viewer.hover = None
+        self.viewer.clear_review(index, para.bbox)
         self._changed(f"ย้าย{kind} หน้า {index + 1}: \"{para.text[:30]}\" ({mm(dx):+.0f}, {mm(dy):+.0f} มม.)",
                       rebuild=False, pages=[index])
 
@@ -3264,6 +3289,7 @@ class MainWindow(QMainWindow):
             viewer.set_doc(st.doc, keep_page=idx)
             self.log(TAG_ERR, f"แก้ข้อความไม่สำเร็จ: {msg}")
             QMessageBox.warning(self, APP_NAME, f"แก้ข้อความไม่สำเร็จ:\n{msg}"); return
+        viewer.clear_review(idx, para.bbox)
         old = para.text.replace("\n", " ")
         new = text.replace("\n", " ")
         k = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))

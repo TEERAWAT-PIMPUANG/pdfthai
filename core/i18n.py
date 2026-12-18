@@ -443,6 +443,12 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- OCR ไทยแม่นขึ้น + ป้าย [ตรวจ] (v0.6.33)
+    "[ตรวจ]": "[Check]",
+    "เติมวรรณยุกต์/สระที่ OCR อ่านหล่นให้ {} บรรทัด (เทียบพจนานุกรม)":
+        "Restored Thai tone marks/vowels dropped by OCR in {} lines (dictionary check)",
+    "ตรวจทานผลเสมอ — คำที่อ่านไม่ชัด {} จุด มีป้าย [ตรวจ] กำกับบนหน้า":
+        "Always review the result — {} unclear words are labelled [Check] on the page",
     # ---- OCR อัตโนมัติในโหมดแก้ไข (v0.6.32)
     "[กำลังอ่าน] หน้า {} เป็นภาพสแกน — กำลังอ่านข้อความ (OCR อัตโนมัติ) รอสักครู่…":
         "[Reading] Page {} is a scan — reading its text (automatic OCR), please wait…",

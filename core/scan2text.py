@@ -69,7 +69,8 @@ def _join(ws, mh) -> str:
         if (not ta and not tb) or ta != tb or gap > 0.4 * mh:
             out += " "
         out += b["text"]
-    return out.replace("ํ า", "ำ").replace("ํา", "ำ")
+    from .thaifix import fix_thai
+    return fix_thai(out.replace("ํ า", "ำ").replace("ํา", "ำ"))   # เติมวรรณยุกต์ที่ OCR ทำหล่น
 
 
 def _ink_color(pix: pymupdf.Pixmap, boxes) -> tuple:
@@ -93,7 +94,7 @@ def recognize(page: pymupdf.Page, obj: ImgObj, exe: str, tessdata: str, lang: st
     white = render_object(page, obj, DPI, alpha=False)
     white.set_origin(0, 0)
     with tempfile.TemporaryDirectory() as tmp:
-        words = _run_tesseract_tsv(white, exe, tessdata, lang, tmp)
+        words = _run_tesseract_tsv(white, exe, tessdata, lang, tmp, page_mode=False)
     words = [w for w in words if w["conf"] >= 10 and w["text"].strip()]
     if not words:
         return None
