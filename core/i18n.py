@@ -443,6 +443,18 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- บังคับตรวจอัปเดตตอนเปิดโปรแกรม (v0.6.35)
+    "[กำลังตรวจ]": "[Checking]", "[อัปเดต]": "[Update]", "[ติดตั้ง]": "[Installing]",
+    "ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…": "Checking for updates before starting…",
+    "อัปเดตเป็นแบบบังคับ — ใช้เวลาไม่กี่วินาที": "Updates are required — this takes a few seconds",
+    "มีเวอร์ชันใหม่ v{} — กำลังโหลด…": "New version v{} — downloading…",
+    "ห้ามปิดหน้าต่างนี้ — เสร็จแล้วโปรแกรมจะติดตั้งและเปิดใหม่ให้เอง": "Do not close this window — PDFThai will install and restart by itself",
+    "โหลด v{} เสร็จ — กำลังติดตั้งและเปิดใหม่…": "v{} downloaded — installing and restarting…",
+    "ตรวจสอบอัปเดตไม่ได้ ({}) — เปิดใช้งานเวอร์ชันเดิม v{} ไปก่อน จะตรวจอีกครั้งตอนเปิดโปรแกรมครั้งถัดไป":
+        "Could not check for updates ({}) — running the current v{} for now; will check again next start",
+    "อัปเดตเป็น v{} ไม่สำเร็จ ({}) — เปิดใช้งานเวอร์ชันเดิมไปก่อน จะลองใหม่ตอนเปิดครั้งถัดไป":
+        "Update to v{} failed ({}) — running the current version; will retry next start",
+    "หมดเวลา": "timed out",
     # ---- หน้าตาแบบ D (v0.6.34)
     "เครื่องมือทั้งหมด": "All tools", "ทั้งหมด": "All tools", "ค้นหาเครื่องมือ… (Ctrl+K)": "Search tools… (Ctrl+K)",
     "กด Alt เพื่อแสดงแถบเมนูแบบเดิม • Esc = ปิด": "Press Alt to show the classic menu bar • Esc = close",

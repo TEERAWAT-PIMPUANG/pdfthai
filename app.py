@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
     QCheckBox, QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMenu, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QScrollArea,
+    QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea,
     QSpinBox, QStackedWidget, QStyle, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
 )
 
@@ -1573,10 +1574,14 @@ class UpdateCheck(QThread):
     found = Signal(object)
     failed = Signal(str)
 
+    def __init__(self, timeout: float = 10):
+        super().__init__()
+        self.timeout = timeout
+
     def run(self):
         try:
             from core.updater import latest_release
-            self.found.emit(latest_release())
+            self.found.emit(latest_release(self.timeout))
         except Exception as e:
             self.failed.emit(str(e))
 
@@ -1597,6 +1602,121 @@ class UpdateDownload(QThread):
             self.done.emit(n, b)
         except Exception as e:
             self.failed.emit(str(e))
+
+
+_BG_THREADS: list = []
+REOPEN_FILE = "_reopen.json"   # ไฟล์ที่ผู้ใช้สั่งเปิดตอนโปรแกรมต้องปิดไปอัปเดต -> เปิดคืนหลังอัปเดต
+
+
+class StartupUpdate(QDialog):
+    """เปิดโปรแกรม = ตรวจอัปเดตก่อนทุกครั้ง (บังคับ). มีเวอร์ชันใหม่ -> โหลด ติดตั้ง เปิดใหม่ให้เอง ข้ามไม่ได้.
+    ไม่มีอินเทอร์เน็ต/เซิร์ฟเวอร์ไม่ตอบใน CHECK_SECS -> เปิดใช้งานต่อ (ไม่ล็อกคนออกจากงาน) แล้วแจ้งในบันทึก."""
+    CHECK_SECS = 6
+
+    def __init__(self):
+        super().__init__(None, Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setObjectName("card"); self.setFixedWidth(420)
+        self.setStyleSheet(f"QDialog#card{{background:{chrome.P['bar']}; border:1px solid {chrome.P['line']}; border-radius:14px;}}"
+                           f"QLabel{{color:{chrome.P['ink']};}} QLabel#sub{{color:{chrome.P['sub']};}}")
+        v = QVBoxLayout(self); v.setContentsMargins(24, 20, 24, 20); v.setSpacing(10)
+        t = QLabel(f"PDFThai v{VERSION}"); t.setStyleSheet("font-size:17px; font-weight:bold;")
+        self.msg = QLabel("[กำลังตรวจ] ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…"); self.msg.setWordWrap(True)
+        self.bar = QProgressBar(); self.bar.setRange(0, 0); self.bar.setTextVisible(False); self.bar.setFixedHeight(8)
+        self.note = QLabel("อัปเดตเป็นแบบบังคับ — ใช้เวลาไม่กี่วินาที"); self.note.setObjectName("sub"); self.note.setWordWrap(True)
+        for x in (t, self.msg, self.bar, self.note):
+            v.addWidget(x)
+        self.result = "open"      # open = เปิดโปรแกรมต่อ, restart = ปิดเพื่อติดตั้งแล้ว
+        self.warn = None          # ข้อความเตือนที่จะลงบันทึกหลังหน้าต่างหลักเปิด
+        self.rel = None
+        self._chk = UpdateCheck(self.CHECK_SECS)
+        self._chk.found.connect(self._found); self._chk.failed.connect(self._offline)
+        self._timer = QTimer(self, singleShot=True, interval=int(self.CHECK_SECS * 1000) + 1500)
+        self._timer.timeout.connect(lambda: self._offline("หมดเวลา"))
+
+    def run(self) -> str:
+        self._chk.start(); self._timer.start()
+        self.exec()
+        return self.result
+
+    def _offline(self, e):
+        if self.rel is not None or not self.isVisible():
+            return
+        self._timer.stop()
+        self.warn = f"ตรวจสอบอัปเดตไม่ได้ ({e}) — เปิดใช้งานเวอร์ชันเดิม v{VERSION} ไปก่อน จะตรวจอีกครั้งตอนเปิดโปรแกรมครั้งถัดไป"
+        self.accept()
+
+    def _found(self, rel):
+        from core.updater import parse_version
+        self._timer.stop()
+        if not self.isVisible():
+            return
+        if rel is None or parse_version(rel.version) <= parse_version(VERSION):
+            self.accept(); return
+        self.rel = rel
+        self.msg.setText(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version} — กำลังโหลด…")
+        self.note.setText("ห้ามปิดหน้าต่างนี้ — เสร็จแล้วโปรแกรมจะติดตั้งและเปิดใหม่ให้เอง")
+        self._dl = UpdateDownload(rel)
+        self._dl.progressed.connect(self._prog)
+        self._dl.done.connect(self._downloaded)
+        self._dl.failed.connect(self._dl_failed)
+        self._dl.start()
+
+    def _prog(self, m, d, t):
+        if t:
+            self.bar.setRange(0, 1000); self.bar.setValue(int(d / t * 1000))
+            self.note.setText(f"{m}  {d / 2**20:.1f} / {t / 2**20:.1f} MB")
+
+    def _dl_failed(self, e):
+        self.warn = f"อัปเดตเป็น v{self.rel.version} ไม่สำเร็จ ({e}) — เปิดใช้งานเวอร์ชันเดิมไปก่อน จะลองใหม่ตอนเปิดครั้งถัดไป"
+        self.accept()
+
+    def _downloaded(self, n, nbytes):
+        self.msg.setText(f"[ติดตั้ง] โหลด v{self.rel.version} เสร็จ — กำลังติดตั้งและเปิดใหม่…")
+        self.result = "restart"
+        self.accept()
+
+    def keyPressEvent(self, e):   # Esc ปิดหน้าต่างไม่ได้ (บังคับอัปเดต)
+        if e.key() != Qt.Key_Escape:
+            super().keyPressEvent(e)
+
+    def closeEvent(self, e):
+        e.ignore()
+
+
+def _startup_update(files: list[str]) -> tuple[bool, str | None]:
+    """คืน (เปิดโปรแกรมต่อไหม, ข้อความเตือน). เฉพาะตัว exe บน Windows; รันจากซอร์ส/ทดสอบ = ข้าม."""
+    from core.updater import apply_and_restart, can_self_update, parse_version, pending_version
+    if not can_self_update() or "--no-update-check" in sys.argv:
+        return True, None
+    reopen = app_dir() / REOPEN_FILE
+    pend = pending_version()
+    if pend and parse_version(pend) > parse_version(VERSION):   # โหลดค้างไว้จากครั้งก่อน -> ติดตั้งเลย
+        restart = True
+    elif "--updated" in sys.argv:          # เพิ่งอัปเดตเสร็จ ไม่ต้องตรวจซ้ำ
+        return True, None
+    else:
+        dlg = StartupUpdate()
+        restart = dlg.run() == "restart"
+        if dlg._chk.isRunning():      # หมดเวลาแต่ยังค้างเชื่อมต่อ: เก็บไว้ให้จบเอง (ห้ามทำลาย thread ที่ยังวิ่ง)
+            _BG_THREADS.append(dlg._chk); dlg._chk.setParent(None)
+            QApplication.instance().aboutToQuit.connect(lambda t=dlg._chk: t.wait(8000))
+        if not restart:
+            return True, dlg.warn
+    try:
+        reopen.write_text(json.dumps(files, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    apply_and_restart()
+    return False, None
+
+
+def _reopen_files() -> list[str]:
+    f = app_dir() / REOPEN_FILE
+    try:
+        files = json.loads(f.read_text(encoding="utf-8")); f.unlink()
+        return [x for x in files if isinstance(x, str) and Path(x).exists()]
+    except Exception:
+        return []
 
 
 # ---------------------------------------------------------------- main window
@@ -1669,7 +1789,8 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
         self._alt_alone = False
         self._update_ui()
-        QTimer.singleShot(2500, lambda: self.check_update(manual=False))
+        if not getattr(self, "startup_checked", False):   # ตรวจตอนเปิดไปแล้ว ไม่ต้องตรวจซ้ำ
+            QTimer.singleShot(2500, lambda: self.check_update(manual=False))
         # สแกนฟอนต์ในเครื่องล่วงหน้า (ครั้งแรกอาจใช้หลายวินาที ครั้งต่อไปใช้แคช) — ใช้ตอนแก้ข้อความ
         import threading
         from core import fontdb
@@ -3945,8 +4066,15 @@ def main():
         sock.waitForBytesWritten(2000); sock.disconnectFromServer()
         sys.exit(0)
     i18n.install(app)
+    go, upd_warn = _startup_update(files)
+    if not go:
+        sys.exit(0)
+    files = _reopen_files() + files
+    MainWindow.startup_checked = upd_warn is None
     w = MainWindow()
     _show_on_screen(w)
+    if upd_warn:
+        w.log(TAG_WARN, upd_warn); w.state_label.setText("[เตือน] " + upd_warn)
     QLocalServer.removeServer(name)
     w.ipc = QLocalServer(w)
     if w.ipc.listen(name):
