@@ -443,6 +443,27 @@ EN: dict[str, str] = {
     "เครื่องมือ": "Tools",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ • คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • Esc = ออกจากโหมดแก้ไข":
         "[Waiting] Click a paragraph to edit its text • click an image/signature to move or resize • Esc = leave edit mode",
+    # ---- กล่องข้อความคอมเมนต์ (v0.6.37)
+    "คอมเมนต์ (กล่องข้อความ) — คลิกบนหน้าแล้วพิมพ์ได้เลย (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ฟอนต์/ขนาด/เส้นกรอบ/พื้นหลัง ปรับที่แผงขวา":
+        "Comment (text box) — click on the page and type (drag a frame = set width) • drag a box = move • font/size/border/background in the right panel",
+    "ขีดฆ่า + คอมเมนต์": "Strike + comment", "พิมพ์ข้อความ…": "Type here…", "กล่องข้อความ": "Text box",
+    "ฟอนต์ในเครื่อง (พิมพ์ชื่อเพื่อค้นหา)": "Installed fonts (type a name to search)", "Sarabun (มากับโปรแกรม)": "Sarabun (bundled)",
+    "ตัวอักษร:": "Text:", "เส้นกรอบ:": "Border:", "สีกรอบ:": "Border colour:", "พื้นหลัง:": "Background:",
+    "ไม่มีเส้นกรอบ": "No border", "บาง 0.5 pt": "Thin 0.5 pt", "หนา 2 pt": "Thick 2 pt", "หนามาก 3 pt": "Extra thick 3 pt",
+    "ไม่มีพื้น (โปร่งใส)": "None (transparent)", "เหลืองอ่อน": "Light yellow", "ฟ้าอ่อน": "Light blue", "เขียวอ่อน": "Light green",
+    "ชมพูอ่อน": "Light pink", "เทาอ่อน": "Light grey", "เหลืองเข้ม": "Dark yellow", "น้ำเงิน": "Navy", "ฟ้า": "Blue",
+    "ลบกล่องนี้": "Delete this box",
+    "คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย":
+        "Click on the page = new box (drag = set width) • drag a box = move • click a box = edit text • Delete = delete the selected box • settings carry over to the next box",
+    "กำลังพิมพ์ หน้า {}": "Typing, page {}", "กล่องที่เลือก หน้า {}": "Selected box, page {}", "ค่าสำหรับกล่องถัดไป": "Settings for the next box",
+    "[พิมพ์อยู่] คลิกที่อื่น / Esc / Ctrl+Enter = เสร็จ": "[Typing] Click elsewhere / Esc / Ctrl+Enter = done",
+    "[เลือกอยู่] เปลี่ยนค่าแล้วมีผลกับกล่องนี้ทันที": "[Selected] Changes apply to this box immediately",
+    "[พร้อม] คลิกบนหน้าเพื่อวางกล่องข้อความ": "[Ready] Click on the page to place a text box",
+    "[พิมพ์อยู่] พิมพ์ในกล่องได้เลย — คลิกที่อื่น / Esc / Ctrl+Enter = เสร็จ • ฟอนต์/สี/เส้นกรอบ ปรับที่แผงขวา":
+        "[Typing] Type in the box — click elsewhere / Esc / Ctrl+Enter = done • font/colour/border in the right panel",
+    "ไม่ได้สร้างกล่องข้อความ (กล่องว่าง)": "No text box created (empty)", "ไม่มีการเปลี่ยนแปลง": "No changes",
+    "กล่องข้อความ หน้า {}: \"{}\"": "Text box, page {}: \"{}\"", "แก้กล่องข้อความ หน้า {}: \"{}\"": "Edited text box, page {}: \"{}\"",
+    "ลากเพื่อย้าย • คลิก = แก้ข้อความ • Delete = ลบ": "Drag to move • click = edit text • Delete = delete",
     # ---- บังคับตรวจอัปเดตตอนเปิดโปรแกรม (v0.6.35)
     "[กำลังตรวจ]": "[Checking]", "[อัปเดต]": "[Update]", "[ติดตั้ง]": "[Installing]",
     "ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…": "Checking for updates before starting…",

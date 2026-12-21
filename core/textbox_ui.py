@@ -1,0 +1,219 @@
+"""ส่วนหน้าจอของกล่องข้อความคอมเมนต์: กล่องพิมพ์บนหน้า (หน้าตาเหมือนผลจริง) + แผงรูปแบบทางขวา."""
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCursor
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
+                               QVBoxLayout)
+
+from . import textbox as T
+from .i18n import tr
+
+_FAM: dict[str, str] = {}
+
+
+def qt_family(path: str) -> str:
+    if path not in _FAM:
+        fid = QFontDatabase.addApplicationFont(path)
+        fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+        _FAM[path] = fams[0] if fams else "Tahoma"
+    return _FAM[path]
+
+
+def _css_rgb(c) -> str:
+    return "transparent" if c is None else QColor.fromRgbF(*c).name()
+
+
+class TextBoxEditor(QTextEdit):
+    """พิมพ์ในกล่องบนหน้าได้เลย: ฟอนต์/ขนาด/กรอบ/พื้น ตรงกับที่จะบันทึก, กล่องสูงขึ้นเองตามข้อความ.
+    คลิกที่อื่น / Ctrl+Enter / Esc = เสร็จ (กล่องว่าง = ไม่สร้าง)."""
+    done = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, pw, rect_pt, st: T.TBStyle, text: str = ""):
+        super().__init__(pw)
+        self.pw, self.rect_pt, self.st = pw, rect_pt, st
+        self.closed = False
+        self.xref = None          # แก้กล่องเดิม = xref ของกล่องนั้น
+        self.setAcceptRichText(False)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.document().setUseDesignMetrics(True)
+        self.setPlaceholderText(tr("พิมพ์ข้อความ…"))
+        self.setPlainText(text)
+        self.moveCursor(QTextCursor.End)
+        self.textChanged.connect(self._fit)
+        self.apply_style(st)
+        self.show(); self.raise_(); self.setFocus()
+
+    def apply_style(self, st: T.TBStyle):
+        self.st = st
+        z = self.pw.viewer.zoom
+        dpi = self.pw.logicalDpiY() or 96
+        f = QFont(qt_family(st.usable_font()))
+        f.setPointSizeF(max(1.0, st.size * z * 72 / dpi)); f.setHintingPreference(QFont.PreferNoHinting)
+        self.setFont(f); self.document().setDefaultFont(f)
+        bw = max(1, round(st.bw * z)) if st.bw > 0 else 0
+        border = f"{bw}px solid {_css_rgb(st.border)}" if bw else "1px dashed #8e8e93"   # ไม่มีเส้น: เส้นประให้เห็นตอนพิมพ์
+        self.setStyleSheet(f"QTextEdit{{background:{_css_rgb(st.fill) if st.fill is not None else 'rgba(255,255,255,0)'};"
+                           f"color:{_css_rgb(st.color)}; border:{border};}}")
+        self.document().setDocumentMargin(T.PAD * z)
+        self._fit()
+
+    def _fit(self):
+        z = self.pw.viewer.zoom
+        r = self.pw.disp_rect(self.rect_pt)
+        bw = max(1, round(self.st.bw * z)) if self.st.bw > 0 else 1
+        self.document().setTextWidth(max(10.0, r.width() - 2 * bw))
+        h = max(self.document().size().height(), self.fontMetrics().lineSpacing() + 2 * T.PAD * z) + 2 * bw
+        self.setGeometry(int(r.x()), int(r.y()), int(r.width()), int(h + 1))
+        self.verticalScrollBar().setValue(0)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape or (e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier):
+            self.commit(); return
+        super().keyPressEvent(e)
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def commit(self):
+        if self.closed:
+            return
+        self.closed = True
+        t = self.toPlainText().rstrip()
+        self.hide(); self.deleteLater()
+        (self.done.emit(t) if t.strip() else self.cancelled.emit())
+
+    def cancel(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.hide(); self.deleteLater()
+        self.cancelled.emit()
+
+
+def _swatch(c, size=14) -> QIcon:
+    pm = QPixmap(size, size); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    if c is None:   # โปร่งใส: กรอบ + เส้นทแยง
+        p.setPen(QColor("#8e8e93")); p.drawRect(1, 1, size - 3, size - 3); p.drawLine(2, size - 3, size - 3, 2)
+    else:
+        p.setPen(QColor("#8e8e93")); p.setBrush(QColor.fromRgbF(*c)); p.drawRoundedRect(1, 1, size - 3, size - 3, 3, 3)
+    p.end()
+    return QIcon(pm)
+
+
+def _color_box(table, prefix: str) -> QComboBox:
+    b = QComboBox()
+    for name, c in table:
+        b.addItem(_swatch(c), f"{tr(prefix.strip())} {tr(name)}", c)   # ชื่อสีกำกับทุกช่อง
+    b.setIconSize(QSize(14, 14))
+    return b
+
+
+class TextBoxPanel(QFrame):
+    """แผงขวา 'กล่องข้อความ': ฟอนต์ ขนาด สีตัวอักษร เส้นกรอบ สีกรอบ พื้นหลัง."""
+    changed = Signal(object)        # TBStyle ใหม่
+    delete_clicked = Signal()
+
+    def __init__(self, st: T.TBStyle):
+        super().__init__()
+        self._keep = False
+        self.setObjectName("inspector"); self.setAttribute(Qt.WA_StyledBackground, True)
+        v = QVBoxLayout(self); v.setContentsMargins(16, 14, 16, 16); v.setSpacing(12)
+        t = QLabel("กล่องข้อความ"); t.setObjectName("inspTitle")
+        f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f); v.addWidget(t)
+        self.sub = QLabel(""); self.sub.setObjectName("sub"); self.sub.setWordWrap(True); v.addWidget(self.sub)
+
+        self.font_box = QComboBox(); self.font_box.setEditable(True); self.font_box.setInsertPolicy(QComboBox.NoInsert)
+        self.font_box.setToolTip("ฟอนต์ในเครื่อง (พิมพ์ชื่อเพื่อค้นหา)")
+        self.font_box.addItem("Sarabun (มากับโปรแกรม)", T.bundled_font())
+        try:
+            from .fontdb import font_list
+            for name, path in font_list():
+                if path.lower().endswith((".ttf", ".otf")):
+                    self.font_box.addItem(name, path)
+        except Exception:
+            pass
+        self.size_box = QDoubleSpinBox(); self.size_box.setRange(5, 96); self.size_box.setDecimals(1)
+        self.size_box.setSingleStep(1); self.size_box.setPrefix(tr("ขนาด ")); self.size_box.setSuffix(" pt")
+        self.color_box = _color_box(T.COLORS, "ตัวอักษร: ")
+        self.width_box = QComboBox()
+        for name, w in T.WIDTHS:
+            self.width_box.addItem(f"{tr('เส้นกรอบ:')} {tr(name)}", w)
+        self.border_box = _color_box(T.COLORS, "สีกรอบ: ")
+        self.fill_box = _color_box(T.FILLS, "พื้นหลัง: ")
+
+        def card(*ws):
+            c = QFrame(); c.setObjectName("card")
+            cl = QVBoxLayout(c); cl.setContentsMargins(12, 10, 12, 10); cl.setSpacing(8)
+            for w in ws:
+                cl.addWidget(w)
+            return c
+        v.addWidget(card(self.font_box, self.size_box, self.color_box))
+        v.addWidget(card(self.width_box, self.border_box, self.fill_box))
+        self.status = QLabel(""); self.status.setWordWrap(True); self.status.setStyleSheet("font-weight:bold;")
+        v.addWidget(self.status)
+        hint = QLabel("คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • คลิกกล่อง = แก้ข้อความ • "
+                      "Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย")
+        hint.setObjectName("sub"); hint.setWordWrap(True); v.addWidget(hint)
+        v.addStretch(1)
+        self.b_del = QPushButton("ลบกล่องนี้"); self.b_del.clicked.connect(self.delete_clicked)
+        v.addWidget(self.b_del)
+        for w in (self.font_box, self.size_box, self.color_box, self.width_box, self.border_box, self.fill_box,
+                  self.status, hint):
+            w.setSizePolicy(QSizePolicy.Preferred, w.sizePolicy().verticalPolicy())
+            w.setMinimumWidth(0)
+        self._loading = False
+        self.set_style(st)
+        self.font_box.currentIndexChanged.connect(self._emit)
+        self.size_box.valueChanged.connect(self._emit)
+        for b in (self.color_box, self.width_box, self.border_box, self.fill_box):
+            b.currentIndexChanged.connect(self._emit)
+
+    @staticmethod
+    def _pick(box: QComboBox, value, eq=None):
+        best, bd = 0, None
+        for i in range(box.count()):
+            d = box.itemData(i)
+            if eq is not None:
+                if eq(d, value):
+                    return box.setCurrentIndex(i)
+                continue
+            if (d is None) != (value is None):
+                continue
+            dist = 0 if d is None else sum((a - b) ** 2 for a, b in zip(d, value))
+            if bd is None or dist < bd:
+                best, bd = i, dist
+        box.setCurrentIndex(best)
+
+    def set_style(self, st: T.TBStyle):
+        self._loading = True
+        self.st = st
+        i = self.font_box.findData(st.font_path)
+        if i < 0 and st.font_path:
+            self.font_box.addItem(st.font_name or st.font_path, st.font_path); i = self.font_box.count() - 1
+        self.font_box.setCurrentIndex(max(i, 0))
+        self.size_box.setValue(st.size)
+        self._pick(self.color_box, st.color)
+        self._pick(self.width_box, st.bw, eq=lambda d, v: abs(d - v) < 1e-3)
+        self._pick(self.border_box, st.border)
+        self._pick(self.fill_box, st.fill)
+        self._loading = False
+
+    def set_state(self, sub: str, status: str, can_delete: bool):
+        self.sub.setText(sub); self.status.setText(status); self.b_del.setEnabled(can_delete)
+
+    def current(self) -> T.TBStyle:
+        return T.TBStyle(font_name=self.font_box.currentText().replace(" (มากับโปรแกรม)", "").replace(" (bundled)", ""),
+                         font_path=self.font_box.currentData() or T.bundled_font(), size=self.size_box.value(),
+                         color=self.color_box.currentData(), border=self.border_box.currentData(),
+                         bw=self.width_box.currentData(), fill=self.fill_box.currentData())
+
+    def _emit(self, *_):
+        if self._loading:
+            return
+        self.st = self.current()
+        self.changed.emit(self.st)

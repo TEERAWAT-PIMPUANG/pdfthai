@@ -186,6 +186,13 @@ def move_annot(page, xref: int, dx: float, dy: float, text: str | None = None,
     if a is None:
         raise ValueError("ไม่พบคอมเมนต์")
     t = a.type[1]
+    from . import textbox as TB
+    if t == "FreeText" and TB.get_style(page.parent, xref):   # กล่องข้อความ (เครื่องมือคอมเมนต์): สร้างใหม่ด้วยรูปแบบเดิม
+        r = pymupdf.Rect(a.rect) + (dx, dy, dx, dy)
+        if size:
+            r = pymupdf.Rect(r.x0, r.y0, r.x0 + size[0], r.y0 + size[1])
+        del a
+        return TB.restyle(page, xref, text=text, rect=r)
     if t == "FreeText":
         box, tip = freetext_geometry(page, a)
         box = box + (dx, dy, dx, dy)

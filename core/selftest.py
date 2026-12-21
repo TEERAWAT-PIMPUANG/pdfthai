@@ -345,6 +345,29 @@ def run() -> int:
         fails += not ok
         lines.append(f"[{'PASS' if ok else 'FAIL'}] mixed-bold paragraph: lines={len(mps[0].lines) if mps else 0} "
                      f"bold chars={n_bold} kept after edit={bold_after}")
+
+        # กล่องข้อความคอมเมนต์ (v0.6.37): ฟอนต์/ขนาด/เส้นกรอบ/พื้นหลัง เก็บใน /PDFThaiTB, ย้ายได้, รูปแบบคงอยู่หลังบันทึก
+        from . import textbox as TBX
+        from .annots import move_annot
+        tdoc = pymupdf.open(); tpg = tdoc.new_page(width=400, height=300)
+        tst = TBX.TBStyle(font_name="Sarabun", font_path=str(font), size=14, border=(0.85, 0.35, 0), bw=2, fill=(1, 0.98, 0.8))
+        ta = TBX.add_textbox(tpg, pymupdf.Rect(50, 50, 250, 50), "TEST Comment Text\nบรรทัดที่สอง ภาษาไทย", tst)
+        tx = ta.xref; h1 = ta.rect.height; del ta
+        tx = TBX.restyle(tpg, tx, st=TBX.with_changes(tst, fill=None, size=12))
+        tx = move_annot(tpg, tx, 30, 40)
+        tdoc = pymupdf.open("pdf", tdoc.tobytes()); tpg = tdoc[0]
+        tas = [a_ for a_ in tpg.annots() or [] if a_.xref == tx]
+        tsty = TBX.get_style(tdoc, tx)
+        trect = pymupdf.Rect(tas[0].rect) if tas else pymupdf.Rect()
+        tpix = tpg.get_pixmap(clip=trect, dpi=72)
+        tdark = sum(1 for i in range(0, len(tpix.samples), 3) if tpix.samples[i] < 120)
+        ttext = tpg.get_text("text", clip=trect + (-2, -2, 2, 2))
+        ok = (bool(tas) and tsty is not None and tsty.size == 12 and tsty.fill is None and tsty.bw == 2
+              and abs(trect.x0 - 80) < 0.5 and abs(trect.y0 - 90) < 0.5 and h1 > 30 and tdark > 50
+              and "ภาษาไทย" in tas[0].info.get("content", ""))
+        fails += not ok
+        lines.append(f"[{'PASS' if ok else 'FAIL'}] comment text box: rect={tuple(round(v) for v in trect)} "
+                     f"style={tsty.size if tsty else None}pt bw={tsty.bw if tsty else None} dark px={tdark}")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())
