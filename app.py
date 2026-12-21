@@ -1414,6 +1414,7 @@ class ThumbList(QListWidget):
     reordered = Signal(list)
     files_dropped = Signal(list, int)      # ไฟล์, ตำแหน่งที่แทรก (index ของหน้าใหม่หน้าแรก)
     rotate_page = Signal(int, int)         # หน้า, องศา
+    key_page = Signal(int)                 # เลื่อนด้วยคีย์บอร์ด (ลูกศร/PgUp/PgDn/Home/End) -> ไปหน้านั้น
 
     def __init__(self):
         super().__init__()
@@ -1451,6 +1452,14 @@ class ThumbList(QListWidget):
             b.clicked.connect(lambda _=False, d=deg: self._rot_clicked(d))
             hb.addWidget(b)
         self.rot_bar.hide()
+
+    def keyPressEvent(self, e):
+        before = self.currentRow()
+        super().keyPressEvent(e)
+        row = self.currentRow()
+        if row != before and 0 <= row < self.count():   # ลูกศรขึ้น-ลง ฯลฯ = เปลี่ยนหน้าที่ดูด้วย (เหมือนคลิก)
+            self.scrollToItem(self.item(row))
+            self.key_page.emit(row)
 
     # ---------------------------------------------------------------- ปุ่มหมุนบนภาพย่อ
     def _icon_rect(self, it) -> QRect:
@@ -1932,6 +1941,7 @@ class MainWindow(QMainWindow):
         v.obj_selected.connect(lambda v=v: v is self.viewer and v.sel_obj and self.state_label.setText(
             "รูปที่เลือก: ลากเพื่อย้าย • ดับเบิลคลิก = แปลงตัวอักษรในรูปเป็นข้อความ • คลิกขวา = เมนูเครื่องมือ"))
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
+        th.key_page.connect(lambda row, v=v: v.goto(row))
         th.reordered.connect(self.reorder_pages)
         th.files_dropped.connect(lambda files, at: self._merge(files, at=at))
         th.rotate_page.connect(self._rotate_from_thumb)
