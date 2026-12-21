@@ -412,7 +412,10 @@ def run() -> int:
         aps = paragraphs_on_page(adoc[0])
         aone = [pa_ for pa_ in aps if "Freight" in pa_.text]
         aok = len(aus) == 2 and all(abs(u_ - 3 * TBX.TAB) < 2.0 for u_ in aus) and len(aone) == 1 and "USD 1" in aone[0].text
-        adiag = ""
+        _f = pymupdf.Font(fontfile=ast.usable_font())
+        adiag = (f" | paras={[pa_.text for pa_ in aps]!r} | units="
+                 f"{[(hex(ord(c_)), _f.has_glyph(ord(c_)), round(_f.text_length(c_, fontsize=12), 2)) for c_ in ' \u2007\u2002\u2004\u2005\u2006\u2009\u200a']}"
+                 f" | exp={sorted(set(hex(ord(c_)) for c_ in TBX.expand_tabs('Freight\t\tUSD 1', ast) if not c_.isalnum()))}")
         if aok:
             l0 = aone[0].lines[0]
             fch = next((c_ for b_ in apg.get_text("rawdict")["blocks"] for l_ in b_.get("lines", []) for s_ in l_["spans"]
