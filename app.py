@@ -1434,6 +1434,7 @@ class ThumbList(QListWidget):
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setMinimumWidth(130)        # ลากขอบแถบหน้าเพื่อขยาย/ย่อ: ภาพย่อโตตามความกว้าง
         self.setResizeMode(QListWidget.Adjust)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # ภาพย่อพอดีความกว้างเสมอ ไม่มีแถบเลื่อนแนวนอน
         self._doc = None
         self._resize_timer = QTimer(self); self._resize_timer.setSingleShot(True)
         self._resize_timer.timeout.connect(self._fit_icons)
@@ -1623,12 +1624,16 @@ class ThumbList(QListWidget):
         return QIcon(_pix_to_qpixmap(pix, d))
 
     def _target_icon(self) -> QSize:
-        w = max(100, min(self.viewport().width() - 2 * self.spacing() - 22, 520))
+        # คิดจากความกว้างของแถบเอง (เผื่อแถบเลื่อนไว้เสมอ) — ไม่ใช้ความกว้างที่เหลือหลังแถบเลื่อน
+        # (เดิม: ภาพใหญ่ -> มีแถบเลื่อน -> ที่แคบลง -> ภาพเล็ก -> แถบเลื่อนหาย -> ภาพใหญ่ ... วนไปมา/ล้นแนวนอน)
+        sb = self.style().pixelMetric(QStyle.PM_ScrollBarExtent, None, self)
+        w = max(100, min(self.width() - 2 * self.frameWidth() - sb - 2 * self.spacing() - 22, 520))
         return QSize(w, int(w * 4 / 3))
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._resize_timer.start(150)
+        if e.size().width() != e.oldSize().width():   # สูงเปลี่ยน/แถบเลื่อนโผล่-หาย ไม่ต้องย่อขยายภาพ
+            self._resize_timer.start(150)
 
     def _fit_icons(self):
         """ความกว้างแถบหน้าเปลี่ยน -> ภาพย่อขนาดตามแถบ (วาดใหม่ให้คม)."""
