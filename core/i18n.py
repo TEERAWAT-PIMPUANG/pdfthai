@@ -475,9 +475,36 @@ EN: dict[str, str] = {
     "แผงคุณสมบัติด้านขวา": "Properties panel (right)", "คุณสมบัติ": "Properties",
     "ยังไม่ได้เลือกอะไร": "Nothing selected", "[ว่าง] ไม่มีค่าให้ปรับตอนนี้": "[Idle] Nothing to adjust right now",
     "เลือกอยู่: {} หน้า {}": "Selected: {}, page {}", "[เลือกอยู่] Delete = ลบ • คลิกขวา = เมนู": "[Selected] Delete = delete • right-click = menu",
-    "• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n• ซ่อนแผงนี้ได้ที่ มุมมอง → แผงคุณสมบัติด้านขวา":
-        "• Comment → click on the page to place a text box, then set font/size/border/background here\n• Edit → click a paragraph, then set font/size here\n• Click an existing text box → restyle it right away\n• Hide this panel in View → Properties panel (right)",
+    "• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n• ซ่อนแผงนี้ได้ที่ มุมมอง → แผงคุณสมบัติด้านขวา":
+        "• Comment → click on the page to place a text box, then set font/size/border/background here\n• Edit → click a paragraph, then set font/size here\n• Click an existing text box → restyle it right away\n• Images: Ctrl+V pastes a copied image / Ctrl+Shift+I inserts from a file → set position/size/resolution here\n• Hide this panel in View → Properties panel (right)",
     "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก": "Editing — click elsewhere / Ctrl+Enter = OK • Esc = cancel",
+    # ---- v0.6.40: แทรก/วางรูป + แผงรูปภาพ
+    "แทรกรูป…": "Insert image…", "วางรูป": "Paste image", "แทรกรูป": "Insert image",
+    "แทรกรูปจากไฟล์ (PNG, JPG ฯลฯ) ลงหน้านี้ แล้วลาก/ปรับขนาดได้": "Insert an image file (PNG, JPG…) on this page, then drag/resize it",
+    "วางรูปที่คัดลอกไว้ (จากโปรแกรมอื่น หรือไฟล์รูปที่กด Ctrl+C ใน File Explorer)": "Paste a copied image (from another app, or an image file copied in File Explorer)",
+    "แทรกรูปจากไฟล์… (Ctrl+Shift+I)": "Insert image from file… (Ctrl+Shift+I)",
+    "รูปภาพ": "Image", "รูปที่เลือก หน้า {}": "Selected image, page {}", "ตำแหน่ง/ขนาด (วัดจากมุมซ้ายบนของหน้า)": "Position/size (from the page's top-left corner)",
+    "กว้าง ": "Width ", "สูง ": "Height ", " มม.": " mm", "คงสัดส่วนรูป": "Keep aspect ratio",
+    "ลดเหลือ": "Reduce to", "300 dpi — พิมพ์คมชัด": "300 dpi — sharp print", "200 dpi — พิมพ์ทั่วไป": "200 dpi — normal print",
+    "150 dpi — ดูบนจอชัด ไฟล์เล็ก": "150 dpi — screen, small file", "96 dpi — ไฟล์เล็กสุด": "96 dpi — smallest file",
+    "ใช้ความละเอียดนี้": "Apply resolution", "ไว้หน้าข้อความ": "In front of text", "ไว้หลังข้อความ": "Behind text",
+    "แทนที่รูป…": "Replace image…", "แทรกรูปใหม่…": "Insert new image…", "ลบรูป": "Delete image",
+    "ความละเอียดตอนนี้ ≈ {} dpi ({}×{} พิกเซล)": "Current resolution ≈ {} dpi ({}×{} px)",
+    "ความละเอียดตอนนี้: — (รูปนี้ประกอบจากหลายชิ้น)": "Current resolution: — (image made of several pieces)",
+    "[เลือกอยู่] พิมพ์ตัวเลขแล้วกด Enter = ย้าย/ปรับขนาดทันที": "[Selected] Type a number and press Enter = move/resize now",
+    "ลากรูป = ย้าย • ลากมุม = ย่อ-ขยาย (กด Shift = ไม่คงสัดส่วน) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Ctrl+C / Ctrl+V = คัดลอก/วางรูป • Delete = ลบ":
+        "Drag = move • drag a corner = resize (Shift = free ratio) • arrows = nudge 1 pt (Shift = 10 pt) • Ctrl+C / Ctrl+V = copy/paste • Delete = delete",
+    "วางรูป หน้า {}: {}×{} มม.": "Pasted image, page {}: {}×{} mm", "แทรกรูป หน้า {}: {}×{} มม.": "Inserted image, page {}: {}×{} mm",
+    "[วางแล้ว] ลากรูป = ย้าย • ลากมุม = ย่อ-ขยาย • ปรับตำแหน่ง/ขนาด/ความละเอียดได้ที่แผงขวา":
+        "[Placed] Drag = move • drag a corner = resize • position/size/resolution in the right panel",
+    "[วางไม่ได้] ไฟล์ที่คัดลอกไว้ไม่ใช่รูป (รองรับ PNG, JPG, BMP, GIF, TIFF)": "[Cannot paste] The copied file is not an image (PNG, JPG, BMP, GIF, TIFF)",
+    "[วางไม่ได้] คลิปบอร์ดไม่มีรูป — คัดลอกรูปก่อน (ข้อความ: ใช้ 'เพิ่มข้อความ' แล้ววาง)":
+        "[Cannot paste] No image on the clipboard — copy an image first (for text: use 'Add text' and paste)",
+    "เปิดรูปไม่ได้ ({}): {}": "Could not open image ({}): {}",
+    "[ไม่ได้ลด] รูปนี้ละเอียด ≈ {} dpi อยู่แล้ว — ลดได้อย่างเดียว เลือกค่าที่ต่ำกว่านี้": "[Not reduced] This image is already ≈ {} dpi — resolution can only be reduced; pick a lower value",
+    "ปรับความละเอียดรูป หน้า {} เป็น {} dpi ({})": "Image resolution, page {} → {} dpi ({})",
+    "ปรับความละเอียดรูป หน้า {} เป็น {} dpi ({} → {})": "Image resolution, page {} → {} dpi ({} → {})",
+    "ปรับความละเอียดรูปไม่สำเร็จ หน้า {}: {}": "Could not change image resolution, page {}: {}",
     # ---- บังคับตรวจอัปเดตตอนเปิดโปรแกรม (v0.6.35)
     "[กำลังตรวจ]": "[Checking]", "[อัปเดต]": "[Update]", "[ติดตั้ง]": "[Installing]",
     "ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…": "Checking for updates before starting…",

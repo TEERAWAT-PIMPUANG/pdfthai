@@ -12,7 +12,7 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
-    QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QPainter,
+    QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QIcon, QImage, QKeySequence, QPainter,
     QPen, QPixmap, QTextDocument,
 )
 from PySide6.QtWidgets import (
@@ -31,7 +31,9 @@ from core import textbox as TB
 from core.textbox_ui import TextBoxEditor, TextBoxPanel
 from core.annots import add_freetext, annot_items, delete_group, free_spot, group_of, link_group, move_annot, set_freetext
 from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, range_sel, sel_text, word_sel
-from core.objects import delete_object, fit_rect, image_objects, object_at, paste_image, place_object, render_object
+from core.objects import (delete_object, effective_dpi, fit_rect, image_objects, object_at, paste_image, pixel_size,
+                          place_object, render_object, resample_object)
+from core.image_ui import ImagePanel
 from core import i18n
 from core.i18n import tr
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, html_escape, insert_text_box, search_page
@@ -633,6 +635,7 @@ class PageWidget(QLabel):
         has = not QApplication.clipboard().image().isNull()
         a = m.addAction("วางรูป (Ctrl+V)" if has else "วางรูป (ไม่มีรูปในคลิปบอร์ด)", lambda: emit("objpaste", (None, pt)))
         a.setEnabled(has)
+        m.addAction("แทรกรูปจากไฟล์… (Ctrl+Shift+I)", lambda: emit("objinsert", (None, pt)))
         m.exec(e.globalPos())
 
     def keyPressEvent(self, e):
@@ -1940,6 +1943,7 @@ class MainWindow(QMainWindow):
         v.ann_selected.connect(lambda v=v: v is self.viewer and self._tb_sync())
         v.obj_selected.connect(lambda v=v: v is self.viewer and v.sel_obj and self.state_label.setText(
             "รูปที่เลือก: ลากเพื่อย้าย • ดับเบิลคลิก = แปลงตัวอักษรในรูปเป็นข้อความ • คลิกขวา = เมนูเครื่องมือ"))
+        v.obj_selected.connect(lambda v=v: v is self.viewer and not v.inline_active() and self._edit_bar_idle())
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.key_page.connect(lambda row, v=v: v.goto(row))
         th.reordered.connect(self.reorder_pages)
@@ -2050,6 +2054,10 @@ class MainWindow(QMainWindow):
         self.a_history = self._act("ประวัติการแก้ไข", lambda: (self.dock_history.show(), self.dock_history.raise_()),
                                    "Ctrl+H", "☷", "ดูทุกขั้นที่แก้ไข แล้วคลิกเพื่อย้อนกลับ")
         self.a_props = self._act("คุณสมบัติเอกสาร", self.show_props, "Ctrl+D")
+        self.a_insert_img = self._act("แทรกรูป…", lambda: self.insert_image_file(), "Ctrl+Shift+I", "▣",
+                                      "แทรกรูปจากไฟล์ (PNG, JPG ฯลฯ) ลงหน้านี้ แล้วลาก/ปรับขนาดได้")
+        self.a_paste = self._act("วางรูป", lambda: self.paste_image_clipboard(), "Ctrl+V", None,
+                                 "วางรูปที่คัดลอกไว้ (จากโปรแกรมอื่น หรือไฟล์รูปที่กด Ctrl+C ใน File Explorer)")
 
         self.a_prev = self._act("หน้าก่อน", lambda: self.viewer.goto(self.viewer.current - 1), "PgUp", S.SP_ArrowUp)
         self.a_next = self._act("หน้าถัดไป", lambda: self.viewer.goto(self.viewer.current + 1), "PgDown", S.SP_ArrowDown)
@@ -2127,6 +2135,8 @@ class MainWindow(QMainWindow):
             if k not in COMMENT_MODES:
                 m.addAction(a)
         m.addMenu(self.comment_menu)
+        m.addSeparator()
+        m.addAction(self.a_insert_img); m.addAction(self.a_paste)
         m.addSeparator()
         m.addAction(self._act("ค้นหา", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F"))
         m = mb.addMenu("มุมมอง")
@@ -2325,7 +2335,7 @@ class MainWindow(QMainWindow):
         ma = self.mode_actions
         groups = [
             ("เลือกและแก้ไข", [ma[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
-             + [self.a_undo, self.a_redo, self.a_history]),
+             + [self.a_insert_img, self.a_paste, self.a_undo, self.a_redo, self.a_history]),
             ("คอมเมนต์", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [self.a_comments]),
             ("วาด", [ma[k] for k in DRAW_MODES]),
             ("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_merge, self.a_img2pdf, self.a_props, self.a_close]),
@@ -2524,7 +2534,7 @@ class MainWindow(QMainWindow):
         from core.ocr import is_scanned_page, page_scan_png
         st = self.cur
         if (self.mode != "edittext" or not st or not st.doc or not self.tessdata or not self.tess_exe
-                or getattr(self, "_auto_ocr_worker", None) is not None):
+                or getattr(self, "_auto_ocr_worker", None) is not None or getattr(self, "_quiet_ocr", False)):
             return
         i = st.viewer._current
         if not (0 <= i < st.doc.page_count) or i in st.auto_ocr_tried:
@@ -2715,25 +2725,178 @@ class MainWindow(QMainWindow):
         QApplication.clipboard().setImage(img)
         self.log(TAG_OK, f"คัดลอกรูปแล้ว ({mm(obj.rect.width):.0f}×{mm(obj.rect.height):.0f} มม.)")
 
-    def _obj_paste(self, index, pt):
-        img = QApplication.clipboard().image()
-        if img.isNull():
-            return self.state_label.setText("วางรูป (ไม่มีรูปในคลิปบอร์ด)")
-        from PySide6.QtCore import QBuffer, QIODevice
-        buf = QBuffer(); buf.open(QIODevice.WriteOnly); img.save(buf, "PNG")
-        dpi = img.dotsPerMeterX() * 0.0254 or 96
-        if dpi < 50:
-            dpi = 96
-        w, h = img.width() * 72 / dpi, img.height() * 72 / dpi
+    # ---------------------------------------------------------------- แทรก/วางรูป
+    def _target_point(self):
+        """หน้า + จุดที่จะวางรูป: ตรงเมาส์ถ้าชี้อยู่บนหน้า ไม่งั้นกลางจอของหน้าปัจจุบัน."""
+        v = self.viewer
+        w = QApplication.widgetAt(QCursor.pos())
+        while w is not None and w not in v.pages:
+            w = w.parentWidget()
+        if w is not None:
+            return w.index, w.to_pdf(w.mapFromGlobal(QCursor.pos())), True
+        i = v.current
+        pw = v.pages[i]
+        vp = v.viewport()
+        c = pw.mapFrom(vp, vp.rect().center())
+        c = QPoint(min(max(c.x(), 0), pw.width()), min(max(c.y(), 0), pw.height()))
+        return i, pw.to_pdf(c), True
+
+    def _place_image_bytes(self, index, data: bytes, pt, dpi_hint=None, name="รูป"):
+        """วางรูป (ไฟล์/คลิปบอร์ด) ตรงกลางที่จุด pt, ขนาดตามความละเอียดของรูป (ไม่เกิน 80% ของหน้า).
+        คืนกรอบที่วาง หรือ None."""
+        try:
+            im = pymupdf.Pixmap(data)
+        except Exception as ex:
+            self.log(TAG_ERR, f"เปิดรูปไม่ได้ ({name}): {ex}")
+            return None
+        dpi = dpi_hint or (im.xres if im.xres and im.xres >= 50 else 96)
+        w, h = im.width * 72 / dpi, im.height * 72 / dpi
         pr = self.doc[index].rect
         s = min(1, pr.width * 0.8 / w, pr.height * 0.8 / h)
         w, h = w * s, h * s
-        x0 = min(max(pt.x, 0), pr.width - w); y0 = min(max(pt.y, 0), pr.height - h)
+        x0 = min(max(pt.x - w / 2, 0), pr.width - w); y0 = min(max(pt.y - h / 2, 0), pr.height - h)
         dst = pymupdf.Rect(x0, y0, x0 + w, y0 + h)
+        paste_image(self.doc[index], data, dst)
+        return dst
+
+    def _show_placed(self, index, rects, what):
+        """หลังวางรูป: เข้าโหมดแก้ไข (จับลาก/ย่อ-ขยายได้ทันที) + เลือกรูปล่าสุด + แผงขวาแสดงขนาด/ความละเอียด."""
+        mm = 25.4 / 72
+        r = rects[-1]
+        self._changed(f"{what} หน้า {index + 1}: {r.width * mm:.0f}×{r.height * mm:.0f} มม."
+                      + (f" ({len(rects)} รูป)" if len(rects) > 1 else ""), rebuild=False, pages=[index])
+        if self.mode != "edittext":
+            self._quiet_ocr = True   # วางรูปบนหน้าสแกน: ไม่ต้อง OCR อัตโนมัติทันที
+            self.set_mode("edittext")
+            QTimer.singleShot(800, lambda: setattr(self, "_quiet_ocr", False))
+        self.viewer.goto(index)
+        self.viewer.select_obj(index, r)
+        self.state_label.setText("[วางแล้ว] ลากรูป = ย้าย • ลากมุม = ย่อ-ขยาย • ปรับตำแหน่ง/ขนาด/ความละเอียดได้ที่แผงขวา")
+
+    def paste_image_clipboard(self, index=None, pt=None):
+        """Ctrl+V: วางรูปจากคลิปบอร์ด — รูปที่คัดลอกจากโปรแกรมอื่น หรือไฟล์รูปที่คัดลอกใน File Explorer."""
+        if not self.cur:
+            return
+        md = QApplication.clipboard().mimeData()
+        exts = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".jfif"}
+        files = [Path(u.toLocalFile()) for u in (md.urls() if md and md.hasUrls() else []) if u.isLocalFile()]
+        files = [f for f in files if f.suffix.lower() in exts and f.is_file()]
+        img = QApplication.clipboard().image() if not files else None
+        if not files and (img is None or img.isNull()):
+            if md and md.hasUrls():
+                return self.state_label.setText("[วางไม่ได้] ไฟล์ที่คัดลอกไว้ไม่ใช่รูป (รองรับ PNG, JPG, BMP, GIF, TIFF)")
+            return self.state_label.setText("[วางไม่ได้] คลิปบอร์ดไม่มีรูป — คัดลอกรูปก่อน (ข้อความ: ใช้ 'เพิ่มข้อความ' แล้ววาง)")
+        if index is None:
+            index, pt, _ = self._target_point()
+        self.viewer.finish_inline()
         self._snapshot()
-        paste_image(self.doc[index], bytes(buf.data()), dst)
-        self.viewer.select_obj(index, dst)
-        self._changed(f"วางรูป หน้า {index + 1}", rebuild=False, pages=[index])
+        rects = []
+        if files:
+            for k, f in enumerate(files[:20]):
+                r = self._place_image_bytes(index, f.read_bytes(), pt + (k * 18, k * 18), name=f.name)
+                if r is not None:
+                    rects.append(r)
+        else:
+            from PySide6.QtCore import QBuffer, QIODevice
+            buf = QBuffer(); buf.open(QIODevice.WriteOnly)
+            img.save(buf, "PNG")
+            dpi = img.dotsPerMeterX() * 0.0254
+            r = self._place_image_bytes(index, bytes(buf.data()), pt, dpi if dpi >= 50 else 96)
+            if r is not None:
+                rects.append(r)
+        if not rects:
+            self.history.pop()
+            return
+        self._show_placed(index, rects, "วางรูป")
+
+    def insert_image_file(self, index=None, pt=None):
+        if not self.cur:
+            return
+        files, _ = QFileDialog.getOpenFileNames(self, "แทรกรูป", "", IMAGE_FILTER)
+        if not files:
+            return
+        if index is None:
+            index, pt, _ = self._target_point()
+        self.viewer.finish_inline()
+        self._snapshot()
+        rects = [r for k, f in enumerate(files[:20])
+                 if (r := self._place_image_bytes(index, Path(f).read_bytes(), pt + (k * 18, k * 18), name=Path(f).name))]
+        if not rects:
+            self.history.pop()
+            return
+        self._show_placed(index, rects, "แทรกรูป")
+
+    # ---------------------------------------------------------------- แผงขวา 'รูปภาพ'
+    def _img_sync(self) -> bool:
+        v = self.viewer
+        if self.mode != "edittext" or not self.cur or not v.sel_obj or v.inline_active():
+            return False
+        i = v.sel_obj[0]
+        ob = v.selected_obj(i)
+        if ob is None:
+            return False
+        if getattr(self, "img_panel", None) is None:
+            p = self.img_panel = ImagePanel()
+            p.geometry_changed.connect(self._img_geometry)
+            p.resample.connect(self._img_resample)
+            p.layer.connect(lambda front: self._img_do("objlayer", front))
+            p.replace_clicked.connect(lambda: self._img_do("objreplace", None))
+            p.delete_clicked.connect(lambda: self._img_do("objdelete", None))
+            p.insert_clicked.connect(lambda: self.insert_image_file())
+        page = self.doc[i]
+        self.img_panel.set_image(i, ob.rect, v.layer_of(i, ob), pixel_size(page, ob), effective_dpi(page, ob))
+        del page
+        self._set_inspector(self.img_panel)
+        return True
+
+    def _img_sel(self):
+        v = self.viewer
+        if not v.sel_obj:
+            return None, None
+        return v.sel_obj[0], v.selected_obj(v.sel_obj[0])
+
+    def _img_do(self, mode, arg):
+        i, ob = self._img_sel()
+        if ob is not None:
+            self._obj_action(mode, i, ob, arg)
+
+    def _img_geometry(self, x, y, w, h):
+        i, ob = self._img_sel()
+        if ob is None:
+            return
+        dst = pymupdf.Rect(x, y, x + w, y + h)
+        if max(abs(a - b) for a, b in zip(dst, ob.rect)) < 0.2:
+            return
+        self._obj_action("objmove", i, ob, dst)
+
+    def _img_resample(self, dpi):
+        i, ob = self._img_sel()
+        if ob is None:
+            return
+        page = self.doc[i]
+        cur = effective_dpi(page, ob)
+        if cur is not None and dpi >= cur * 0.95:
+            del page
+            return self.state_label.setText(f"[ไม่ได้ลด] รูปนี้ละเอียด ≈ {cur:.0f} dpi อยู่แล้ว — ลดได้อย่างเดียว เลือกค่าที่ต่ำกว่านี้")
+        old = len(self.doc.xref_stream_raw(ob.xref) or b"") if ob.xref else 0
+        rect = pymupdf.Rect(ob.rect)
+        self._snapshot()
+        try:
+            pg, n = resample_object(page, ob, dpi)
+        except Exception as ex:
+            pg, n, err = None, 0, ex
+        else:
+            err = "หาคำสั่งวาดรูปนี้ในหน้าไม่พบ"
+        del page
+        ok = pg is not None
+        del pg
+        if not ok:
+            self.history.pop()
+            return self.log(TAG_ERR, f"ปรับความละเอียดรูปไม่สำเร็จ หน้า {i + 1}: {err}")
+        kb = lambda b: f"{b / 1024:.0f} KB"
+        self._changed(f"ปรับความละเอียดรูป หน้า {i + 1} เป็น {dpi} dpi"
+                      + (f" ({kb(old)} → {kb(n)})" if old else f" ({kb(n)})"), rebuild=False, pages=[i])
+        self.viewer.select_obj(i, rect)
 
     @staticmethod
     def _line_quads(page, rect):
@@ -3365,7 +3528,9 @@ class MainWindow(QMainWindow):
         if mode in ("objcopy", "objsave"):
             return self._obj_export(mode, index, rect[0])
         if mode == "objpaste":
-            return self._obj_paste(index, rect[1])
+            return self.paste_image_clipboard(index, rect[1])
+        if mode == "objinsert":
+            return self.insert_image_file(index, rect[1])
         if mode in ("objmove", "objdelete", "objlayer", "objreplace"):  # ก่อนเปิดหน้า: MuPDF โหลดหน้าใหม่ไม่ได้ถ้ามีตัวอ้างอิงหน้าซ้อน
             return self._obj_action(mode, index, *rect)
         page = self.doc[index]
@@ -4091,6 +4256,7 @@ class MainWindow(QMainWindow):
             hint = QLabel("• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n"
                           "• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n"
                           "• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n"
+                          "• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n"
                           "• ซ่อนแผงนี้ได้ที่ มุมมอง → แผงคุณสมบัติด้านขวา")
             hint.setObjectName("sub"); hint.setWordWrap(True)
             for w in (t, f.sub, f.status, hint):
@@ -4114,6 +4280,8 @@ class MainWindow(QMainWindow):
         if self.mode != "edittext":
             if not self._tb_sync():
                 self._props_idle()
+            return
+        if self._img_sync():
             return
         from PySide6.QtWidgets import QDoubleSpinBox
         f = QFrame()

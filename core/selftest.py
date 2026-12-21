@@ -377,6 +377,18 @@ def run() -> int:
         fails += not ok
         lines.append(f"[{'PASS' if ok else 'FAIL'}] comment text box: rect={tuple(round(v) for v in trect)} "
                      f"style={tsty.size if tsty else None}pt bw={tsty.bw if tsty else None} dark px={tdark}")
+        # แทรกรูป + ลดความละเอียด (v0.6.40): ขนาดบนกระดาษคงเดิม, พิกเซลลดตาม dpi, รูปทึบ = JPEG
+        from .objects import effective_dpi, image_objects, paste_image, resample_object
+        idoc = pymupdf.open(); ipg = idoc.new_page(width=400, height=400)
+        grad = pymupdf.Pixmap(pymupdf.csRGB, 600, 300, bytes((x * 255 // 600) for _ in range(300) for x in range(600) for _c in range(3)), False)
+        ipg = paste_image(ipg, grad.tobytes("png"), pymupdf.Rect(50, 50, 194, 122))   # 600 px / 2 นิ้ว = 300 dpi
+        io = image_objects(ipg)[0]; d0 = effective_dpi(ipg, io)
+        ipg, nbytes = resample_object(ipg, io, 150)
+        io2 = image_objects(ipg)[0]; d1 = effective_dpi(ipg, io2)
+        iok = (abs(d0 - 300) < 2 and d1 is not None and abs(d1 - 150) < 3 and max(abs(a_ - b_) for a_, b_ in zip(io2.rect, io.rect)) < 1
+               and idoc.xref_get_key(io2.xref, "Filter")[1] == "/DCTDecode")
+        fails += not iok
+        lines.append(f"[{'PASS' if iok else 'FAIL'}] image insert + resample: {d0:.0f} -> {d1:.0f} dpi, {nbytes} bytes")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())

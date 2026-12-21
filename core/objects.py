@@ -366,3 +366,44 @@ def move_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect):
 def delete_object(page: pymupdf.Page, obj: ImgObj):
     """ลบรูป. คืนหน้าที่โหลดใหม่ หรือ None."""
     return _reload(page) if remove_images(page, obj.parts) else None
+
+
+# ------------------------------------------------------------------ ความละเอียดรูป
+def pixel_size(page: pymupdf.Page, obj: ImgObj) -> tuple[int, int] | None:
+    """ขนาดรูปจริง (พิกเซล) ของรูปเดี่ยว — รูปที่ประกอบจากหลายชิ้นคืน None."""
+    if not obj.xref:
+        return None
+    try:
+        doc = page.parent
+        w, h = doc.xref_get_key(obj.xref, "Width"), doc.xref_get_key(obj.xref, "Height")
+        return int(w[1]), int(h[1])
+    except Exception:
+        return None
+
+
+def effective_dpi(page: pymupdf.Page, obj: ImgObj) -> float | None:
+    """ความละเอียดที่เห็นจริงบนกระดาษ (จุดต่อนิ้ว) = พิกเซล ÷ ขนาดที่วาง."""
+    px = pixel_size(page, obj)
+    if not px or obj.rect.width <= 0:
+        return None
+    return px[0] / (obj.rect.width / 72)
+
+
+def encode_image(pix: pymupdf.Pixmap, quality: int = 88) -> bytes:
+    """ภาพถ่าย/ภาพทึบ = JPEG (ไฟล์เล็ก), มีส่วนโปร่งใส = PNG (เก็บความโปร่งใส)."""
+    if pix.alpha:
+        a = pix.samples[pix.n - 1::pix.n]
+        if min(a, default=255) < 250:
+            return pix.tobytes("png")
+        pix = pymupdf.Pixmap(pix, 0)   # ทึบทั้งรูป: ตัดช่องโปร่งใสทิ้ง
+    if pix.colorspace and pix.colorspace.n not in (1, 3):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    return pix.tobytes("jpeg", jpg_quality=quality)
+
+
+def resample_object(page: pymupdf.Page, obj: ImgObj, dpi: int):
+    """ลดความละเอียดรูปเหลือ dpi (ขนาดบนกระดาษเท่าเดิม, ชั้นเดิม). คืน (หน้าที่โหลดใหม่ | None, ขนาดไฟล์รูปใหม่ bytes)."""
+    pix = _render_parts(page, obj, dpi, alpha=True)
+    data = encode_image(pix)
+    pg, _ = place_object(page, obj, obj.rect, None, stream=data)
+    return pg, len(data)

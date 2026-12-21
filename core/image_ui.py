@@ -1,0 +1,111 @@
+"""แผงขวา 'รูปภาพ' (โหมดแก้ไข เมื่อเลือกรูป): ตำแหน่ง/ขนาดเป็น มม., ความละเอียด, ชั้น, แทนที่/ลบ/แทรกรูป."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QSizePolicy, QVBoxLayout)
+
+from .i18n import tr
+
+MM = 25.4 / 72          # pt -> มม.
+DPI_CHOICES = [(300, "300 dpi — พิมพ์คมชัด"), (200, "200 dpi — พิมพ์ทั่วไป"),
+               (150, "150 dpi — ดูบนจอชัด ไฟล์เล็ก"), (96, "96 dpi — ไฟล์เล็กสุด")]
+
+
+class ImagePanel(QFrame):
+    geometry_changed = Signal(float, float, float, float)   # x, y, w, h (pt)
+    resample = Signal(int)
+    layer = Signal(bool)            # True = ไว้หน้าข้อความ
+    replace_clicked = Signal()
+    insert_clicked = Signal()
+    delete_clicked = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self._keep = True
+        self._loading = False
+        self._ratio = 1.0
+        self.setObjectName("inspector"); self.setAttribute(Qt.WA_StyledBackground, True)
+        v = QVBoxLayout(self); v.setContentsMargins(16, 14, 16, 16); v.setSpacing(10)
+        t = QLabel("รูปภาพ"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f); v.addWidget(t)
+        self.sub = QLabel(""); self.sub.setObjectName("sub"); self.sub.setWordWrap(True); v.addWidget(self.sub)
+
+        def card(*rows):
+            c = QFrame(); c.setObjectName("card")
+            cl = QVBoxLayout(c); cl.setContentsMargins(12, 10, 12, 10); cl.setSpacing(8)
+            for r in rows:
+                (cl.addLayout if isinstance(r, (QGridLayout, QHBoxLayout)) else cl.addWidget)(r)
+            return c
+
+        def spin(prefix):
+            s = QDoubleSpinBox(); s.setDecimals(1); s.setRange(-2000, 2000); s.setSingleStep(1)
+            s.setPrefix(tr(prefix)); s.setSuffix(tr(" มม.")); s.setKeyboardTracking(False)
+            s.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            return s
+        self.sx, self.sy, self.sw, self.sh = spin("X "), spin("Y "), spin("กว้าง "), spin("สูง ")
+        self.sw.setMinimum(1); self.sh.setMinimum(1)
+        g = QGridLayout(); g.setSpacing(6)
+        g.addWidget(self.sx, 0, 0); g.addWidget(self.sy, 0, 1); g.addWidget(self.sw, 1, 0); g.addWidget(self.sh, 1, 1)
+        self.lock = QCheckBox("คงสัดส่วนรูป"); self.lock.setChecked(True)
+        pos_t = QLabel("ตำแหน่ง/ขนาด (วัดจากมุมซ้ายบนของหน้า)"); pos_t.setObjectName("sub"); pos_t.setWordWrap(True)
+        v.addWidget(card(pos_t, g, self.lock))
+
+        self.dpi_info = QLabel(""); self.dpi_info.setWordWrap(True)
+        self.dpi_box = QComboBox()
+        for d, name in DPI_CHOICES:
+            self.dpi_box.addItem(tr("ลดเหลือ") + " " + tr(name), d)
+        self.dpi_box.setCurrentIndex(2)
+        self.dpi_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); self.dpi_box.setMinimumContentsLength(8)
+        self.b_dpi = QPushButton("ใช้ความละเอียดนี้")
+        self.b_dpi.clicked.connect(lambda: self.resample.emit(self.dpi_box.currentData()))
+        v.addWidget(card(self.dpi_info, self.dpi_box, self.b_dpi))
+
+        self.b_front, self.b_back = QPushButton("ไว้หน้าข้อความ"), QPushButton("ไว้หลังข้อความ")
+        self.b_front.clicked.connect(lambda: self.layer.emit(True))
+        self.b_back.clicked.connect(lambda: self.layer.emit(False))
+        h = QHBoxLayout(); h.setSpacing(6); h.addWidget(self.b_front); h.addWidget(self.b_back)
+        self.b_replace, self.b_insert = QPushButton("แทนที่รูป…"), QPushButton("แทรกรูปใหม่…")
+        self.b_replace.clicked.connect(self.replace_clicked); self.b_insert.clicked.connect(self.insert_clicked)
+        h2 = QHBoxLayout(); h2.setSpacing(6); h2.addWidget(self.b_replace); h2.addWidget(self.b_insert)
+        v.addWidget(card(h, h2))
+
+        self.status = QLabel(""); self.status.setWordWrap(True); self.status.setStyleSheet("font-weight:bold;")
+        v.addWidget(self.status)
+        hint = QLabel("ลากรูป = ย้าย • ลากมุม = ย่อ-ขยาย (กด Shift = ไม่คงสัดส่วน) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • "
+                      "Ctrl+C / Ctrl+V = คัดลอก/วางรูป • Delete = ลบ")
+        hint.setObjectName("sub"); hint.setWordWrap(True); v.addWidget(hint)
+        v.addStretch(1)
+        self.b_del = QPushButton("ลบรูป"); self.b_del.clicked.connect(self.delete_clicked); v.addWidget(self.b_del)
+        for w in (self.b_front, self.b_back, self.b_replace, self.b_insert):
+            w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for s in (self.sx, self.sy, self.sw, self.sh):
+            s.valueChanged.connect(self._edited)
+
+    def set_image(self, page_no: int, rect, layer: str | None, px: tuple | None, dpi: float | None):
+        self._loading = True
+        self.sub.setText(tr(f"รูปที่เลือก หน้า {page_no + 1}"))
+        self.sx.setValue(rect.x0 * MM); self.sy.setValue(rect.y0 * MM)
+        self.sw.setValue(rect.width * MM); self.sh.setValue(rect.height * MM)
+        self._ratio = rect.height / rect.width if rect.width else 1.0
+        if px and dpi:
+            self.dpi_info.setText(tr(f"ความละเอียดตอนนี้ ≈ {dpi:.0f} dpi ({px[0]}×{px[1]} พิกเซล)"))
+        else:
+            self.dpi_info.setText(tr("ความละเอียดตอนนี้: — (รูปนี้ประกอบจากหลายชิ้น)"))
+        mark = lambda on, s: ("✓ " if on else "") + tr(s)   # ชั้นปัจจุบันมี ✓ (ไม่ใช้สีอย่างเดียว)
+        self.b_front.setText(mark(layer in ("front", None), "ไว้หน้าข้อความ"))
+        self.b_back.setText(mark(layer == "back", "ไว้หลังข้อความ"))
+        self.status.setText(tr("[เลือกอยู่] พิมพ์ตัวเลขแล้วกด Enter = ย้าย/ปรับขนาดทันที"))
+        self._loading = False
+
+    def _edited(self, *_):
+        if self._loading:
+            return
+        s = self.sender()
+        if self.lock.isChecked() and s in (self.sw, self.sh):   # คงสัดส่วน: แก้ด้านหนึ่ง อีกด้านตาม
+            self._loading = True
+            if s is self.sw:
+                self.sh.setValue(self.sw.value() * self._ratio)
+            else:
+                self.sw.setValue(self.sh.value() / self._ratio)
+            self._loading = False
+        self.geometry_changed.emit(self.sx.value() / MM, self.sy.value() / MM, self.sw.value() / MM, self.sh.value() / MM)
