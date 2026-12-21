@@ -67,7 +67,8 @@ ANN_TYPES = {"Highlight": "ไฮไลต์", "Underline": "ขีดเส้
              "Stamp": "ตรา", "FileAttachment": "ไฟล์แนบ", "Caret": "แทรกข้อความ", "Sound": "เสียง"}        # กรอบผลค้นหา: น้ำเงิน
 SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
 MODES = {
-    "pointer": "ชี้ — คลิกที่ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้/คอมเมนต์/โน้ต เพื่อเลือก แล้วกด Delete = ลบ (กล่องข้อความลากย้ายได้, คลิกขวา = เมนู)",
+    "pointer": "ชี้ (เครื่องมือหลัก) — ชี้ที่ตัวอักษร = เคอร์เซอร์ I ลากคลุมเพื่อเลือกข้อความ • ลากจากที่ว่าง = เลือกพื้นที่ "
+               "(Ctrl+ลาก = เลือกพื้นที่ทับข้อความ) • ดับเบิลคลิก = เลือกคำ • คลิกคอมเมนต์/กล่องข้อความ = เลือก/ลากย้าย, Delete = ลบ",
     "area": "เลือกพื้นที่ — ลากกรอบคลุมส่วนที่ต้องการ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก)",
     "select": "เลือกข้อความ — ลากคลุมข้อความ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก, ดับเบิลคลิก = เลือกคำ)",
     "edittext": "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) ลากขอบกรอบข้อความ = ย้าย | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
@@ -203,7 +204,7 @@ class PageWidget(QLabel):
             self.viewer.pan_start(e.globalPosition(), self); e.accept(); return
         if self.viewer.finish_inline():  # คลิกที่อื่นระหว่างแก้ข้อความ = ตกลง
             return
-        if e.button() == Qt.LeftButton and mode in ("select", "area"):
+        if e.button() == Qt.LeftButton and mode in ("select", "area", "pointer"):
             pt = self.to_pdf(e.position().toPoint())
             if self.viewer.widget_at(self.index, pt) is not None:
                 self.viewer.request_action.emit("form", self.index, pymupdf.Rect(pt, pt))
@@ -221,6 +222,12 @@ class PageWidget(QLabel):
             if it is not None:
                 self.viewer.clear_sel()
                 self.viewer.select_ann(self.index, it.xref)
+                if mode == "pointer" and not it.movable:   # ไฮไลต์/ขีดฆ่าทับข้อความ: คลิก = เลือกคอมเมนต์, ลาก = เลือกข้อความใต้
+                    ptx = self.viewer.ptext(self.index)
+                    pt = self.to_pdf(e.position().toPoint())
+                    if on_text(ptx, pt, 3):
+                        self.text_anchor = caret_at(ptx, pt)
+                    return
                 if it.movable:
                     r = self.disp_rect(it.box)
                     self.ann_drag = {"item": it, "start": e.position(), "orig": r, "cur": QRectF(r),
@@ -230,13 +237,13 @@ class PageWidget(QLabel):
                                      "cur": self.disp_rect(it.box), "pix": None}
                 return
             self.viewer.select_ann(None)
-            if mode == "pointer":
-                return
-        if mode in ("select", "area") or mode in TEXT_MARK_MODES:
+        if mode in ("select", "area", "pointer") or mode in TEXT_MARK_MODES:
             self.viewer.clear_sel()
             pt = self.to_pdf(e.position().toPoint())
             ptx = self.viewer.ptext(self.index)
-            if mode == "select" or (mode in TEXT_MARK_MODES and on_text(ptx, pt, 4)):
+            force_area = bool(e.modifiers() & Qt.ControlModifier)   # ชี้ + Ctrl ลาก = กรอบพื้นที่แม้เริ่มบนตัวอักษร
+            if mode == "select" or (mode in TEXT_MARK_MODES and on_text(ptx, pt, 4)) \
+                    or (mode == "pointer" and not force_area and on_text(ptx, pt, 3)):
                 self.text_anchor = caret_at(ptx, pt)
                 if self.text_anchor is not None:
                     return
@@ -325,13 +332,21 @@ class PageWidget(QLabel):
             if it is not None:
                 self.setCursor(Qt.SizeAllCursor if it.movable else Qt.PointingHandCursor)
                 return
-            if mode == "pointer":
-                self.setCursor(Qt.ArrowCursor)
+            if mode == "pointer":   # ชี้อัจฉริยะ: ตัวอักษร = I, ช่องฟอร์ม = มือ, ที่ว่าง = ลูกศร (ลากได้กรอบพื้นที่)
+                if self.viewer.widget_at(self.index, pt) is not None:
+                    self.setCursor(Qt.PointingHandCursor)
+                elif not (e.modifiers() & Qt.ControlModifier) and on_text(self.viewer.ptext(self.index), pt, 3):
+                    self.setCursor(Qt.IBeamCursor)
+                else:
+                    self.setCursor(Qt.ArrowCursor)
                 return
         if self.text_anchor is not None:
             b = caret_at(self.viewer.ptext(self.index), pt)
             if b is not None:
-                self.viewer.set_sel(self.index, range_sel(self.viewer.ptext(self.index), self.text_anchor, b))
+                rs = range_sel(self.viewer.ptext(self.index), self.text_anchor, b)
+                if rs and self.viewer.sel_ann and self.viewer.sel_ann[0] == self.index:
+                    self.viewer.select_ann(None)    # เริ่มลากเลือกข้อความจากบนไฮไลต์ = เลิกเลือกไฮไลต์
+                self.viewer.set_sel(self.index, rs)
             return
         if mode in ("select", "area") or mode in TEXT_MARK_MODES:
             if self.drag_start is None:
@@ -445,7 +460,7 @@ class PageWidget(QLabel):
             if len(path) > 1:
                 self.viewer.request_action.emit(mode, self.index, [self.to_pdf(q) for q in path])
             return
-        if mode == "area":
+        if mode in ("area", "pointer"):
             if r and r.width() > 4 and r.height() > 4:
                 area = self.to_pdf_rect(r)
                 self.viewer.set_sel(self.index, area_sel(self.viewer.ptext(self.index), area), area)
@@ -559,8 +574,6 @@ class PageWidget(QLabel):
                 if it.kind in ("FreeText", "Text"):
                     self.viewer.request_action.emit("annotedit", self.index, (it, None, None))
                 return
-            if self.viewer.mode == "pointer":
-                return
             idx = word_sel(self.viewer.ptext(self.index), self.to_pdf(e.position().toPoint()))
             self.text_anchor = None
             if idx:
@@ -602,7 +615,7 @@ class PageWidget(QLabel):
                 m.addAction("วางรูป (Ctrl+V)", lambda: self.viewer.request_action.emit("objpaste", self.index, (None, pt)))
             else:
                 m.addAction("วาง (คลิปบอร์ดไม่มีกล่องข้อความ/รูป)").setEnabled(False)
-            if self.viewer.mode in ("pointer", "comment"):
+            if self.viewer.mode == "comment":
                 m.exec(e.globalPos())
                 return
             m.addSeparator()
@@ -833,7 +846,7 @@ class PageWidget(QLabel):
                 p.setPen(QPen(QColor(0, 0, 0), 1, Qt.DashLine)); p.setBrush(Qt.NoBrush); p.drawRect(r)
             for rr in self.viewer.sel_rects():
                 p.fillRect(self.disp_rect(rr), QColor(0, 110, 255, 80))
-        if self.viewer.mode in ("select", "area"):  # ช่องฟอร์ม: กรอบน้ำเงินเส้นประ
+        if self.viewer.mode in ("select", "area", "pointer"):  # ช่องฟอร์ม: กรอบน้ำเงินเส้นประ
             fields = self.viewer.widgets_on(self.index)
             if fields:
                 p.setPen(QPen(HIT_PEN, 1, Qt.DashLine))
@@ -853,7 +866,7 @@ class PageWidget(QLabel):
                     p.drawPolyline(self.drag_path)
                 else:
                     p.drawRect(self.drag_rect)
-            elif mode == "area":
+            elif mode in ("area", "pointer"):
                 p.fillRect(self.drag_rect, QColor(0, 0, 0, 45))
                 p.setPen(QPen(SEL_PEN, 1, Qt.DashLine))
                 p.drawRect(self.drag_rect)
@@ -1026,7 +1039,7 @@ class DocViewer(QScrollArea):
         self.doc: pymupdf.Document | None = None
         self.zoom = 1.0
         self.fit_width = True
-        self.mode = "area"
+        self.mode = "pointer"
         self.hits: list = []
         self.ocr_review: dict = {}   # หน้า -> [Rect] คำที่ OCR ไม่มั่นใจ (ขึ้นป้าย [ตรวจ] ในโหมดแก้ไข)
         self.hover = None
@@ -1929,7 +1942,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(chrome.qss())
         self.setAcceptDrops(True)
         self.stamp_path: Path | None = None
-        self.mode = "area"
+        self.mode = "pointer"           # เครื่องมือหลัก: ชี้ = เลือกข้อความ/พื้นที่/คอมเมนต์ได้ในตัวเดียว
 
         self.home = DocViewer()            # หน้าว่าง (ตอนไม่มีไฟล์เปิดอยู่)
         self.home_thumbs = ThumbList()
@@ -2232,7 +2245,7 @@ class MainWindow(QMainWindow):
             a = self._act(label, lambda _=False, k=key: self.set_mode(k), sc, glyph, MODES[key], checkable=True)
             self.mode_group.addAction(a)
             self.mode_actions[key] = a
-        self.mode_actions["area"].setChecked(True)
+        self.mode_actions["pointer"].setChecked(True)
 
         self.doc_actions = [self.a_print, self.a_stamp, self.a_security, self.a_watermark, self.a_hf,
                             self.a_clearform, self.a_save, self.a_saveas, self.a_close, self.a_merge, self.a_insert,
@@ -2706,7 +2719,7 @@ class MainWindow(QMainWindow):
             for a in self.mode_actions.values():
                 a.setChecked(False)
             self.mode_group.setExclusive(True)
-        if key not in ("select", "area"):
+        if key not in ("select", "area", "pointer"):
             self.viewer.clear_sel()
         if key not in ("select", "area", "pointer"):
             self.viewer.select_ann(None)
@@ -2769,8 +2782,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._auto_ocr)    # เลื่อนไปหน้าอื่นระหว่างรอ: ทำหน้าปัจจุบันต่อ
 
     def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape and self.viewer.mode not in ("select", "area"):
-            self.set_mode("area"); return
+        if e.key() == Qt.Key_Escape and self.viewer.mode not in ("select", "area", "pointer"):
+            self.set_mode("pointer"); return
         super().keyPressEvent(e)
 
     def _obj_action(self, mode, index, obj, arg):

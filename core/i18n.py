@@ -41,6 +41,10 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.46: เครื่องมือชี้อัจฉริยะ
+    "ชี้ (เครื่องมือหลัก) — ชี้ที่ตัวอักษร = เคอร์เซอร์ I ลากคลุมเพื่อเลือกข้อความ • ลากจากที่ว่าง = เลือกพื้นที่ (Ctrl+ลาก = เลือกพื้นที่ทับข้อความ) • ดับเบิลคลิก = เลือกคำ • คลิกคอมเมนต์/กล่องข้อความ = เลือก/ลากย้าย, Delete = ลบ":
+        "Pointer (main tool) — over text = I-beam, drag to select text • drag from an empty spot = select area "
+        "(Ctrl+drag = area even over text) • double-click = select word • click a comment/text box = select/drag to move, Delete = delete",
     # v0.6.45: พับแผงขวาเข้าขอบ
     "พับเข้าขอบ ▸": "Collapse ▸", "พับแผงคุณสมบัติเข้าขอบ": "Collapse properties panel to edge",
     "พับแผงคุณสมบัติเข้าขอบขวา / กางออก": "Collapse / expand the properties panel",
