@@ -412,13 +412,21 @@ def run() -> int:
         aps = paragraphs_on_page(adoc[0])
         aone = [pa_ for pa_ in aps if "Freight" in pa_.text]
         aok = len(aus) == 2 and all(abs(u_ - 3 * TBX.TAB) < 2.0 for u_ in aus) and len(aone) == 1 and "USD 1" in aone[0].text
+        adiag = ""
         if aok:
+            l0 = aone[0].lines[0]
+            fch = next((c_ for b_ in apg.get_text("rawdict")["blocks"] for l_ in b_.get("lines", []) for s_ in l_["spans"]
+                        for c_ in s_["chars"] if c_["c"] == "F"), None)
+            adiag = (f" | line0 size={l0.size:.2f} origin={tuple(round(v_, 1) for v_ in l0.origin)} "
+                     f"spans={[tuple(round(v_, 1) for v_ in r_) for r_ in l0.span_bboxes]} "
+                     f"F bbox={fch and tuple(round(v_, 1) for v_ in fch['bbox'])}")
             delete_paragraph(adoc, aone[0])
             left = adoc[0].get_text()
-            aok = "Freight" not in left and "keep me" in left
+            aok = "Freight" not in left and "USD" not in left and "keep me" in left
+            adiag += f" | left={left!r}"
         fails += not aok
         lines.append(f"[{'PASS' if aok else 'FAIL'}] add text to page: {ast.font_name}, USD at {[round(u_, 1) for u_ in aus]} pt, "
-                     f"one box={len(aone) == 1}, delete box ok={aok}")
+                     f"one box={len(aone) == 1}, delete box ok={aok}" + ("" if aok else adiag))
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())
