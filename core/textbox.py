@@ -112,24 +112,30 @@ def _settings_file() -> Path:
     return _settings_path()
 
 
-def load_default() -> TBStyle:
+def plain(st: TBStyle) -> TBStyle:
+    """รูปแบบ 'เพิ่มข้อความ': ไม่มีเส้นกรอบ ไม่มีพื้น (ตัวอักษรล้วน)."""
+    return replace(st, border=None, bw=0.0, fill=None)
+
+
+def load_default(key: str = "textbox") -> TBStyle:
     try:
-        d = json.loads(_settings_file().read_text(encoding="utf-8")).get("textbox")
+        d = json.loads(_settings_file().read_text(encoding="utf-8")).get(key)
         if d:
             st = TBStyle.from_json(json.dumps(d))
             if st.font_path and Path(st.font_path).exists():
-                return st
+                return plain(st) if key == "addtext" else st
     except Exception:
         pass
     name, path = default_font()
-    return TBStyle(font_name=name, font_path=path)
+    st = TBStyle(font_name=name, font_path=path)
+    return plain(st) if key == "addtext" else st
 
 
-def save_default(st: TBStyle) -> None:
+def save_default(st: TBStyle, key: str = "textbox") -> None:
     try:
         p = _settings_file()
         d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-        d["textbox"] = asdict(st)
+        d[key] = asdict(st)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     except Exception:
@@ -312,6 +318,59 @@ def restyle(page, xref: int, st: TBStyle | None = None, text: str | None = None,
     r = pymupdf.Rect(rect) if rect is not None else pymupdf.Rect(a.rect)
     page.delete_annot(a)
     return add_textbox(page, r, txt, st, title=title, min_h=mh).xref
+
+
+def expand_tabs(text: str, st: TBStyle) -> str:
+    """แท็บ -> ช่องว่างกว้างรวมเท่าระยะถึงจุดหยุดแท็บ (คลาดไม่เกินราว ½ pt).
+    ใช้กับ 'เพิ่มข้อความ' ที่เขียนลงหน้า: ทั้งบรรทัดเป็นข้อความชุดเดียว -> โหมดแก้ไขเห็นเป็นกล่องเดียว ย้าย/ลบได้ทั้งบรรทัด
+    (ถ้าวาดทีละช่วงเหมือนกล่องคอมเมนต์ จะกลายเป็นหลายกล่องแยกกัน)."""
+    if "\t" not in text:
+        return text
+    font = pymupdf.Font(fontfile=st.usable_font())
+    units = [(" ", font.text_length(" ", fontsize=st.size))]
+    for c in "\u2007\u2002\u2004\u2005\u2006\u2009\u200a":   # figure/en/⅓/¼/⅙ em/thin/hair space (เฉพาะที่ฟอนต์มี)
+        if font.has_glyph(ord(c)):
+            units.append((c, font.text_length(c, fontsize=st.size)))
+    units = [u for u in units if u[1] > 0.1]
+
+    def fill(gap):
+        best = ("", gap)
+        big = max(units, key=lambda u: u[1])
+        for a_c, a_w in units:
+            for b_c, b_w in units:
+                for n in range(int(gap / a_w) + 2):
+                    rest = gap - n * a_w
+                    m = max(0, round(rest / b_w)) if b_w else 0
+                    err = abs(rest - m * b_w)
+                    if err < abs(best[1]) - 1e-6:
+                        best = (a_c * n + b_c * m, err)
+        return best[0] if best[0] or gap < min(u[1] for u in units) / 2 else big[0]
+    out = []
+    for ln in text.split("\n"):
+        if "\t" not in ln:
+            out.append(ln); continue
+        x, acc = 0.0, ""
+        for i, seg in enumerate(ln.split("\t")):
+            if i:
+                stop = (int((x + 0.01) // TAB) + 1) * TAB
+                acc += fill(stop - x)
+                x = stop          # นับจากจุดหยุดที่ตั้งใจ (ไม่สะสมเศษที่คลาด)
+            acc += seg
+            x += font.text_length(seg, fontsize=st.size)
+        out.append(acc)
+    return "\n".join(out)
+
+
+def add_page_text(page, rect: pymupdf.Rect, text: str, st: TBStyle, wrap: bool) -> pymupdf.Rect:
+    """'เพิ่มข้อความ': เขียนข้อความลงเนื้อหาหน้า (ไม่ใช่คอมเมนต์) ตำแหน่ง/ระยะแท็บตรงกับกล่องพิมพ์บนจอ.
+    wrap=False = ไม่ตัดบรรทัด (กล่องพิมพ์กว้างตามข้อความ) -> เผื่อความกว้างให้ MuPDF ไม่ตัดบรรทัดเพราะวัดต่างกันนิดหน่อย.
+    คืนกรอบที่ใช้จริง."""
+    st = plain(st)
+    pad = inner(st)
+    r = pymupdf.Rect(rect)
+    x1 = r.x1 - pad if wrap else max(r.x1 - pad, min(page.rect.x1, r.x1 + r.width * 0.5 + 20))
+    used = _flow(page, r.x0 + pad, r.y0 + pad, x1, expand_tabs(text, st), st)
+    return pymupdf.Rect(r.x0, r.y0, r.x1, r.y0 + used + 2 * pad)
 
 
 def with_changes(st: TBStyle, **kw) -> TBStyle:

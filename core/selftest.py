@@ -399,6 +399,26 @@ def run() -> int:
         kok = len(kws) == 2 and all(abs((w_[0] - kx0) - n * TBX.TAB) < 1.5 for w_, n in zip(kws, (3, 3)))
         fails += not kok
         lines.append(f"[{'PASS' if kok else 'FAIL'}] text box tab stops: USD at {[round(w_[0] - kx0, 1) for w_ in kws]} pt (want {3 * TBX.TAB:g})")
+        # เพิ่มข้อความลงหน้า (v0.6.49): แท็บตรงจุดหยุด, ทั้งบรรทัดเป็นกล่องเดียว (โหมดแก้ไขย้าย/ลบได้ทั้งบรรทัด), ลบกล่องได้
+        from .textedit import paragraphs_on_page
+        from .textmove import delete_paragraph
+        adoc = pymupdf.open(); apg = adoc.new_page()
+        ast = TBX.with_changes(TBX.load_default("addtext"), size=12)
+        TBX.add_page_text(apg, pymupdf.Rect(60, 60, 300, 80), "Freight\t\tUSD 1\nInsurance\t\tUSD 2", ast, wrap=False)
+        apg.insert_text((60, 300), "keep me", fontsize=12)
+        ax0 = 60 + TBX.inner(ast)
+        aus = [c_["origin"][0] - ax0 for b_ in apg.get_text("rawdict")["blocks"] for l_ in b_.get("lines", [])
+               for s_ in l_["spans"] for c_ in s_["chars"] if c_["c"] == "U"]
+        aps = paragraphs_on_page(adoc[0])
+        aone = [pa_ for pa_ in aps if "Freight" in pa_.text]
+        aok = len(aus) == 2 and all(abs(u_ - 3 * TBX.TAB) < 2.0 for u_ in aus) and len(aone) == 1 and "USD 1" in aone[0].text
+        if aok:
+            delete_paragraph(adoc, aone[0])
+            left = adoc[0].get_text()
+            aok = "Freight" not in left and "keep me" in left
+        fails += not aok
+        lines.append(f"[{'PASS' if aok else 'FAIL'}] add text to page: {ast.font_name}, USD at {[round(u_, 1) for u_ in aus]} pt, "
+                     f"one box={len(aone) == 1}, delete box ok={aok}")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())

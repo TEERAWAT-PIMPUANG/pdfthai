@@ -6,6 +6,8 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
                                QVBoxLayout)
 
+import pymupdf
+
 from . import textbox as T
 from .i18n import tr
 
@@ -20,6 +22,10 @@ def qt_family(path: str) -> str:
     return _FAM[path]
 
 
+def pymupdf_rect(r):
+    return pymupdf.Rect(r)
+
+
 def _css_rgb(c) -> str:
     return "transparent" if c is None else QColor.fromRgbF(*c).name()
 
@@ -30,9 +36,12 @@ class TextBoxEditor(QTextEdit):
     done = Signal(str)
     cancelled = Signal()
 
-    def __init__(self, pw, rect_pt, st: T.TBStyle, text: str = ""):
+    def __init__(self, pw, rect_pt, st: T.TBStyle, text: str = "", kind: str = "comment", autowidth: bool = False):
         super().__init__(pw)
-        self.pw, self.rect_pt, self.st = pw, rect_pt, st
+        self.pw, self.rect_pt, self.st = pw, pymupdf_rect(rect_pt), st
+        self.kind = kind          # "comment" = กล่องคอมเมนต์ | "text" = เพิ่มข้อความลงหน้า (เนื้อหา PDF จริง)
+        self.autowidth = autowidth   # กว้างขึ้นเองตามข้อความ (ไม่ตัดบรรทัดจนชนขอบกระดาษ) แบบ Acrobat 'Add Text'
+        self.capped = False          # กว้างจนชนขอบขวาของหน้า -> เริ่มตัดบรรทัด
         self.closed = False
         self.xref = None          # แก้กล่องเดิม = xref ของกล่องนั้น
         self.setAcceptRichText(False)
@@ -64,8 +73,18 @@ class TextBoxEditor(QTextEdit):
 
     def _fit(self):
         z = self.pw.viewer.zoom
-        r = self.pw.disp_rect(self.rect_pt)
         bw = max(1, round(self.st.bw * z)) if T.has_border(self.st) else 1
+        if self.autowidth:
+            r = self.pw.disp_rect(self.rect_pt)
+            self.document().setTextWidth(-1)
+            nat = self.document().size().width()
+            ph = self.fontMetrics().horizontalAdvance(self.placeholderText()) + 2 * T.PAD * z
+            room = self.pw.width() - r.x() - 2
+            want = max(nat, ph if not self.toPlainText() else 0, 24 * z) + 2 * bw + 3
+            self.capped = want > room
+            w = max(10.0, min(want, room))
+            self.rect_pt.x1 = self.rect_pt.x0 + w / z
+        r = self.pw.disp_rect(self.rect_pt)
         self.document().setTextWidth(max(10.0, r.width() - 2 * bw))
         h = max(self.document().size().height(), self.fontMetrics().lineSpacing() + 2 * T.PAD * z) + 2 * bw
         self.setGeometry(round(r.x()), round(r.y()), round(r.width()), int(h + 1))
@@ -131,7 +150,7 @@ class TextBoxPanel(QFrame):
         self._keep = False
         self.setObjectName("inspector"); self.setAttribute(Qt.WA_StyledBackground, True)
         v = QVBoxLayout(self); v.setContentsMargins(16, 14, 16, 16); v.setSpacing(12)
-        t = QLabel("กล่องข้อความ"); t.setObjectName("inspTitle")
+        t = QLabel("กล่องข้อความ"); t.setObjectName("inspTitle"); self.title = t
         f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f); v.addWidget(t)
         self.sub = QLabel(""); self.sub.setObjectName("sub"); self.sub.setWordWrap(True); v.addWidget(self.sub)
 
@@ -162,12 +181,19 @@ class TextBoxPanel(QFrame):
                 cl.addWidget(w)
             return c
         v.addWidget(card(self.font_box, self.size_box, self.color_box))
-        v.addWidget(card(self.width_box, self.border_box, self.fill_box))
+        self.card2 = card(self.width_box, self.border_box, self.fill_box)
+        v.addWidget(self.card2)
         self.status = QLabel(""); self.status.setWordWrap(True); self.status.setStyleSheet("font-weight:bold;")
         v.addWidget(self.status)
         hint = QLabel("คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยายกล่อง • "
                       "คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย")
         hint.setObjectName("sub"); hint.setWordWrap(True); v.addWidget(hint)
+        self.hint = hint
+        self.kind = "comment"
+        self._hints = {"comment": hint.text(), "text": (
+            "คลิกตรงไหนก็ได้บนหน้า แล้วพิมพ์ได้เลย (ลากกรอบ = กำหนดความกว้าง) • ระหว่างพิมพ์: คลุมดำ / Space / Tab / "
+            "เปลี่ยนฟอนต์-ขนาด-สี ได้ • คลิกที่อื่น = เสร็จ (ข้อความกลายเป็นเนื้อหาในหน้า) • "
+            "ย้าย/ลบทีหลัง: เครื่องมือ 'แก้ไข' → ลากขอบกรอบ = ย้าย, ชี้ขอบกรอบ + Delete = ลบ")}
         v.addStretch(1)
         self.b_del = QPushButton("ลบกล่องนี้"); self.b_del.clicked.connect(self.delete_clicked)
         v.addWidget(self.b_del)
@@ -211,6 +237,17 @@ class TextBoxPanel(QFrame):
         self._pick(self.border_box, st.border)
         self._pick(self.fill_box, st.fill)
         self._loading = False
+
+    def set_kind(self, kind: str):
+        """comment = กล่องคอมเมนต์ (มีเส้นกรอบ/พื้น) | text = เพิ่มข้อความลงหน้า (แค่ฟอนต์/ขนาด/สี)."""
+        if kind == self.kind:
+            return
+        self.kind = kind
+        txt = kind == "text"
+        self.title.setText(tr("เพิ่มข้อความ") if txt else tr("กล่องข้อความ"))
+        self.card2.setVisible(not txt)
+        self.hint.setText(tr(self._hints[kind]))
+        self.b_del.setText(tr("ทิ้งข้อความนี้") if txt else tr("ลบกล่องนี้"))
 
     def set_state(self, sub: str, status: str, can_delete: bool):
         self.sub.setText(sub); self.status.setText(status); self.b_del.setEnabled(can_delete)

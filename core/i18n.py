@@ -74,6 +74,32 @@ EN: dict[str, str] = {
     "[แยกหน้าต่าง] {} เปิดในหน้าต่างใหม่แล้ว": "[New window] {} is now in a new window",
     "[แยกไม่ได้] ต้องเปิดไว้มากกว่า 1 ไฟล์ จึงจะแยกไฟล์ไปอีกหน้าต่างได้": "[Cannot split] Open more than 1 file to move one to another window",
     "ย้ายมาจากหน้าต่างอื่น: {}": "Moved here from another window: {}",
+    # v0.6.49: เพิ่มข้อความพิมพ์บนหน้าได้เลย / ลบกล่องข้อความด้วย Delete ในโหมดแก้ไข
+    "เพิ่มข้อความ — คลิกตรงไหนก็ได้แล้วพิมพ์เลย (ลากกรอบ = กำหนดความกว้าง) • คลิกที่อื่น = เสร็จ • ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
+        "Add text — click anywhere and type (drag = set width) • click elsewhere = done • move/delete later: Edit tool → drag the frame edge / Delete",
+    "[พร้อม] คลิกตรงไหนก็ได้บนหน้า แล้วพิมพ์ได้เลย": "[Ready] Click anywhere on the page and start typing",
+    "[พิมพ์อยู่] คลุมดำ/Space/Tab/ฟอนต์/ขนาด ปรับได้ — คลิกที่อื่น / Esc = เสร็จ":
+        "[Typing] Select / Space / Tab / font / size all work — click elsewhere / Esc = done",
+    "[พิมพ์อยู่] พิมพ์ได้เลย — คลุมดำ / Space / Tab / ฟอนต์-ขนาด ที่แผงขวา • คลิกที่อื่น / Esc = เสร็จ":
+        "[Typing] Type now — select / Space / Tab / font & size in the right panel • click elsewhere / Esc = done",
+    "[เลือกกล่อง] \"{}\" — Delete = ลบ • ลากขอบ = ย้าย • คลิกข้างใน = แก้ข้อความ • Esc = เลิกเลือก":
+        "[Box selected] \"{}\" — Delete = delete • drag edge = move • click inside = edit text • Esc = deselect",
+    "[เลือกอยู่] Delete = ลบ • ลากขอบ = ย้าย": "[Selected] Delete = delete • drag edge = move",
+    "ลากขอบ = ย้าย • Delete = ลบกล่องนี้ • คลิกขอบ = เลือก": "Drag edge = move • Delete = delete this box • click edge = select",
+    "ค่าสำหรับข้อความถัดไป": "Settings for the next text", "ทิ้งข้อความนี้": "Discard this text",
+    "คลิกตรงไหนก็ได้บนหน้า แล้วพิมพ์ได้เลย (ลากกรอบ = กำหนดความกว้าง) • ระหว่างพิมพ์: คลุมดำ / Space / Tab / "
+    "เปลี่ยนฟอนต์-ขนาด-สี ได้ • คลิกที่อื่น = เสร็จ (ข้อความกลายเป็นเนื้อหาในหน้า) • "
+    "ย้าย/ลบทีหลัง: เครื่องมือ 'แก้ไข' → ลากขอบกรอบ = ย้าย, ชี้ขอบกรอบ + Delete = ลบ":
+        "Click anywhere on the page and type (drag = set width) • while typing: select / Space / Tab / change font, size, colour • "
+        "click elsewhere = done (the text becomes page content) • move/delete later: 'Edit' tool → drag the frame edge = move, point at the edge + Delete = delete",
+    "ลบข้อความ หน้า {}: \"{}\" (Ctrl+Z = คืน)": "Deleted text, page {}: \"{}\" (Ctrl+Z = undo)",
+    "ลบข้อความจากภาพสแกน หน้า {}: \"{}\" (Ctrl+Z = คืน)": "Deleted scanned text, page {}: \"{}\" (Ctrl+Z = undo)",
+    "ลบข้อความไม่สำเร็จ หน้า {}: {}": "Could not delete text, page {}: {}",
+    "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนเพิ่มข้อความ": "This page is rotated — rotate it back to 0° before adding text",
+    "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนลบข้อความ": "This page is rotated — rotate it back to 0° before deleting text",
+    "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
+        "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
+    "เพิ่มข้อความไม่สำเร็จ: {}": "Could not add text: {}", "ไม่ได้เพิ่มข้อความ (ว่าง)": "No text added (empty)",
     # v0.6.48: การ์ด "อ่าน OCR" (spinner + %)
     "อ่าน OCR": "Reading OCR",
     "หน้า {} เป็นภาพสแกน — กำลังอ่านข้อความ ({})": "Page {} is a scanned image — reading text ({})",

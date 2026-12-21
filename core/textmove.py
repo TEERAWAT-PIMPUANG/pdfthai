@@ -80,3 +80,24 @@ def _move_scan(page, para: Paragraph, dx: float, dy: float) -> str:
         page.insert_text(origin, ln.text, fontname="ocrth", fontsize=size, render_mode=3,
                          morph=(origin, pymupdf.Matrix(b.width / natural, 1)))
     return "ข้อความจากภาพสแกน"
+
+
+def delete_paragraph(doc: pymupdf.Document, para: Paragraph) -> str:
+    """ลบกลุ่มข้อความทั้งกล่อง (โหมดแก้ไข: ชี้ขอบกรอบ/เลือกกล่อง แล้วกด Delete) — ที่เดิมเป็นพื้นว่าง."""
+    page = doc[para.page_no]
+    if page.rotation:
+        raise ValueError("หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนลบข้อความ")
+    if any(l.ocr for l in para.lines):     # ข้อความจากภาพสแกน: ทาสีพื้นกระดาษทับหมึก + ลบข้อความล่องหน
+        from . import scanstyle
+        boxes = []
+        for ln in para.lines:
+            st = scanstyle.sample(page, ln.bbox)
+            ink = (st.ink | ln.bbox) if st else pymupdf.Rect(ln.bbox)
+            pad = max(0.8, ink.height * 0.15)
+            boxes.append(((ink + (-pad, -pad, pad, pad)) & page.rect, st.bg if st else (1, 1, 1)))
+        _erase(page, para.lines)
+        for r, bg in boxes:
+            page.draw_rect(r, color=None, fill=bg, overlay=True)
+        return "ข้อความจากภาพสแกน"
+    _erase(page, para.lines)
+    return "ข้อความ"
