@@ -453,8 +453,8 @@ EN: dict[str, str] = {
     "ไม่มีพื้น (โปร่งใส)": "None (transparent)", "เหลืองอ่อน": "Light yellow", "ฟ้าอ่อน": "Light blue", "เขียวอ่อน": "Light green",
     "ชมพูอ่อน": "Light pink", "เทาอ่อน": "Light grey", "เหลืองเข้ม": "Dark yellow", "น้ำเงิน": "Navy", "ฟ้า": "Blue",
     "ลบกล่องนี้": "Delete this box",
-    "คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย":
-        "Click on the page = new box (drag = set width) • drag a box = move • click a box = edit text • Delete = delete the selected box • settings carry over to the next box",
+    "คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยายกล่อง • คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย":
+        "Click on the page = new box (drag = set width) • drag a box = move • drag a corner/edge handle = resize • click a box = edit text • Delete = delete the selected box • settings carry over to the next box",
     "กำลังพิมพ์ หน้า {}": "Typing, page {}", "กล่องที่เลือก หน้า {}": "Selected box, page {}", "ค่าสำหรับกล่องถัดไป": "Settings for the next box",
     "[พิมพ์อยู่] คลิกที่อื่น / Esc / Ctrl+Enter = เสร็จ": "[Typing] Click elsewhere / Esc / Ctrl+Enter = done",
     "[เลือกอยู่] เปลี่ยนค่าแล้วมีผลกับกล่องนี้ทันที": "[Selected] Changes apply to this box immediately",
@@ -464,6 +464,20 @@ EN: dict[str, str] = {
     "ไม่ได้สร้างกล่องข้อความ (กล่องว่าง)": "No text box created (empty)", "ไม่มีการเปลี่ยนแปลง": "No changes",
     "กล่องข้อความ หน้า {}: \"{}\"": "Text box, page {}: \"{}\"", "แก้กล่องข้อความ หน้า {}: \"{}\"": "Edited text box, page {}: \"{}\"",
     "ลากเพื่อย้าย • คลิก = แก้ข้อความ • Delete = ลบ": "Drag to move • click = edit text • Delete = delete",
+    # ---- v0.6.38: ย่อ-ขยายกล่อง, แผงขวาค้าง, กรอบตอนแก้ข้อความ
+    "ลากเพื่อย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยาย • คลิก = แก้ข้อความ • Delete = ลบ":
+        "Drag to move • drag a corner/edge handle = resize • click = edit text • Delete = delete",
+    "ลากเพื่อย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยาย • ดับเบิลคลิก = แก้ข้อความ • Delete = ลบ":
+        "Drag to move • drag a corner/edge handle = resize • double-click = edit text • Delete = delete",
+    "ย่อ-ขยายกล่อง: {} × {} มม. — ปล่อยเมาส์เพื่อใช้ขนาดนี้": "Resize box: {} × {} mm — release to apply",
+    "ปรับขนาดกล่องข้อความ หน้า {}: {} × {} มม.": "Resized text box, page {}: {} × {} mm",
+    "ปรับขนาดกล่องข้อความไม่สำเร็จ: {}": "Could not resize text box: {}",
+    "แผงคุณสมบัติด้านขวา": "Properties panel (right)", "คุณสมบัติ": "Properties",
+    "ยังไม่ได้เลือกอะไร": "Nothing selected", "[ว่าง] ไม่มีค่าให้ปรับตอนนี้": "[Idle] Nothing to adjust right now",
+    "เลือกอยู่: {} หน้า {}": "Selected: {}, page {}", "[เลือกอยู่] Delete = ลบ • คลิกขวา = เมนู": "[Selected] Delete = delete • right-click = menu",
+    "• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n• ซ่อนแผงนี้ได้ที่ มุมมอง → แผงคุณสมบัติด้านขวา":
+        "• Comment → click on the page to place a text box, then set font/size/border/background here\n• Edit → click a paragraph, then set font/size here\n• Click an existing text box → restyle it right away\n• Hide this panel in View → Properties panel (right)",
+    "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก": "Editing — click elsewhere / Ctrl+Enter = OK • Esc = cancel",
     # ---- บังคับตรวจอัปเดตตอนเปิดโปรแกรม (v0.6.35)
     "[กำลังตรวจ]": "[Checking]", "[อัปเดต]": "[Update]", "[ติดตั้ง]": "[Installing]",
     "ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…": "Checking for updates before starting…",

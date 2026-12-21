@@ -19,6 +19,7 @@ import pymupdf
 from .paths import app_dir
 
 TB_KEY = "PDFThaiTB"
+TBH_KEY = "PDFThaiTBH"   # ความสูงที่ผู้ใช้ลากกำหนด (pt) — ไม่มี = สูงพอดีข้อความ
 PAD = 3.0          # ระยะขอบในกล่อง (pt) ไม่รวมความหนาเส้น
 LINE_H = 1.3       # ระยะบรรทัด (เท่าของขนาดตัวอักษร)
 MIN_W = 40.0
@@ -30,8 +31,27 @@ COLORS = [("ดำ", (0.0, 0.0, 0.0)), ("แดง", (0.85, 0.1, 0.1)), ("ส้
 FILLS = [("ไม่มีพื้น (โปร่งใส)", None), ("ขาว", (1.0, 1.0, 1.0)), ("เหลืองอ่อน", (1.0, 0.98, 0.8)),
          ("ฟ้าอ่อน", (0.88, 0.94, 1.0)), ("เขียวอ่อน", (0.9, 0.97, 0.88)), ("ชมพูอ่อน", (1.0, 0.9, 0.92)),
          ("เทาอ่อน", (0.93, 0.93, 0.93))]
+BORDERS = [("ไม่มีเส้น (โปร่งใส)", None)] + COLORS
 WIDTHS = [("ไม่มีเส้นกรอบ", 0.0), ("บาง 0.5 pt", 0.5), ("1 pt", 1.0), ("1.5 pt", 1.5), ("หนา 2 pt", 2.0),
           ("หนามาก 3 pt", 3.0)]
+
+
+NAMES_EN = {"ดำ": "Black", "แดง": "Red", "ส้ม": "Orange", "เหลืองเข้ม": "Dark yellow", "เขียว": "Green",
+            "ฟ้า": "Blue", "น้ำเงิน": "Navy", "ม่วง": "Purple", "เทา": "Grey", "ขาว": "White",
+            "ไม่มีพื้น (โปร่งใส)": "None (transparent)", "ไม่มีเส้น (โปร่งใส)": "None (transparent)",
+            "เหลืองอ่อน": "Light yellow", "ฟ้าอ่อน": "Light blue", "เขียวอ่อน": "Light green", "ชมพูอ่อน": "Light pink",
+            "เทาอ่อน": "Light grey", "ไม่มีเส้นกรอบ": "No border", "บาง 0.5 pt": "Thin 0.5 pt", "หนา 2 pt": "Thick 2 pt",
+            "หนามาก 3 pt": "Extra thick 3 pt"}
+
+
+def disp(name: str) -> str:
+    """ชื่อสี/ความหนาตามภาษาของโปรแกรม (แยกจากพจนานุกรมรวม เพื่อไม่ชนคำเดียวกันที่อื่น)."""
+    from . import i18n
+    return NAMES_EN.get(name, name) if i18n.LANG == "en" else name
+
+
+def has_border(st) -> bool:
+    return st.border is not None and st.bw > 0
 
 
 def color_name(rgb, table=None) -> str:
@@ -61,7 +81,7 @@ class TBStyle:
     font_path: str = ""
     size: float = 12.0
     color: tuple = (0.0, 0.0, 0.0)
-    border: tuple = (0.85, 0.35, 0.0)
+    border: tuple | None = (0.85, 0.35, 0.0)   # None = ไม่มีเส้น (โปร่งใส)
     bw: float = 1.5
     fill: tuple | None = None
 
@@ -127,7 +147,7 @@ def _body(text: str) -> str:
 
 
 def inner(st: TBStyle) -> float:
-    return st.bw + PAD
+    return (st.bw if has_border(st) else 0.0) + PAD
 
 
 def fit_height(text: str, width: float, st: TBStyle) -> float:
@@ -147,9 +167,10 @@ def _appearance(doc, rect: pymupdf.Rect, text: str, st: TBStyle) -> int:
     w, h = rect.width, rect.height
     fp = Path(st.usable_font())
     tmp = pymupdf.open(); tp = tmp.new_page(width=w, height=h)
-    if st.fill is not None or st.bw > 0:
-        tp.draw_rect(pymupdf.Rect(st.bw / 2, st.bw / 2, w - st.bw / 2, h - st.bw / 2),
-                     color=st.border if st.bw > 0 else None, fill=st.fill, width=st.bw if st.bw > 0 else 0)
+    if st.fill is not None or has_border(st):
+        hb = st.bw / 2 if has_border(st) else 0
+        tp.draw_rect(pymupdf.Rect(hb, hb, w - hb, h - hb),
+                     color=st.border if has_border(st) else None, fill=st.fill, width=st.bw if has_border(st) else 0)
     pad = inner(st)
     if text:
         tp.insert_htmlbox(pymupdf.Rect(pad, pad, w - pad, h - pad + st.size), _body(text), css=_css(st, fp),
@@ -199,24 +220,36 @@ def get_style(doc, xref: int) -> TBStyle | None:
     return None
 
 
-def add_textbox(page, rect: pymupdf.Rect, text: str, st: TBStyle, title: str | None = None, fit: bool = True):
-    """สร้างกล่องข้อความคอมเมนต์. fit = ปรับความสูงให้พอดีข้อความ (ความกว้างคงตามที่ให้)."""
+def get_min_h(doc, xref: int) -> float:
+    try:
+        t, v = doc.xref_get_key(xref, TBH_KEY)
+        return float(v) if t in ("int", "real", "float") else 0.0
+    except Exception:
+        return 0.0
+
+
+def add_textbox(page, rect: pymupdf.Rect, text: str, st: TBStyle, title: str | None = None, fit: bool = True,
+                min_h: float = 0.0):
+    """สร้างกล่องข้อความคอมเมนต์. fit = สูงพอดีข้อความ (ความกว้างคงตามที่ให้) แต่ไม่ต่ำกว่า min_h
+    (ความสูงที่ผู้ใช้ลากขยายไว้ — ข้อความไม่มีวันถูกตัด)."""
     doc = page.parent
     r = pymupdf.Rect(rect)
     if r.width < MIN_W:
         r.x1 = r.x0 + MIN_W
     if fit:
-        r.y1 = r.y0 + fit_height(text, r.width, st)
+        r.y1 = r.y0 + max(min_h, fit_height(text, r.width, st))
     if r.y1 > page.rect.y1 - 2:   # ล้นขอบล่าง: เลื่อนขึ้น
         r = r + (0, page.rect.y1 - 2 - r.y1, 0, page.rect.y1 - 2 - r.y1)
     a = page.add_freetext_annot(r, text or " ", fontsize=st.size, text_color=st.color, fill_color=st.fill,
-                                border_width=st.bw)
+                                border_width=st.bw if has_border(st) else 0)
     a.set_info(content=text, title=title or os.environ.get("USERNAME", "PDFThai"), subject="กล่องข้อความ")
     a.update()
     xref = a.xref
     del a
     doc.xref_set_key(xref, TB_KEY, pymupdf.get_pdf_str(st.to_json()))
     doc.xref_set_key(xref, "CL", "null")     # ไม่มีเส้นชี้
+    if min_h > 0:
+        doc.xref_set_key(xref, TBH_KEY, f"{min_h:.2f}")
     pr = r * ~page.transformation_matrix    # พิกัดในไฟล์ PDF (กรอบพอดีภาพที่วาด ไม่บวกความหนาเส้นเพิ่ม)
     doc.xref_set_key(xref, "Rect", f"[{pr.x0:.3f} {pr.y0:.3f} {pr.x1:.3f} {pr.y1:.3f}]")
     ap = _appearance(doc, r, text, st)
@@ -224,19 +257,21 @@ def add_textbox(page, rect: pymupdf.Rect, text: str, st: TBStyle, title: str | N
     return next(x for x in page.annots() if x.xref == xref)
 
 
-def restyle(page, xref: int, st: TBStyle | None = None, text: str | None = None, rect=None) -> int:
-    """สร้างกล่องเดิมใหม่ด้วยรูปแบบ/ข้อความ/ตำแหน่งใหม่ (สิ่งที่ไม่ให้มาคงของเดิม). คืน xref ใหม่."""
+def restyle(page, xref: int, st: TBStyle | None = None, text: str | None = None, rect=None,
+            min_h: float | None = None) -> int:
+    """สร้างกล่องเดิมใหม่ด้วยรูปแบบ/ข้อความ/ตำแหน่ง/ความสูงใหม่ (สิ่งที่ไม่ให้มาคงของเดิม). คืน xref ใหม่."""
     doc = page.parent
     a = next((x for x in page.annots() or [] if x.xref == xref), None)
     if a is None:
         raise ValueError("ไม่พบกล่องข้อความ")
     old = get_style(doc, xref) or TBStyle()
+    mh = get_min_h(doc, xref) if min_h is None else min_h
     st = st or old
     txt = a.info.get("content", "") if text is None else text
     title = a.info.get("title") or None
     r = pymupdf.Rect(rect) if rect is not None else pymupdf.Rect(a.rect)
     page.delete_annot(a)
-    return add_textbox(page, r, txt, st, title=title).xref
+    return add_textbox(page, r, txt, st, title=title, min_h=mh).xref
 
 
 def with_changes(st: TBStyle, **kw) -> TBStyle:

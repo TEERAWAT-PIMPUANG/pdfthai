@@ -355,6 +355,15 @@ def run() -> int:
         tx = ta.xref; h1 = ta.rect.height; del ta
         tx = TBX.restyle(tpg, tx, st=TBX.with_changes(tst, fill=None, size=12))
         tx = move_annot(tpg, tx, 30, 40)
+        tx2 = TBX.restyle(tpg, tx, st=TBX.with_changes(tst, border=None), min_h=90)   # กรอบโปร่งใส + ลากสูงไว้
+        tsz = [a_ for a_ in tpg.annots() if a_.xref == tx2][0].rect
+        tok2 = TBX.get_min_h(tdoc, tx2) == 90 and abs(tsz.height - 90) < 0.6 and not TBX.has_border(TBX.get_style(tdoc, tx2))
+        tx3 = TBX.restyle(tpg, tx2, rect=pymupdf.Rect(tsz.x0, tsz.y0, tsz.x0 + 120, tsz.y1))   # กว้างอย่างเดียว: สูงคงเดิม
+        tsz3 = [a_ for a_ in tpg.annots() if a_.xref == tx3][0].rect
+        tok2 = tok2 and abs(tsz3.width - 120) < 0.6 and abs(tsz3.height - 90) < 0.6
+        fails += not tok2
+        lines.append(f"[{'PASS' if tok2 else 'FAIL'}] text box resize + transparent border: {tuple(round(v) for v in tsz3)}")
+        tx = TBX.restyle(tpg, tx3, st=TBX.with_changes(tst, fill=None, size=12), rect=pymupdf.Rect(tsz.x0, tsz.y0, tsz.x0 + 200, tsz.y0), min_h=0)
         tdoc = pymupdf.open("pdf", tdoc.tobytes()); tpg = tdoc[0]
         tas = [a_ for a_ in tpg.annots() or [] if a_.xref == tx]
         tsty = TBX.get_style(tdoc, tx)

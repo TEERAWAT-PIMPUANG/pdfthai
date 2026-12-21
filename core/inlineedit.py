@@ -91,7 +91,8 @@ class InlineTextEditor(QObject):
         self.edit.document().setDocumentMargin(0)
         self.edit.document().setUseDesignMetrics(True)   # ระยะตัวอักษรแบบทศนิยม = กว้างเท่าที่ MuPDF วาด ทุกระดับซูม
         c = QColor.fromRgbF(*first.color)
-        self.edit.setStyleSheet(f"QTextEdit{{background:white; color:{c.name()}; border:1px dashed #0050ff;}}")
+        # กรอบวาดโดยหน้ากระดาษ (ตำแหน่ง/แบบเดียวกับกรอบตอนชี้) — ขอบของกล่องพิมพ์เองโปร่งใส ตัวอักษรไม่ขยับ
+        self.edit.setStyleSheet(f"QTextEdit{{background:white; color:{c.name()}; border:1px solid transparent;}}")
         self.edit.setPlainText(self.original)
         self.indent = 0.0
         if len(para.lines) > 1 and para.breaks[0] == " " and self.anchor_r is None:
@@ -279,6 +280,7 @@ class InlineTextEditor(QObject):
         h = int(asc + (n - 1) * self.lh * self.uk * z + desc + 0.999) + 3
         self.edit.setGeometry(x, y, w, h)
         self.edit.verticalScrollBar().setValue(0)
+        self.edit.parentWidget().update()   # กรอบรอบกล่อง (วาดโดยหน้ากระดาษ) ตามขนาดใหม่
 
     def _set_status(self, text: str):
         self.status.setText(text)

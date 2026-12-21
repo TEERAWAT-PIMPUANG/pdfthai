@@ -54,7 +54,7 @@ class TextBoxEditor(QTextEdit):
         f = QFont(qt_family(st.usable_font()))
         f.setPointSizeF(max(1.0, st.size * z * 72 / dpi)); f.setHintingPreference(QFont.PreferNoHinting)
         self.setFont(f); self.document().setDefaultFont(f)
-        bw = max(1, round(st.bw * z)) if st.bw > 0 else 0
+        bw = max(1, round(st.bw * z)) if T.has_border(st) else 0
         border = f"{bw}px solid {_css_rgb(st.border)}" if bw else "1px dashed #8e8e93"   # ไม่มีเส้น: เส้นประให้เห็นตอนพิมพ์
         self.setStyleSheet(f"QTextEdit{{background:{_css_rgb(st.fill) if st.fill is not None else 'rgba(255,255,255,0)'};"
                            f"color:{_css_rgb(st.color)}; border:{border};}}")
@@ -64,7 +64,7 @@ class TextBoxEditor(QTextEdit):
     def _fit(self):
         z = self.pw.viewer.zoom
         r = self.pw.disp_rect(self.rect_pt)
-        bw = max(1, round(self.st.bw * z)) if self.st.bw > 0 else 1
+        bw = max(1, round(self.st.bw * z)) if T.has_border(self.st) else 1
         self.document().setTextWidth(max(10.0, r.width() - 2 * bw))
         h = max(self.document().size().height(), self.fontMetrics().lineSpacing() + 2 * T.PAD * z) + 2 * bw
         self.setGeometry(int(r.x()), int(r.y()), int(r.width()), int(h + 1))
@@ -105,11 +105,18 @@ def _swatch(c, size=14) -> QIcon:
     return QIcon(pm)
 
 
+def _narrow(b: QComboBox):
+    """ไม่ให้ชื่อยาว (ฟอนต์/สี) ดันแผงจนล้นจอ — ย่อตามความกว้างแผง ชื่อเต็มอยู่ในรายการ."""
+    b.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    b.setMinimumContentsLength(8)
+
+
 def _color_box(table, prefix: str) -> QComboBox:
     b = QComboBox()
     for name, c in table:
-        b.addItem(_swatch(c), f"{tr(prefix.strip())} {tr(name)}", c)   # ชื่อสีกำกับทุกช่อง
+        b.addItem(_swatch(c), f"{tr(prefix.strip())} {T.disp(name)}", c)   # ชื่อสีกำกับทุกช่อง
     b.setIconSize(QSize(14, 14))
+    _narrow(b)
     return b
 
 
@@ -142,8 +149,9 @@ class TextBoxPanel(QFrame):
         self.color_box = _color_box(T.COLORS, "ตัวอักษร: ")
         self.width_box = QComboBox()
         for name, w in T.WIDTHS:
-            self.width_box.addItem(f"{tr('เส้นกรอบ:')} {tr(name)}", w)
-        self.border_box = _color_box(T.COLORS, "สีกรอบ: ")
+            self.width_box.addItem(f"{tr('เส้นกรอบ:')} {T.disp(name)}", w)
+        _narrow(self.width_box); _narrow(self.font_box)
+        self.border_box = _color_box(T.BORDERS, "สีกรอบ: ")
         self.fill_box = _color_box(T.FILLS, "พื้นหลัง: ")
 
         def card(*ws):
@@ -156,8 +164,8 @@ class TextBoxPanel(QFrame):
         v.addWidget(card(self.width_box, self.border_box, self.fill_box))
         self.status = QLabel(""); self.status.setWordWrap(True); self.status.setStyleSheet("font-weight:bold;")
         v.addWidget(self.status)
-        hint = QLabel("คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • คลิกกล่อง = แก้ข้อความ • "
-                      "Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย")
+        hint = QLabel("คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยายกล่อง • "
+                      "คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย")
         hint.setObjectName("sub"); hint.setWordWrap(True); v.addWidget(hint)
         v.addStretch(1)
         self.b_del = QPushButton("ลบกล่องนี้"); self.b_del.clicked.connect(self.delete_clicked)
