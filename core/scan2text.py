@@ -91,8 +91,18 @@ def _ink_color(pix: pymupdf.Pixmap, boxes) -> tuple:
 
 def recognize(page: pymupdf.Page, obj: ImgObj, exe: str, tessdata: str, lang: str = "tha+eng") -> ObjText | None:
     """OCR รูปหนึ่งรูป. คืน None ถ้าไม่พบตัวอักษร."""
+    return recognize_pix(render_pix(page, obj), obj, exe, tessdata, lang)
+
+
+def render_pix(page: pymupdf.Page, obj: ImgObj) -> pymupdf.Pixmap:
+    """ภาพรูปบนพื้นขาวที่จะส่งให้ OCR (ทำในเธรดหลัก — ใช้หน้าเอกสาร)."""
     white = render_object(page, obj, DPI, alpha=False)
     white.set_origin(0, 0)
+    return white
+
+
+def recognize_pix(white: pymupdf.Pixmap, obj: ImgObj, exe: str, tessdata: str, lang: str = "tha+eng") -> ObjText | None:
+    """ส่วน OCR ที่ไม่แตะเอกสาร — รันในเธรดแยกได้ (หน้าจอไม่ค้าง แสดงความคืบหน้าได้)."""
     with tempfile.TemporaryDirectory() as tmp:
         words = _run_tesseract_tsv(white, exe, tessdata, lang, tmp, page_mode=False)
     words = [w for w in words if w["conf"] >= 10 and w["text"].strip()]

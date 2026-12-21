@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QPoint, QRectF, QSize, Qt
+from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
@@ -55,8 +55,52 @@ def apply_palette(app) -> None:
     app.setPalette(pal)
 
 
+def _arrow_files() -> dict:
+    """ลูกศรขึ้น/ลง (SVG) สำหรับช่องตัวเลข/ช่องเลือก — QSS ต้องใช้ไฟล์ภาพ จึงเขียนลงโฟลเดอร์ชั่วคราว
+    (สไตล์ของเราใส่กรอบให้ช่อง ทำให้ Qt ไม่วาดลูกศรเดิมให้ = มองไม่เห็น)."""
+    import tempfile
+    from pathlib import Path
+    d = Path(tempfile.gettempdir()) / "pdfthai_ui"
+    d.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for name, pts in (("up", "2,8 6,4 10,8"), ("down", "2,4 6,8 10,4")):
+        for state, col in (("", P["ink"]), ("_dis", P["dis"])):
+            f = d / f"{name}{state}_{col.lstrip('#')}.svg"
+            if not f.exists():
+                f.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">'
+                             f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="1.8" '
+                             f'stroke-linecap="round" stroke-linejoin="round"/></svg>', encoding="utf-8")
+            out[name + state] = f.as_posix()
+    return out
+
+
 def qss() -> str:
-    return """
+    a = _arrow_files()
+    return _QSS % P + """
+QSpinBox, QDoubleSpinBox { padding-right:24px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:22px;
+    border-left:1px solid %(line)s; border-bottom:1px solid %(line)s; border-top-right-radius:8px; background:%(chip)s; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:22px;
+    border-left:1px solid %(line)s; border-bottom-right-radius:8px; background:%(chip)s; }
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background:%(hover)s; }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image:url(%(up)s); width:11px; height:11px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image:url(%(down)s); width:11px; height:11px; }
+QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:off { image:url(%(up_dis)s); }
+QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:off { image:url(%(down_dis)s); }
+QComboBox { padding-right:26px; }
+QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:center right; width:24px; border:none; background:transparent; }
+QComboBox::down-arrow { image:url(%(down)s); width:11px; height:11px; }
+QComboBox::down-arrow:disabled { image:url(%(down_dis)s); }
+QFrame#busyCard { background:%(bar)s; border:1px solid %(line)s; border-radius:14px; }
+QWidget#busyShade { background:rgba(0,0,0,70); }
+QLabel#busyPct { font-size:22px; font-weight:bold; color:%(ink)s; }
+QLabel#busyTitle { font-weight:bold; color:%(ink)s; }
+QProgressBar#busyBar { border:none; background:%(hover)s; border-radius:3px; }
+QProgressBar#busyBar::chunk { background:%(accent)s; border-radius:3px; }
+""" % dict(P, **a)
+
+
+_QSS = """
 QMainWindow { background:%(bg)s; }
 QToolBar#titletb { background:%(bar)s; border:none; padding:6px 12px; spacing:8px; }
 QToolBar#tooltb { background:%(bar)s; border:none; border-bottom:1px solid %(line)s; padding:3px 10px; spacing:4px; }
@@ -135,7 +179,7 @@ QFrame#allTools QToolButton:disabled { color:%(dis)s; background:transparent; fo
 QFrame#allTools QToolButton:checked { background:%(accent)s; color:#ffffff; font-weight:bold; }
 QLabel#grpTitle { color:%(sub)s; font-weight:bold; }
 QScrollArea#allScroll, QWidget#allBody { background:transparent; border:none; }
-""" % P
+"""
 
 
 # ---------------------------------------------------------------- ไอคอนเส้น
@@ -436,3 +480,111 @@ def build_inspector(frame: QWidget, title: str, subtitle: str, font_box, font_la
     row.addWidget(b_no, 0, 0); row.addWidget(b_ok, 0, 1)
     row.addWidget(b_del, 1, 0, 1, 2)
     v.addLayout(row)
+
+
+# ---------------------------------------------------------------- กำลังทำงาน (Spinner + %)
+class Spinner(QWidget):
+    """วงหมุน — บอกว่าโปรแกรมยังทำงานอยู่ (ไม่ได้ค้าง)."""
+
+    def __init__(self, size=34):
+        super().__init__()
+        from PySide6.QtCore import QTimer
+        self.setFixedSize(size, size)
+        self._a = 0
+        self._t = QTimer(self, interval=30)
+        self._t.timeout.connect(self._tick)
+
+    def _tick(self):
+        self._a = (self._a + 12) % 360
+        self.update()
+
+    def start(self):
+        self._t.start()
+
+    def stop(self):
+        self._t.stop()
+
+    def paintEvent(self, e):
+        from PySide6.QtGui import QPen
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(4, 4, self.width() - 8, self.height() - 8)
+        p.setPen(QPen(QColor(P["hover"]), 4)); p.drawEllipse(r)
+        pen = QPen(QColor(P["accent"]), 4); pen.setCapStyle(Qt.RoundCap); p.setPen(pen)
+        p.drawArc(r, int(-self._a * 16), int(100 * 16))
+        p.end()
+
+
+class BusyOverlay(QWidget):
+    """การ์ด 'กำลังอ่าน OCR' : spinner + เปอร์เซ็นต์ + แถบ + รายละเอียด (+ ปุ่มยกเลิก).
+    modal = มีม่านทับทั้งหน้าต่าง กดอย่างอื่นไม่ได้จนเสร็จ; ไม่ modal = การ์ดลอยด้านบน ทำงานอื่นต่อได้.
+    % ที่ได้จากการประมาณ (Tesseract ไม่บอกความคืบหน้าในหน้า) มีคำว่า 'ประมาณ' กำกับ."""
+
+    def __init__(self, host: QWidget):
+        super().__init__(host)
+        from PySide6.QtWidgets import QProgressBar, QPushButton
+        self.host = host
+        self.setObjectName("busyShade"); self.setAttribute(Qt.WA_StyledBackground, True)
+        self.card = QFrame(self); self.card.setObjectName("busyCard"); self.card.setFixedWidth(380)
+        g = QGridLayout(self.card); g.setContentsMargins(18, 14, 18, 14); g.setHorizontalSpacing(14); g.setVerticalSpacing(6)
+        self.spin = Spinner()
+        self.title = QLabel(""); self.title.setObjectName("busyTitle")
+        self.pct = QLabel("0%"); self.pct.setObjectName("busyPct")
+        self.bar = QProgressBar(); self.bar.setObjectName("busyBar"); self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False); self.bar.setFixedHeight(6)
+        self.detail = QLabel(""); self.detail.setObjectName("sub"); self.detail.setWordWrap(True)
+        self.cancel_btn = QPushButton(tr("ยกเลิก"))
+        g.addWidget(self.spin, 0, 0, 2, 1, Qt.AlignTop)
+        g.addWidget(self.title, 0, 1); g.addWidget(self.pct, 0, 2, Qt.AlignRight)
+        g.addWidget(self.bar, 1, 1, 1, 2)
+        g.addWidget(self.detail, 2, 0, 1, 3)
+        g.addWidget(self.cancel_btn, 3, 2, Qt.AlignRight)
+        self.modal = False
+        self.on_cancel = None
+        self.cancel_btn.clicked.connect(lambda: self.on_cancel and self.on_cancel())
+        host.installEventFilter(self)
+        self.hide()
+
+    def start(self, title: str, detail: str = "", modal: bool = False, cancel=None):
+        self.modal = modal
+        self.on_cancel = cancel
+        self.cancel_btn.setVisible(cancel is not None); self.cancel_btn.setEnabled(True)
+        self.hide()
+        if modal:    # หน้าต่างลอยแบบ modal ทับหน้าต่างหลัก: กันคลิก/คีย์ลัด (เช่น Ctrl+Z) ระหว่างอ่าน
+            self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+            self.setAttribute(Qt.WA_TranslucentBackground, True)
+            self.setWindowModality(Qt.WindowModal)
+        else:        # การ์ดเล็กในหน้าต่าง ทำงานอื่นต่อได้
+            self.setWindowModality(Qt.NonModal)
+            self.setWindowFlags(Qt.Widget)
+            self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.setAttribute(Qt.WA_StyledBackground, modal)
+        self.title.setText(title); self.detail.setText(detail)
+        self.set_progress(0)
+        self._place(); self.show(); self.raise_(); self.spin.start()
+
+    def set_progress(self, pct: float, detail: str | None = None, estimated: bool = False):
+        pct = max(0.0, min(100.0, pct))
+        self.pct.setText(f"{'~' if estimated else ''}{pct:.0f}%")
+        self.pct.setToolTip(tr("ประมาณจากเวลาที่ใช้ครั้งก่อน (Tesseract ไม่รายงานความคืบหน้าภายในหน้า)") if estimated else "")
+        self.bar.setValue(int(pct * 10))
+        if detail is not None:
+            self.detail.setText(detail)
+
+    def stop(self):
+        self.spin.stop(); self.hide(); self.on_cancel = None
+
+    def _place(self):
+        h = self.host.rect()
+        self.card.adjustSize()
+        if self.modal:     # ม่านทั้งหน้าต่าง + การ์ดกลางจอ
+            self.setGeometry(QRect(self.host.mapToGlobal(QPoint(0, 0)), h.size()))
+            self.card.move((h.width() - self.card.width()) // 2, max(20, (h.height() - self.card.height()) // 3))
+        else:              # การ์ดลอยด้านบนกลาง (ไม่บังการทำงาน)
+            self.setGeometry((h.width() - self.card.width()) // 2, 118, self.card.width(), self.card.height())
+            self.card.move(0, 0)
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if obj is self.host and e.type() in (QEvent.Resize, QEvent.Move) and self.isVisible():
+            self._place()
+        return False

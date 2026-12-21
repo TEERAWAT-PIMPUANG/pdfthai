@@ -144,6 +144,71 @@ class PageOcrWorker(QThread):
             self.done.emit(self.st, self.index, [], str(e))
 
 
+class ObjOcrWorker(QThread):
+    """OCR รูปในหน้า (แปลงตัวอักษรในรูปเป็นข้อความ) ทีละรูปในเธรดแยก — ภาพเรนเดอร์มาจากเธรดหลักแล้ว."""
+    step = Signal(int)                 # เริ่มรูปที่ k
+    done = Signal(list, list)          # ผล, ข้อผิดพลาด
+
+    def __init__(self, jobs, exe, tessdata):
+        super().__init__()
+        self.jobs, self.exe, self.tessdata, self.cancel = jobs, exe, tessdata, False
+
+    def run(self):
+        from core import scan2text
+        out, errs = [], []
+        for k, (pix, ob) in enumerate(self.jobs):
+            if self.cancel:
+                break
+            self.step.emit(k)
+            try:
+                ot = scan2text.recognize_pix(pix, ob, self.exe, self.tessdata)
+                if ot and ot.segments:
+                    out.append(ot)
+            except Exception as ex:
+                errs.append(str(ex))
+        self.done.emit(out, errs)
+
+
+class OcrEta:
+    """ประมาณเวลา OCR จากครั้งก่อน (วินาทีต่อล้านพิกเซล) — Tesseract ไม่บอกความคืบหน้าภายในหน้า
+    จึงใช้เวลาที่ผ่านไปเทียบกับที่คาด แสดงเป็น '~%' (ไม่เกิน 99% จนกว่าจะเสร็จจริง)."""
+    KEY = "ocr_s_per_mp"
+
+    @staticmethod
+    def rate() -> float:
+        try:
+            return max(0.05, float(i18n._load().get(OcrEta.KEY, 0.9)))
+        except Exception:
+            return 0.9
+
+    @staticmethod
+    def expect(mp: float) -> float:
+        return max(1.5, OcrEta.rate() * mp + 0.8)
+
+    @staticmethod
+    def learn(mp: float, secs: float):
+        if mp <= 0.05 or secs <= 0:
+            return
+        r = 0.6 * OcrEta.rate() + 0.4 * (max(0.0, secs - 0.8) / mp)
+        try:
+            d = i18n._load(); d[OcrEta.KEY] = round(r, 3)
+            pth = i18n._settings_path(); pth.parent.mkdir(parents=True, exist_ok=True)
+            pth.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    @staticmethod
+    def frac(elapsed: float, expected: float) -> float:
+        """0..0.99: เส้นตรงถึง 90% ตามเวลาที่คาด แล้วค่อยๆ ขยับ (ช้ากว่าที่คาดก็ยังขยับ ไม่ดูค้าง)."""
+        import math
+        x = elapsed / max(expected, 0.1)
+        return 0.9 * x if x < 1 else 0.9 + 0.09 * (1 - math.exp(-(x - 1) * 1.5))
+
+    @staticmethod
+    def page_mp(page, dpi=300) -> float:
+        return page.rect.width / 72 * dpi * page.rect.height / 72 * dpi / 1e6
+
+
 # ---------------------------------------------------------------- page view
 def _dpr(w) -> float:
     """สเกลจอของ Windows (125% = 1.25): วาดหน้า PDF ที่ความละเอียดจริงของจอ ไม่ให้ภาพถูกยืดจนเบลอ."""
@@ -2732,6 +2797,28 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._auto_ocr)
 
     # ---------------------------------------------------------------- OCR อัตโนมัติในโหมดแก้ไข
+    # ------------------------------------------------------------ การ์ด "อ่าน OCR" (spinner + %)
+    def _busy_start(self, title, detail, modal=False, cancel=None):
+        if getattr(self, "busy", None) is None:
+            self.busy = chrome.BusyOverlay(self)
+            self._busy_timer = QTimer(self, interval=200)
+            self._busy_timer.timeout.connect(self._busy_tick)
+        self._busy_fn = None
+        self.busy.start(title, detail, modal, cancel)
+        self._busy_timer.start()
+
+    def _busy_tick(self):
+        if self._busy_fn is not None and self.busy.isVisible():
+            try:
+                self._busy_fn()
+            except Exception:
+                pass
+
+    def _busy_stop(self):
+        if getattr(self, "busy", None) is not None:
+            self._busy_timer.stop(); self._busy_fn = None
+            self.busy.stop()
+
     def _auto_ocr(self):
         """โหมดแก้ไขบนหน้าสแกน: อ่านข้อความจากภาพให้เอง (ไม่ต้องกดเมนู OCR) แล้วคลิกแก้ได้เลย."""
         from core.ocr import is_scanned_page, page_scan_png
@@ -2753,17 +2840,43 @@ class MainWindow(QMainWindow):
         msg = f"[กำลังอ่าน] หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ (OCR อัตโนมัติ) รอสักครู่…"
         self.state_label.setText(msg)
         self.log(TAG_INFO, msg)
+        import time
+        mp, t0 = OcrEta.page_mp(page), time.monotonic()
+        exp = OcrEta.expect(mp)
         w = PageOcrWorker(st, i, png, self.tessdata, self.tess_exe)
         w.done.connect(self._auto_ocr_done)
+        w.cancelled, w.mp, w.t0 = False, mp, t0
         self._auto_ocr_worker = w
+        name = st.path.name if st.path else ""
+        self._busy_start(tr("อ่าน OCR"), tr(f"หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ ({name})"),
+                         cancel=lambda w=w: self._cancel_auto_ocr(w))
+
+        def tick(w=w, i=i, name=name):
+            el = time.monotonic() - w.t0
+            self.busy.set_progress(OcrEta.frac(el, exp) * 100,
+                                   tr(f"หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ ({name}) • {el:.0f} วินาที"), estimated=True)
+        self._busy_fn = tick
         w.start()
+
+    def _cancel_auto_ocr(self, w):
+        w.cancelled = True
+        self._busy_stop()
+        self.state_label.setText(f"[ยกเลิก] หยุดอ่าน OCR หน้า {w.index + 1} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย")
 
     def _auto_ocr_done(self, st, i, lines, err):
         from core.ocr import add_ocr_layer, is_scanned_page
         w, self._auto_ocr_worker = self._auto_ocr_worker, None
+        cancelled = bool(getattr(w, "cancelled", False))
         if w is not None:
             w.wait(2000); w.deleteLater()
-        if err:
+            if not err and not cancelled:
+                import time
+                OcrEta.learn(w.mp, time.monotonic() - w.t0)
+        if not cancelled:
+            self._busy_stop()
+        if cancelled:
+            self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล")
+        elif err:
             self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
         elif st in self._states() and st.doc and i < st.doc.page_count and is_scanned_page(st.doc[i]):
             if not lines:
@@ -2866,26 +2979,58 @@ class MainWindow(QMainWindow):
         if not self.tess_exe or not self.tessdata:
             QMessageBox.warning(self, APP_NAME, "ต้องมี Tesseract และโมเดลภาษาไทยจึงจะแปลงตัวอักษรในรูปได้")
             return
+        import time
+        from PySide6.QtCore import QEventLoop
         page = self.doc[index]
-        prog = QProgressDialog("กำลังอ่านตัวอักษรในรูป…", "ยกเลิก", 0, len(objs), self)
-        prog.setWindowModality(Qt.WindowModal); prog.setMinimumDuration(400)
-        items = []
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            for k, ob in enumerate(objs):
-                prog.setValue(k); QApplication.processEvents()
-                if prog.wasCanceled():
-                    return
-                try:
-                    ot = scan2text.recognize(page, ob, self.tess_exe, self.tessdata)
-                except Exception as ex:
-                    self.log(TAG_WARN, f"อ่านรูปไม่สำเร็จ: {ex}")
-                    continue
-                if ot and ot.segments:
-                    items.append(ot)
-        finally:
-            prog.close()
-            QApplication.restoreOverrideCursor()
+        jobs = []
+        for ob in objs:
+            try:
+                jobs.append((scan2text.render_pix(page, ob), ob))
+            except Exception as ex:
+                self.log(TAG_WARN, f"อ่านรูปไม่สำเร็จ: {ex}")
+        if not jobs:
+            return
+        n = len(jobs)
+        mps = [pix.width * pix.height / 1e6 for pix, _ in jobs]
+        wk = ObjOcrWorker(jobs, self.tess_exe, self.tessdata)
+        prog = {"k": 0, "t": time.monotonic(), "t00": time.monotonic(), "res": None}
+        loop = QEventLoop()
+
+        def cancel():
+            wk.cancel = True
+            self.busy.cancel_btn.setEnabled(False)
+            self.busy.detail.setText(tr("กำลังยกเลิก… (รอรูปที่อ่านอยู่ให้เสร็จก่อน)"))
+
+        def step(k):
+            if k:
+                OcrEta.learn(mps[k - 1], time.monotonic() - prog["t"])
+            prog["k"], prog["t"] = k, time.monotonic()
+
+        def tick():
+            k = prog["k"]
+            f = OcrEta.frac(time.monotonic() - prog["t"], OcrEta.expect(mps[k]))
+            if not wk.cancel:
+                self.busy.set_progress((k + f) / n * 100,
+                                       tr(f"รูปที่ {k + 1}/{n} หน้า {index + 1} • {time.monotonic() - prog['t00']:.0f} วินาที"),
+                                       estimated=True)
+
+        def done(out, errs):
+            prog["res"] = (out, errs)
+            loop.quit()
+        wk.step.connect(step); wk.done.connect(done)
+        self._busy_start(tr("อ่าน OCR"), tr(f"รูปที่ 1/{n} หน้า {index + 1}"), modal=True, cancel=cancel)
+        self._busy_fn = tick
+        wk.start()
+        if prog["res"] is None:
+            loop.exec()
+        wk.wait(5000)
+        self._busy_stop()
+        items, errs = prog["res"]
+        for ex in errs:
+            self.log(TAG_WARN, f"อ่านรูปไม่สำเร็จ: {ex}")
+        if wk.cancel:
+            self.state_label.setText("[ยกเลิก] หยุดแปลงตัวอักษรในรูป")
+            return
         if not items:
             self.state_label.setText("ไม่พบตัวอักษรในรูป")
             QMessageBox.information(self, APP_NAME, "ไม่พบตัวอักษรในรูป")
@@ -4791,20 +4936,40 @@ class MainWindow(QMainWindow):
         if not self.tessdata:
             QMessageBox.warning(self, APP_NAME, "ไม่พบโมเดลภาษาไทย\nวางไฟล์ tha.traineddata ในโฟลเดอร์ tessdata ข้างโปรแกรม")
             return
-        self.prog = QProgressDialog("กำลัง OCR…", "ยกเลิก", 0, self.doc.page_count, self)
-        self.prog.setWindowTitle("OCR ภาษาไทย"); self.prog.setWindowModality(Qt.WindowModal)
-        self.prog.setMinimumDuration(0)
+        import time
         self._ocr_state = self.cur
         self.worker = OcrWorker(self.doc.tobytes(), self.tessdata, self.tess_exe)
-        self.prog.canceled.connect(lambda: setattr(self.worker, "cancel", True))
-        self.worker.progressed.connect(lambda i, t, m: (self.prog.setValue(i), self.prog.setLabelText(f"กำลัง OCR {m}")))
+        total = self.doc.page_count
+        mps = [OcrEta.page_mp(p) for p in self.doc]
+        prog = {"i": 0, "t": time.monotonic(), "t00": time.monotonic()}
+
+        def cancel():
+            self.worker.cancel = True
+            self.busy.cancel_btn.setEnabled(False)
+            self.busy.detail.setText(tr("กำลังยกเลิก… (รอหน้าที่อ่านอยู่ให้เสร็จก่อน)"))
+
+        def page(i, t, m):
+            prog["i"], prog["t"] = i, time.monotonic()
+
+        def tick():
+            i = prog["i"]
+            if i >= total:
+                return
+            el = time.monotonic() - prog["t"]
+            f = OcrEta.frac(el, OcrEta.expect(mps[i]))
+            if not self.worker.cancel:
+                self.busy.set_progress((i + f) / total * 100,
+                                       tr(f"หน้า {i + 1}/{total} • {time.monotonic() - prog['t00']:.0f} วินาที"), estimated=True)
+        self._busy_start(tr("อ่าน OCR"), tr(f"หน้า 1/{total}"), modal=True, cancel=cancel)
+        self._busy_fn = tick
+        self.worker.progressed.connect(page)
         self.worker.finished_ok.connect(self._ocr_done)
         self.worker.failed.connect(self._ocr_failed)
         self.a_ocr.setEnabled(False)
         self.worker.start()
 
     def _ocr_done(self, out, text, log):
-        self.prog.close()
+        self._busy_stop()
         for line in log:
             self.log(TAG_INFO, line)
         if any("ยกเลิก" in l for l in log):
@@ -4821,7 +4986,7 @@ class MainWindow(QMainWindow):
         self._update_ui()
 
     def _ocr_failed(self, msg):
-        self.prog.close()
+        self._busy_stop()
         self.log(TAG_ERR, f"OCR ล้มเหลว: {msg}")
         QMessageBox.critical(self, APP_NAME, f"OCR ล้มเหลว:\n{msg}")
         self._update_ui()

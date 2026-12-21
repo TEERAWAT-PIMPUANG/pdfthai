@@ -74,6 +74,19 @@ EN: dict[str, str] = {
     "[แยกหน้าต่าง] {} เปิดในหน้าต่างใหม่แล้ว": "[New window] {} is now in a new window",
     "[แยกไม่ได้] ต้องเปิดไว้มากกว่า 1 ไฟล์ จึงจะแยกไฟล์ไปอีกหน้าต่างได้": "[Cannot split] Open more than 1 file to move one to another window",
     "ย้ายมาจากหน้าต่างอื่น: {}": "Moved here from another window: {}",
+    # v0.6.48: การ์ด "อ่าน OCR" (spinner + %)
+    "อ่าน OCR": "Reading OCR",
+    "หน้า {} เป็นภาพสแกน — กำลังอ่านข้อความ ({})": "Page {} is a scanned image — reading text ({})",
+    "หน้า {} เป็นภาพสแกน — กำลังอ่านข้อความ ({}) • {} วินาที": "Page {} is a scanned image — reading text ({}) • {} s",
+    "หน้า {}/{} • {} วินาที": "Page {}/{} • {} s", "หน้า {}/{}": "Page {}/{}",
+    "รูปที่ {}/{} หน้า {} • {} วินาที": "Image {}/{} on page {} • {} s", "รูปที่ {}/{} หน้า {}": "Image {}/{} on page {}",
+    "กำลังยกเลิก… (รอหน้าที่อ่านอยู่ให้เสร็จก่อน)": "Cancelling… (waiting for the current page to finish)",
+    "กำลังยกเลิก… (รอรูปที่อ่านอยู่ให้เสร็จก่อน)": "Cancelling… (waiting for the current image to finish)",
+    "ประมาณจากเวลาที่ใช้ครั้งก่อน (Tesseract ไม่รายงานความคืบหน้าภายในหน้า)":
+        "Estimated from previous runs (Tesseract does not report progress within a page)",
+    "[ยกเลิก] หยุดอ่าน OCR หน้า {} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย": "[Cancelled] Stopped OCR on page {} — run it later with the Thai OCR button",
+    "ยกเลิก OCR อัตโนมัติ หน้า {} — ไม่ได้ใช้ผล": "Auto OCR on page {} cancelled — result discarded",
+    "[ยกเลิก] หยุดแปลงตัวอักษรในรูป": "[Cancelled] Stopped converting text in images",
     # v0.6.43: แถบแท็บไฟล์ด้านล่าง / ค้นหาแบบย่อ / ยืนยันลบหน้า / ตรวจอัปเดต
     "ไฟล์ทั้งหมด ({})": "All files ({})", "ไฟล์ที่เปิด": "Open files",
     "รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น": "All open files — click to switch to that file",
