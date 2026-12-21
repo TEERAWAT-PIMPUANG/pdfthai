@@ -1418,6 +1418,7 @@ class ThumbList(QListWidget):
     files_dropped = Signal(list, int)      # ไฟล์, ตำแหน่งที่แทรก (index ของหน้าใหม่หน้าแรก)
     rotate_page = Signal(int, int)         # หน้า, องศา
     key_page = Signal(int)                 # เลื่อนด้วยคีย์บอร์ด (ลูกศร/PgUp/PgDn/Home/End) -> ไปหน้านั้น
+    delete_pressed = Signal()              # กด Delete บนแถบหน้า -> ถามยืนยันลบหน้าที่เลือก
 
     def __init__(self):
         super().__init__()
@@ -1458,6 +1459,8 @@ class ThumbList(QListWidget):
         self.rot_bar.hide()
 
     def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.selectedItems():
+            self.delete_pressed.emit(); e.accept(); return
         before = self.currentRow()
         super().keyPressEvent(e)
         row = self.currentRow()
@@ -1951,6 +1954,7 @@ class MainWindow(QMainWindow):
         v.obj_selected.connect(lambda v=v: v is self.viewer and not v.inline_active() and self._edit_bar_idle())
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.key_page.connect(lambda row, v=v: v.goto(row))
+        th.delete_pressed.connect(lambda v=v: v is self.viewer and self.delete_pages())
         th.reordered.connect(self.reorder_pages)
         th.files_dropped.connect(lambda files, at: self._merge(files, at=at))
         th.rotate_page.connect(self._rotate_from_thumb)
@@ -2143,7 +2147,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.a_insert_img); m.addAction(self.a_paste)
         m.addSeparator()
-        m.addAction(self._act("ค้นหา", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F"))
+        m.addAction(self._act("ค้นหา", self._focus_search, "Ctrl+F"))
         m = mb.addMenu("มุมมอง")
         for a in (self.a_zin, self.a_zout, self.a_fit, None, self.a_prev, self.a_next, None,
                   self.a_next_tab, self.a_prev_tab):
@@ -2209,59 +2213,27 @@ class MainWindow(QMainWindow):
             b.setIconSize(QSize(20, 20))
             return b
 
-        # ---- แถวบน
-        tt = QToolBar("ชื่อไฟล์"); tt.setObjectName("titletb"); tt.setMovable(False); tt.setFloatable(False)
-        tt.toggleViewAction().setVisible(False)
-        self.addToolBar(Qt.TopToolBarArea, tt)
+        # ---- แถวเดียว (กระชับ): [แถบหน้า][เลิกทำ][ทำซ้ำ] • เครื่องมือ • [ค้นหา][เปิด][พิมพ์][บันทึก]
+        #      แท็บไฟล์ย้ายไปด้านล่าง, ซูมย้ายไปแถบสถานะ (มุมขวาล่าง แบบ Acrobat/Word)
         self.a_side = QAction(chrome.icon("side", 20, tint=True), "แถบหน้า", self)
         self.a_side.setToolTip("ซ่อน/แสดงแถบหน้า"); self.a_side.triggered.connect(
             lambda: self.dock_thumbs.setVisible(not self.dock_thumbs.isVisible()))
-        tt.addWidget(flat(self.a_side))
-        self.seg_tabs = QTabBar(); self.seg_tabs.setObjectName("segTabs")
-        self.seg_tabs.setDrawBase(False); self.seg_tabs.setExpanding(False); self.seg_tabs.setTabsClosable(True)
-        self.seg_tabs.setMovable(True); self.seg_tabs.setElideMode(Qt.ElideMiddle); self.seg_tabs.setUsesScrollButtons(True)
-        self.seg_tabs.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed); self.seg_tabs.setMaximumWidth(560)
-        self.seg_tabs.currentChanged.connect(lambda i: i >= 0 and i != self.tabs.currentIndex() and self.tabs.setCurrentIndex(i))
-        self.seg_tabs.tabCloseRequested.connect(self.close_tab)
-        self.seg_tabs.tabMoved.connect(lambda a, b: self.tabs.tabBar().moveTab(a, b))
-        tt.addWidget(self.seg_tabs)
-        self.tabs.tabBar().hide()
-        tt.addWidget(spacer())
-        title = QWidget(); tv = QVBoxLayout(title); tv.setContentsMargins(0, 0, 0, 0); tv.setSpacing(0)
-        self.doc_title = QLabel(APP_NAME); self.doc_title.setObjectName("docTitle"); self.doc_title.setAlignment(Qt.AlignCenter)
-        self.doc_sub = QLabel("เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่"); self.doc_sub.setObjectName("docSub")
-        self.doc_sub.setAlignment(Qt.AlignCenter)
-        tv.addWidget(self.doc_title); tv.addWidget(self.doc_sub)
-        tt.addWidget(title)
-        tt.addWidget(spacer())
-        self.search = QLineEdit(placeholderText="ค้นหา (Ctrl+F)"); self.search.setObjectName("searchField")
-        self.search.setClearButtonEnabled(True); self.search.setMaximumWidth(240)
-        self.search.addAction(chrome.icon("search", 18), QLineEdit.LeadingPosition)
-        self.search.returnPressed.connect(self.do_search)
-        tt.addWidget(self.search)
-        self.search_info = QLabel(""); self.search_info.setObjectName("docSub")
-        tt.addWidget(self.search_info)
-        tt.addWidget(flat(self.a_open)); self.a_open.setIcon(chrome.icon("open", 20, tint=True))
-        tt.addWidget(flat(self.a_print))
-        self.save_btn = QPushButton("บันทึก"); self.save_btn.setObjectName("pill")
-        self.save_btn.setToolTip(self.a_save.toolTip()); self.save_btn.clicked.connect(self.a_save.trigger)
-        self.a_save.changed.connect(lambda: self.save_btn.setEnabled(self.a_save.isEnabled()))
-        tt.addWidget(self.save_btn)
-        self.addToolBarBreak(Qt.TopToolBarArea)
-
+        self.doc_title = QLabel(APP_NAME)   # ชื่อไฟล์อยู่ที่แท็บด้านล่าง + ชื่อหน้าต่าง
+        self.doc_sub = QLabel(""); self.doc_sub.setObjectName("docSub")
         # ---- แถวเครื่องมือ
         tb = QToolBar("เครื่องมือ"); tb.setObjectName("tooltb"); tb.setMovable(False); tb.setFloatable(False)
         tb.toggleViewAction().setVisible(False)
         self.addToolBar(Qt.TopToolBarArea, tb)
-        self._undo_btns = [flat(self.a_undo, True), flat(self.a_redo, True)]
+        tb.addWidget(flat(self.a_side))
+        self._undo_btns = [flat(self.a_undo), flat(self.a_redo)]
         for b in self._undo_btns:
             tb.addWidget(b)
         tb.addWidget(spacer())
         grp = QFrame(); grp.setObjectName("toolGroup")
-        gl = QHBoxLayout(grp); gl.setContentsMargins(4, 4, 4, 4); gl.setSpacing(2)
+        gl = QHBoxLayout(grp); gl.setContentsMargins(3, 2, 3, 2); gl.setSpacing(1)
 
         def tool(action, menu=None, name=None):
-            b = QToolButton(); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon); b.setIconSize(QSize(22, 22))
+            b = QToolButton(); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon); b.setIconSize(QSize(20, 20))
             b.setDefaultAction(action)
             if menu is not None:
                 b.setPopupMode(QToolButton.MenuButtonPopup); b.setMenu(menu)
@@ -2308,7 +2280,30 @@ class MainWindow(QMainWindow):
         self.all_btn = tool(self.a_all)
         tb.addWidget(grp)
         tb.addWidget(spacer())
-        pill = QFrame(); pill.setObjectName("pill2"); pl = QHBoxLayout(pill); pl.setContentsMargins(3, 2, 3, 2); pl.setSpacing(0)
+        self.search = QLineEdit(placeholderText="ค้นหา (Ctrl+F)"); self.search.setObjectName("searchField")
+        self.search.setClearButtonEnabled(True); self.search.setFixedWidth(190)
+        self.search.addAction(chrome.icon("search", 18), QLineEdit.LeadingPosition)
+        self.search.returnPressed.connect(self.do_search)
+        self._search_act = tb.addWidget(self.search)
+        # จอแคบกว่า 1600: ช่องค้นหาย่อเหลือปุ่มแว่นขยาย (กด/Ctrl+F = ช่องค้นหาลอยขึ้นมา) ชื่อเครื่องมือจะได้ไม่ถูกตัด
+        self.a_search_btn = QAction(chrome.icon("search", 20, tint=True), "ค้นหา", self)
+        self.a_search_btn.setToolTip(tr("ค้นหา") + "  (Ctrl+F)"); self.a_search_btn.triggered.connect(self._focus_search)
+        self._search_btn_act = tb.addWidget(flat(self.a_search_btn))
+        self.search_pop = QLineEdit(self); self.search_pop.setObjectName("searchField")
+        self.search_pop.setWindowFlags(Qt.Popup); self.search_pop.setFixedWidth(260)
+        self.search_pop.setPlaceholderText("ค้นหา — Enter = ค้นหา/ถัดไป, Esc = ปิด"); self.search_pop.setClearButtonEnabled(True)
+        self.search_pop.returnPressed.connect(lambda: (self.search.setText(self.search_pop.text()), self.do_search()))
+        self.search_info = QLabel(""); self.search_info.setObjectName("docSub")
+        tb.addWidget(self.search_info)
+        self.a_open.setIcon(chrome.icon("open", 20, tint=True))
+        self._io_acts = [tb.addWidget(flat(self.a_open)), tb.addWidget(flat(self.a_print))]
+        self.save_btn = QPushButton("บันทึก"); self.save_btn.setObjectName("pill")
+        self.save_btn.setToolTip(self.a_save.toolTip()); self.save_btn.clicked.connect(self.a_save.trigger)
+        self.a_save.changed.connect(lambda: self.save_btn.setEnabled(self.a_save.isEnabled()))
+        tb.addWidget(self.save_btn)
+
+        # ---- ซูม: แถบสถานะมุมขวาล่าง
+        pill = QFrame(); pill.setObjectName("pill2"); pl = QHBoxLayout(pill); pl.setContentsMargins(2, 0, 2, 0); pl.setSpacing(0)
         zo = QToolButton(); zo.setText("−"); zo.setToolTip(self.a_zout.toolTip()); zo.clicked.connect(self.a_zout.trigger)
         zi = QToolButton(); zi.setText("+"); zi.setToolTip(self.a_zin.toolTip()); zi.clicked.connect(self.a_zin.trigger)
         self.zoom_box = QComboBox(); self.zoom_box.setEditable(True)
@@ -2316,10 +2311,34 @@ class MainWindow(QMainWindow):
         self.zoom_box.activated.connect(self._zoom_from_box)
         self.zoom_box.lineEdit().returnPressed.connect(self._zoom_from_box)
         self.zoom_box.lineEdit().setAlignment(Qt.AlignCenter)
+        self.zoom_box.setFixedWidth(118)
         pl.addWidget(zo); pl.addWidget(self.zoom_box); pl.addWidget(zi)
         self._zoom_btns = (zo, zi)
-        tb.addWidget(pill)
-        self.tool_tb, self.title_tb = tb, tt
+        self._zoom_pill = pill
+
+        # ---- แท็บไฟล์ด้านล่าง: กว้างเท่ากันทุกแท็บ, เปิดเยอะจนล้น = ปุ่ม ◀ ▶ เลื่อนดู + ปุ่มรายชื่อไฟล์ทั้งหมด
+        bt = QToolBar("ไฟล์ที่เปิด"); bt.setObjectName("tabtb"); bt.setMovable(False); bt.setFloatable(False)
+        bt.toggleViewAction().setVisible(False)
+        self.addToolBar(Qt.BottomToolBarArea, bt)
+        self.files_btn = QToolButton(); self.files_btn.setObjectName("filesBtn")
+        self.files_btn.setPopupMode(QToolButton.InstantPopup)
+        self.files_btn.setToolTip("รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น")
+        self.files_menu = QMenu(self.files_btn); self.files_btn.setMenu(self.files_menu)
+        self.files_menu.aboutToShow.connect(self._fill_files_menu)
+        bt.addWidget(self.files_btn)
+        self.seg_tabs = QTabBar(); self.seg_tabs.setObjectName("docTabs")
+        self.seg_tabs.setDrawBase(False); self.seg_tabs.setExpanding(False); self.seg_tabs.setTabsClosable(True)
+        self.seg_tabs.setMovable(True); self.seg_tabs.setElideMode(Qt.ElideMiddle); self.seg_tabs.setUsesScrollButtons(True)
+        self.seg_tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.seg_tabs.currentChanged.connect(lambda i: i >= 0 and i != self.tabs.currentIndex() and self.tabs.setCurrentIndex(i))
+        self.seg_tabs.tabCloseRequested.connect(self.close_tab)
+        self.seg_tabs.tabMoved.connect(lambda a, b: self.tabs.tabBar().moveTab(a, b))
+        bt.addWidget(self.seg_tabs)
+        self.tabs.tabBar().hide()
+        bt.addWidget(self.doc_sub)
+        self.tabs_tb = bt
+        bt.hide()
+        self.tool_tb = self.title_tb = tb
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -2330,11 +2349,10 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_undo_btns"):
             return
         w = self.width()
-        for b in self._undo_btns:
-            b.setToolButtonStyle(Qt.ToolButtonIconOnly if w < 1500 else Qt.ToolButtonTextBesideIcon)
-        self.zoom_box.setFixedWidth(104 if w < 1340 else 118 if w < 1400 else 150)
-        for b in self._zoom_btns:   # จอ 1280: ปุ่ม −/+ หลบไป (ยังใช้ Ctrl+ล้อเมาส์ / Ctrl+= / Ctrl+- ได้)
-            b.setVisible(w >= 1340)
+        compact = w < 1600
+        self._search_act.setVisible(not compact); self._search_btn_act.setVisible(compact)
+        for a in self._io_acts:   # จอ 1280–1366: ปุ่มเปิด/พิมพ์หลบไป (ยังใช้ Ctrl+O / Ctrl+P / 'ทั้งหมด' ได้)
+            a.setVisible(w >= 1380)
 
     def _build_all_tools(self):
         ma = self.mode_actions
@@ -2393,8 +2411,19 @@ class MainWindow(QMainWindow):
                 sb.setTabText(i, tw.tabText(i))
             sb.setTabToolTip(i, tw.tabToolTip(i))
         sb.setCurrentIndex(tw.currentIndex())
-        sb.setVisible(tw.count() > 0)
+        self.tabs_tb.setVisible(tw.count() > 0)
+        self.files_btn.setText(tr(f"ไฟล์ทั้งหมด ({tw.count()})"))
         sb.blockSignals(False)
+
+    def _fill_files_menu(self):
+        """รายชื่อไฟล์ที่เปิดทั้งหมด (ชื่อเต็ม) — ไฟล์ที่ดูอยู่มี ✓ นำหน้า (ไม่ใช้สีอย่างเดียว)."""
+        m, tw = self.files_menu, self.tabs
+        m.clear()
+        for i in range(tw.count()):
+            on = i == tw.currentIndex()
+            a = m.addAction(("✓ " if on else "      ") + f"{i + 1}. " + tw.tabText(i))
+            a.setToolTip(tw.tabToolTip(i))
+            a.triggered.connect(lambda _=False, i=i: self.tabs.setCurrentIndex(i))
 
     def _fill_hl_menu(self):
         self.hl_menu.clear()
@@ -2417,6 +2446,8 @@ class MainWindow(QMainWindow):
         self.page_spin.editingFinished.connect(lambda: self.viewer.goto(self.page_spin.value() - 1))
         sb.addPermanentWidget(self.page_spin)
         self.page_total = QLabel("/ 0"); sb.addPermanentWidget(self.page_total)
+        if hasattr(self, "_zoom_pill"):
+            sb.addPermanentWidget(self._zoom_pill)
 
     def _zoom_from_box(self, *_):
         t = self.zoom_box.currentText().strip().rstrip("%")
@@ -3425,7 +3456,14 @@ class MainWindow(QMainWindow):
         pages = self._target_pages()
         if len(pages) >= self.doc.page_count:
             QMessageBox.warning(self, APP_NAME, "ลบทุกหน้าไม่ได้ ต้องเหลืออย่างน้อย 1 หน้า"); return
-        if QMessageBox.question(self, APP_NAME, f"ลบหน้า {self._fmt(pages)} ?") != QMessageBox.Yes:
+        box = QMessageBox(QMessageBox.Warning, tr("ลบหน้า"),
+                          tr(f"ลบหน้า {self._fmt(pages)} ({len(pages)} หน้า) ออกจากไฟล์นี้?") + "\n\n"
+                          + tr("เลิกทำได้ด้วย Ctrl+Z (ก่อนบันทึก)"), parent=self)
+        b_del = box.addButton(tr("ลบหน้า"), QMessageBox.DestructiveRole)
+        b_no = box.addButton(tr("ยกเลิก"), QMessageBox.RejectRole)
+        box.setDefaultButton(b_no)   # กด Enter เผลอ = ไม่ลบ
+        box.exec()
+        if box.clickedButton() is not b_del:
             return
         self._snapshot()
         self.doc.delete_pages(pages)
@@ -4203,6 +4241,16 @@ class MainWindow(QMainWindow):
             self.run_ocr()
 
     # ------------------------------------------------------------ search
+    def _focus_search(self):
+        if self._search_act.isVisible():
+            self.search.setFocus(); self.search.selectAll()
+            return
+        b = self.tool_tb.widgetForAction(self._search_btn_act)
+        p = b.mapToGlobal(QPoint(b.width(), b.height() + 4))
+        self.search_pop.setText(self.search.text()); self.search_pop.selectAll()
+        self.search_pop.move(p.x() - self.search_pop.width(), p.y())
+        self.search_pop.show(); self.search_pop.setFocus()
+
     def do_search(self):
         q = self.search.text().strip()
         if not self.doc or not q:
@@ -4322,29 +4370,42 @@ class MainWindow(QMainWindow):
             sys.argv.remove("--updated")
             self.log(TAG_OK, f"อัปเดตเป็น v{VERSION} เรียบร้อย")
             self.state_label.setText(f"[สำเร็จ] อัปเดตเป็น v{VERSION} แล้ว")
+        if manual and getattr(self, "_install_on_exit", False) and self.upd_rel:
+            QMessageBox.information(self, APP_NAME, f"โหลด v{self.upd_rel.version} ไว้แล้ว — จะติดตั้งตอนปิดโปรแกรม\n(ตอนนี้ v{VERSION})")
+            return
+        if manual:
+            self.state_label.setText(f"[กำลังตรวจ] ตรวจสอบเวอร์ชันล่าสุด… (ตอนนี้ v{VERSION})")
         self._upd_manual = manual
-        self._upd_thread = UpdateCheck()
-        self._upd_thread.found.connect(self._on_update_found)
-        self._upd_thread.failed.connect(lambda e: self._on_update_error(e))
-        self._upd_thread.start()
+        t = UpdateCheck()
+        t.found.connect(lambda rel, m=manual: self._on_update_found(rel, m))
+        t.failed.connect(lambda e, m=manual: self._on_update_error(e, m))
+        _BG_THREADS.append(t); t.finished.connect(lambda t=t: t in _BG_THREADS and _BG_THREADS.remove(t))
+        self._upd_thread = t
+        t.start()
 
-    def _on_update_error(self, e):
-        self.log(TAG_WARN if self._upd_manual else TAG_INFO, f"ตรวจสอบอัปเดตไม่ได้: {e}")
-        if self._upd_manual:
+    def _on_update_error(self, e, manual=False):
+        self.log(TAG_WARN if manual else TAG_INFO, f"ตรวจสอบอัปเดตไม่ได้: {e}")
+        if manual:
             QMessageBox.warning(self, APP_NAME, f"ตรวจสอบอัปเดตไม่ได้ (เช็กอินเทอร์เน็ต)\n{e}")
 
-    def _on_update_found(self, rel):
+    def _on_update_found(self, rel, manual=False):
+        """เทียบเลขรุ่นก่อนเสมอ: ล่าสุดแล้ว = ซ่อนแถบอัปเดต (ถ้าค้างอยู่) + แจ้งว่าล่าสุด, ใหม่กว่า = แจ้ง/ถาม."""
         from core.updater import parse_version
         if rel is None or parse_version(rel.version) <= parse_version(VERSION):
-            if self._upd_manual:
+            self.upd_bar.hide(); self.upd_rel = None
+            if manual:
+                self.state_label.setText(f"[ล่าสุดแล้ว] ใช้ v{VERSION} ซึ่งเป็นเวอร์ชันล่าสุด")
                 QMessageBox.information(self, APP_NAME, f"ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{VERSION})")
             return
         self.upd_rel = rel
+        self.log(TAG_INFO, f"มีเวอร์ชันใหม่ v{rel.version} (ตอนนี้ v{VERSION})")
+        if manual:   # กดตรวจเอง: ถามเลย ไม่ต้องขึ้นแถบค้าง
+            self.upd_bar.hide()
+            self.state_label.setText(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version} (ตอนนี้ v{VERSION})")
+            self.start_update()
+            return
         self.upd_label.setText(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version}  (ตอนนี้ v{VERSION})")
         self.upd_bar.show()
-        self.log(TAG_INFO, f"มีเวอร์ชันใหม่ v{rel.version}")
-        if self._upd_manual:
-            self.start_update()
 
     def _show_notes(self):
         if self.upd_rel:
@@ -4360,7 +4421,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "อัปเดตอัตโนมัติใช้ได้เฉพาะ PDFThai.exe บน Windows\n"
                                     f"ดาวน์โหลดเองได้ที่:\n{rel.page}")
             return
-        if QMessageBox.question(self, "อัปเดต", f"อัปเดตเป็น v{rel.version}?\n\n"
+        if QMessageBox.question(self, "อัปเดต", f"มีเวอร์ชันใหม่: v{rel.version} (ตอนนี้ v{VERSION})\nอัปเดตเลยไหม?\n\n"
                                 "โปรแกรมจะโหลดเฉพาะไฟล์ที่เปลี่ยน แล้วถามก่อนปิดเพื่อติดตั้ง") != QMessageBox.Yes:
             return
         self.upd_prog = QProgressDialog("กำลังเตรียม…", "ยกเลิก", 0, 0, self)

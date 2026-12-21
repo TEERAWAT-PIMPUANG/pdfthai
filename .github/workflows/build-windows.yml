@@ -5,6 +5,7 @@ name: Build Windows portable
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]   # แก้แค่เอกสาร = ไม่ออกเวอร์ชันใหม่ (ไม่ให้ผู้ใช้ต้องอัปเดตโดยไม่มีอะไรเปลี่ยน)
   workflow_dispatch:
 
 permissions:

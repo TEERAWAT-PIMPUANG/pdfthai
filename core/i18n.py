@@ -41,6 +41,19 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.43: แถบแท็บไฟล์ด้านล่าง / ค้นหาแบบย่อ / ยืนยันลบหน้า / ตรวจอัปเดต
+    "ไฟล์ทั้งหมด ({})": "All files ({})", "ไฟล์ที่เปิด": "Open files",
+    "รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น": "All open files — click to switch to that file",
+    "ค้นหา — Enter = ค้นหา/ถัดไป, Esc = ปิด": "Find — Enter = find/next, Esc = close", "ค้นหา (Ctrl+F)": "Find (Ctrl+F)",
+    "ลบหน้า {} ({} หน้า) ออกจากไฟล์นี้?": "Delete page {} ({} pages) from this file?",
+    "เลิกทำได้ด้วย Ctrl+Z (ก่อนบันทึก)": "You can undo with Ctrl+Z (before saving)",
+    "[กำลังตรวจ] ตรวจสอบเวอร์ชันล่าสุด… (ตอนนี้ v{})": "[Checking] Looking for the latest version… (current v{})",
+    "[ล่าสุดแล้ว] ใช้ v{} ซึ่งเป็นเวอร์ชันล่าสุด": "[Up to date] v{} is the latest version",
+    "[อัปเดต] มีเวอร์ชันใหม่ v{} (ตอนนี้ v{})": "[Update] New version v{} (current v{})",
+    "มีเวอร์ชันใหม่ v{} (ตอนนี้ v{})": "New version v{} available (current v{})",
+    "โหลด v{} ไว้แล้ว — จะติดตั้งตอนปิดโปรแกรม\n(ตอนนี้ v{})": "v{} is already downloaded — it installs when you close the app\n(current v{})",
+    "มีเวอร์ชันใหม่: v{} (ตอนนี้ v{})\nอัปเดตเลยไหม?\n\nโปรแกรมจะโหลดเฉพาะไฟล์ที่เปลี่ยน แล้วถามก่อนปิดเพื่อติดตั้ง":
+        "New version: v{} (current v{})\nUpdate now?\n\nOnly changed files are downloaded; you are asked before closing to install",
     # ---- แท็ก/สถานะ
     "[สำเร็จ]": "[OK]", "[เตือน]": "[Warning]", "[ผิดพลาด]": "[Error]", "[ข้อมูล]": "[Info]",
     "อยู่หน้าข้อความ": "in front of text", "อยู่หลังข้อความ": "behind text", "ไม่ทับข้อความ": "not over text",
