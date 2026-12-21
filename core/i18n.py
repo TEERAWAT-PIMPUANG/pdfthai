@@ -100,6 +100,9 @@ EN: dict[str, str] = {
     "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
         "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
     "เพิ่มข้อความไม่สำเร็จ: {}": "Could not add text: {}", "ไม่ได้เพิ่มข้อความ (ว่าง)": "No text added (empty)",
+    # v0.6.53: ลากไฟล์วางกลางจอ = แท็บใหม่ / ลากวางแถบหน้า = แทรก
+    "[เปิดแท็บใหม่] ต้องการรวมไฟล์ ให้ลากไฟล์ไปวางที่แถบหน้าซ้ายมือแทน (มีเส้นบอกตำแหน่งแทรก)":
+        "[New tab] To merge files instead, drop them on the page panel on the left (a line shows where they go)",
     # v0.6.48: การ์ด "อ่าน OCR" (spinner + %)
     "อ่าน OCR": "Reading OCR",
     "หน้า {} เป็นภาพสแกน — กำลังอ่านข้อความ ({})": "Page {} is a scanned image — reading text ({})",

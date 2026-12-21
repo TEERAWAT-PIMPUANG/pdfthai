@@ -12,7 +12,7 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
-    QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QIcon, QImage, QKeySequence, QPainter,
+    QPolygon, QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QIcon, QImage, QKeySequence, QPainter,
     QPen, QPixmap, QTextDocument,
 )
 from PySide6.QtWidgets import (
@@ -1581,6 +1581,7 @@ class ThumbList(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDrop)
         self.setDefaultDropAction(Qt.MoveAction)
         self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)   # setMovement(Static) ปิดรับการวางที่ viewport -> ลากไฟล์/ลากเรียงหน้าไม่ติด
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setMinimumWidth(130)        # ลากขอบแถบหน้าเพื่อขยาย/ย่อ: ภาพย่อโตตามความกว้าง
         self.setResizeMode(QListWidget.Adjust)
@@ -1748,10 +1749,18 @@ class ThumbList(QListWidget):
             y = 20
         elif self._drop_at >= self.count():
             y = self.visualItemRect(self.item(self.count() - 1)).bottom() + 3
-        else:
-            y = self.visualItemRect(self.item(self._drop_at)).top() - 3
+        elif self._drop_at == 0:
+            y = self.visualItemRect(self.item(0)).top() - 2
+        else:   # กึ่งกลางช่องว่างระหว่างสองหน้า
+            y = (self.visualItemRect(self.item(self._drop_at - 1)).bottom() + self.visualItemRect(self.item(self._drop_at)).top()) // 2
+        y = max(3, y)
         p = QPainter(self.viewport())
-        p.setPen(QPen(QColor(0, 0, 0), 3)); p.drawLine(8, y, self.viewport().width() - 8, y)
+        p.setRenderHint(QPainter.Antialiasing)
+        W = self.viewport().width()
+        p.setPen(QPen(QColor(0, 0, 0), 3)); p.drawLine(8, y, W - 8, y)
+        p.setBrush(QColor(0, 0, 0)); p.setPen(Qt.NoPen)   # ลูกศรสองข้าง: เห็นตำแหน่งแทรกชัดแม้ไม่ดูสี
+        p.drawPolygon(QPolygon([QPoint(1, y - 6), QPoint(9, y), QPoint(1, y + 6)]))
+        p.drawPolygon(QPolygon([QPoint(W - 1, y - 6), QPoint(W - 9, y), QPoint(W - 1, y + 6)]))
         f = p.font(); f.setBold(True); p.setFont(f)
         if self._drop_kind == "move":   # แถบหน้าแคบ: บอกสั้นๆ ว่าจะกลายเป็นหน้าที่เท่าไร
             sel = sorted(self.row(it) for it in self.selectedItems())
@@ -1759,8 +1768,9 @@ class ThumbList(QListWidget):
             txt = tr(f"วางเป็นหน้า {pos}") if len(sel) <= 1 else tr(f"วาง {len(sel)} หน้า เริ่มหน้า {pos}")
         else:
             txt = tr(f"แทรกที่นี่ (ก่อนหน้า {self._drop_at + 1})") if self._drop_at < self.count() else tr("ต่อท้ายไฟล์")
-        w = p.fontMetrics().horizontalAdvance(txt) + 10
-        box = QRect(10, y - 22 if y > 24 else y + 4, w, 18)
+        w = min(p.fontMetrics().horizontalAdvance(txt) + 10, W - 24)
+        box = QRect((W - w) // 2, max(0, y - 9), w, 18)   # ป้ายคร่อมเส้น ไม่บังชื่อหน้า
+        p.setBrush(Qt.NoBrush)
         p.fillRect(box, QColor(255, 255, 255)); p.setPen(QPen(QColor(0, 0, 0), 1)); p.drawRect(box)
         p.drawText(box, Qt.AlignCenter, txt)
         p.end()
@@ -3643,27 +3653,13 @@ class MainWindow(QMainWindow):
         pdfs = [f for f in allf if f.lower().endswith(".pdf")]
         if not pdfs and not images:
             return
-        if not self.doc:
-            for f in pdfs:
-                self.load(f)
-            if images:
-                self.images_to_pdf(images)
-            return
-        mb = QMessageBox(self); mb.setWindowTitle(APP_NAME)
-        mb.setText(f"ลากมา {len(pdfs) + len(images)} ไฟล์ — ต้องการทำอะไร?")
-        mb.addButton("เปิดเป็นแท็บใหม่", QMessageBox.AcceptRole)
-        mb.addButton("รวมต่อท้ายไฟล์นี้", QMessageBox.ActionRole)
-        mb.addButton("ยกเลิก", QMessageBox.RejectRole)
-        mb.exec()
-        role = mb.buttonRole(mb.clickedButton()) if mb.clickedButton() is not None else QMessageBox.RejectRole
-        if role == QMessageBox.ActionRole:
-            return self._merge(pdfs + images)
-        if role != QMessageBox.AcceptRole:
-            return
+        # วางกลางหน้าทำงาน = เปิดเป็นแท็บใหม่ทันที (ไม่ถาม) • จะรวมไฟล์ ให้ลากไปวางที่แถบหน้าซ้ายมือ (มีเส้นบอกตำแหน่งแทรก)
         for f in pdfs:
             self.load(f)
-        if images:   # รูปเปิดเป็นแท็บใหม่ = สร้าง PDF จากรูป
+        if images:   # รูป = สร้าง PDF จากรูปเป็นแท็บใหม่
             self.images_to_pdf(images)
+        if self.doc and pdfs:
+            self.state_label.setText("[เปิดแท็บใหม่] ต้องการรวมไฟล์ ให้ลากไฟล์ไปวางที่แถบหน้าซ้ายมือแทน (มีเส้นบอกตำแหน่งแทรก)")
 
     def open_dialog(self):
         files, _ = QFileDialog.getOpenFileNames(self, "เปิดไฟล์ (เลือกได้หลายไฟล์ — เปิดเป็นแท็บ)", "",
