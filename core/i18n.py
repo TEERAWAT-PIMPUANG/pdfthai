@@ -41,6 +41,24 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.44: แยกหน้าต่าง / เปิดโฟลเดอร์ / คัดลอก-วางกล่องข้อความ
+    "คัดลอก (Ctrl+C)": "Copy (Ctrl+C)", "วางกล่องข้อความ (Ctrl+V)": "Paste text box (Ctrl+V)",
+    "วาง (คลิปบอร์ดไม่มีกล่องข้อความ/รูป)": "Paste (clipboard has no text box/image)",
+    "[คัดลอกแล้ว] กล่องข้อความ \"{}\" — วางด้วย Ctrl+V หรือคลิกขวาที่ว่าง → วาง":
+        "[Copied] Text box \"{}\" — paste with Ctrl+V, or right-click an empty spot → Paste",
+    "[คัดลอกแล้ว] ข้อความคอมเมนต์ {} ตัวอักษร": "[Copied] Comment text, {} characters",
+    "[วางไม่ได้] ข้อมูลในคลิปบอร์ดเสีย: {}": "[Cannot paste] Clipboard data is damaged: {}",
+    "วางกล่องข้อความ หน้า {}: \"{}\"": "Paste text box, page {}: \"{}\"",
+    "เปิดในหน้าต่างใหม่": "Open in New Window", "เปิดในหน้าต่างใหม่  (ลากแท็บออกได้)": "Open in New Window  (or drag the tab out)",
+    "เปิดในหน้าต่างใหม่ (ต้องเปิดไว้มากกว่า 1 ไฟล์)": "Open in New Window (needs more than 1 open file)",
+    "ย้ายไฟล์นี้ไปเปิดอีกหน้าต่าง (หรือลากแท็บออกนอกแถบ)": "Move this file to another window (or drag its tab out of the bar)",
+    "เปิดโฟลเดอร์ที่เก็บไฟล์": "Open Containing Folder", "คัดลอกที่อยู่ไฟล์": "Copy File Path",
+    "เปิด File Explorer ที่โฟลเดอร์ของไฟล์นี้ (เลือกไฟล์ไว้ให้)": "Open File Explorer at this file's folder (file selected)",
+    "[เตือน] ไฟล์นี้ยังไม่ได้บันทึก / ไม่พบไฟล์ในเครื่อง": "[Warning] This file is not saved yet / not found on disk",
+    "[เปิดโฟลเดอร์] {}": "[Folder opened] {}",
+    "[แยกหน้าต่าง] {} เปิดในหน้าต่างใหม่แล้ว": "[New window] {} is now in a new window",
+    "[แยกไม่ได้] ต้องเปิดไว้มากกว่า 1 ไฟล์ จึงจะแยกไฟล์ไปอีกหน้าต่างได้": "[Cannot split] Open more than 1 file to move one to another window",
+    "ย้ายมาจากหน้าต่างอื่น: {}": "Moved here from another window: {}",
     # v0.6.43: แถบแท็บไฟล์ด้านล่าง / ค้นหาแบบย่อ / ยืนยันลบหน้า / ตรวจอัปเดต
     "ไฟล์ทั้งหมด ({})": "All files ({})", "ไฟล์ที่เปิด": "Open files",
     "รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น": "All open files — click to switch to that file",

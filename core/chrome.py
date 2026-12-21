@@ -60,16 +60,17 @@ def qss() -> str:
 QMainWindow { background:%(bg)s; }
 QToolBar#titletb { background:%(bar)s; border:none; padding:6px 12px; spacing:8px; }
 QToolBar#tooltb { background:%(bar)s; border:none; border-bottom:1px solid %(line)s; padding:3px 10px; spacing:4px; }
-QToolBar#tabtb { background:%(bg)s; border:none; border-top:1px solid %(line)s; padding:0px 6px; spacing:6px; }
+QToolBar#tabtb { background:%(bg)s; border:none; padding:2px; spacing:6px; }
 QTabBar#docTabs { background:transparent; }
-QTabBar#docTabs::tab { width:200px; background:%(chip)s; border:1px solid %(line)s; border-top:none; padding:4px 6px 5px 12px;
-    margin:0px 1px 3px 0px; border-bottom-left-radius:8px; border-bottom-right-radius:8px; color:%(sub)s; }
-QTabBar#docTabs::tab:selected { background:%(bar)s; color:%(ink)s; font-weight:bold; border:2px solid %(accent)s; border-top:none; padding:4px 5px 4px 11px; }
+QTabBar#docTabs::tab { width:200px; background:%(chip)s; border:1px solid %(line)s; border-bottom:none; padding:3px 6px 3px 12px;
+    margin:0px 1px 0px 0px; border-top-left-radius:8px; border-top-right-radius:8px; color:%(sub)s; }
+QTabBar#docTabs::tab:selected { background:%(bar)s; color:%(ink)s; font-weight:bold; border:1px solid %(line)s; border-bottom:none;
+    border-top:3px solid %(accent)s; padding:1px 6px 3px 12px; }
 QTabBar#docTabs::tab:hover:!selected { background:%(hover)s; color:%(ink)s; }
 QTabBar#docTabs::scroller { width:64px; }
 QTabBar#docTabs QToolButton { background:%(bar)s; border:1px solid %(line)s; border-radius:6px; margin:1px; min-width:28px; }
 QTabBar#docTabs QToolButton:hover { background:%(hover)s; }
-QToolButton#filesBtn { border:1px solid %(line)s; border-radius:7px; padding:3px 10px; background:%(bar)s; color:%(ink)s; }
+QToolButton#filesBtn { border:1px solid %(line)s; border-radius:7px; padding:1px 10px; background:%(bar)s; color:%(ink)s; }
 QToolButton#filesBtn:hover { background:%(hover)s; }
 QFrame#toolGroup { background:%(chip)s; border-radius:12px; }
 QFrame#toolGroup QToolButton { border:none; border-radius:9px; padding:1px 3px; min-width:56px; color:%(ink)s; background:transparent; }

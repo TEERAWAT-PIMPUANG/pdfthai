@@ -59,6 +59,7 @@ class TextBoxEditor(QTextEdit):
         self.setStyleSheet(f"QTextEdit{{background:{_css_rgb(st.fill) if st.fill is not None else 'rgba(255,255,255,0)'};"
                            f"color:{_css_rgb(st.color)}; border:{border};}}")
         self.document().setDocumentMargin(T.PAD * z)
+        self.setTabStopDistance(T.TAB * z)   # ระยะแท็บเท่าตอนวาดจริง (ไม่งั้นพิมพ์แล้วห่าง กดออกแล้วชิด)
         self._fit()
 
     def _fit(self):
@@ -67,7 +68,7 @@ class TextBoxEditor(QTextEdit):
         bw = max(1, round(self.st.bw * z)) if T.has_border(self.st) else 1
         self.document().setTextWidth(max(10.0, r.width() - 2 * bw))
         h = max(self.document().size().height(), self.fontMetrics().lineSpacing() + 2 * T.PAD * z) + 2 * bw
-        self.setGeometry(int(r.x()), int(r.y()), int(r.width()), int(h + 1))
+        self.setGeometry(round(r.x()), round(r.y()), round(r.width()), int(h + 1))
         self.verticalScrollBar().setValue(0)
 
     def keyPressEvent(self, e):

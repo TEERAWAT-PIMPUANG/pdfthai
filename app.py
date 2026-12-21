@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
     QCheckBox, QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea,
-    QSpinBox, QStackedWidget, QStyle, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
+    QSpinBox, QStackedWidget, QStyle, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
 )
 
 from core.ocr import ocr_document
@@ -578,13 +578,15 @@ class PageWidget(QLabel):
 
     def contextMenuEvent(self, e):
         """คลิกขวาในโหมดแก้ไข = เมนูเครื่องมือ: รูป (แม้มีข้อความทับ), ข้อความ, วางรูป."""
-        if self.viewer.mode in ("select", "area", "pointer") and not self.viewer.inline_active():
+        if self.viewer.mode in ("select", "area", "pointer", "comment") and not self.viewer.inline_active():
             m = QMenu(self)
-            it = self.viewer.annot_at(self.index, self.to_pdf(e.pos()))
+            pt = self.to_pdf(e.pos())
+            it = self.viewer.annot_at(self.index, pt)
             if it is not None:
                 self.viewer.select_ann(self.index, it.xref)
                 emit = lambda mode, arg=None: self.viewer.request_action.emit(mode, self.index, (it, arg, None))
                 if it.kind in ("FreeText", "Text"):
+                    m.addAction("คัดลอก (Ctrl+C)", lambda: emit("annotcopy"))
                     m.addAction("แก้ข้อความคอมเมนต์ (ดับเบิลคลิก)", lambda: emit("annotedit"))
                 if it.kind == "Highlight":
                     sub = m.addMenu("เปลี่ยนสีไฮไลต์")
@@ -593,8 +595,17 @@ class PageWidget(QLabel):
                 m.addAction(f"ลบ{ANN_TYPES.get(it.kind, it.kind)}นี้ (Delete)", lambda: emit("annotdelete"))
                 m.exec(e.globalPos())
                 return
-            if self.viewer.mode == "pointer":
+            md = QApplication.clipboard().mimeData()
+            if md is not None and md.hasFormat(TB_MIME):
+                m.addAction("วางกล่องข้อความ (Ctrl+V)", lambda: self.viewer.request_action.emit("objpaste", self.index, (None, pt)))
+            elif not QApplication.clipboard().image().isNull():
+                m.addAction("วางรูป (Ctrl+V)", lambda: self.viewer.request_action.emit("objpaste", self.index, (None, pt)))
+            else:
+                m.addAction("วาง (คลิปบอร์ดไม่มีกล่องข้อความ/รูป)").setEnabled(False)
+            if self.viewer.mode in ("pointer", "comment"):
+                m.exec(e.globalPos())
                 return
+            m.addSeparator()
             sel = self.viewer.sel
             if sel and sel["page"] == self.index:
                 self.viewer.bar.fill_menu(m)
@@ -632,18 +643,24 @@ class PageWidget(QLabel):
         if self.viewer.objs_on(self.index):
             m.addAction("แปลงตัวอักษรที่เป็นรูปทั้งหน้านี้ (OCR)…", lambda: emit("pageocr", (None, None)))
             m.addSeparator()
-        has = not QApplication.clipboard().image().isNull()
-        a = m.addAction("วางรูป (Ctrl+V)" if has else "วางรูป (ไม่มีรูปในคลิปบอร์ด)", lambda: emit("objpaste", (None, pt)))
-        a.setEnabled(has)
+        md = QApplication.clipboard().mimeData()
+        if md is not None and md.hasFormat(TB_MIME):
+            m.addAction("วางกล่องข้อความ (Ctrl+V)", lambda: emit("objpaste", (None, pt)))
+        else:
+            has = not QApplication.clipboard().image().isNull()
+            a = m.addAction("วางรูป (Ctrl+V)" if has else "วางรูป (ไม่มีรูปในคลิปบอร์ด)", lambda: emit("objpaste", (None, pt)))
+            a.setEnabled(has)
         m.addAction("แทรกรูปจากไฟล์… (Ctrl+Shift+I)", lambda: emit("objinsert", (None, pt)))
         m.exec(e.globalPos())
 
     def keyPressEvent(self, e):
         sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
         k, ctrl = e.key(), bool(e.modifiers() & Qt.ControlModifier)
-        if self.viewer.mode in ("select", "area", "pointer"):
+        if self.viewer.mode in ("select", "area", "pointer", "comment"):
             it = self.viewer.selected_ann(self.index)
             if it is not None:
+                if ctrl and k == Qt.Key_C and not self.viewer.sel:
+                    self.viewer.request_action.emit("annotcopy", self.index, (it, None, None)); e.accept(); return
                 if k in (Qt.Key_Delete, Qt.Key_Backspace):
                     self.viewer.request_action.emit("annotdelete", self.index, (it, None, None)); e.accept(); return
                 if k == Qt.Key_Escape:
@@ -1849,6 +1866,52 @@ def _reopen_files() -> list[str]:
 
 
 # ---------------------------------------------------------------- main window
+TB_MIME = "application/x-pdfthai-textbox"   # คลิปบอร์ด: กล่องข้อความคอมเมนต์ (ข้อความ + รูปแบบ + ขนาด)
+_WINDOWS: list = []   # ทุกหน้าต่างหลักในโปรแกรม (ลากแท็บออก = หน้าต่างใหม่ในโปรแกรมเดียวกัน)
+
+
+def _live_windows(exclude=None) -> list:
+    out = []
+    for w in list(_WINDOWS):
+        try:
+            if w is not exclude and w.isVisible():
+                out.append(w)
+        except RuntimeError:          # ถูกลบไปแล้ว
+            _WINDOWS.remove(w)
+    return out
+
+
+class _DocTabBar(QTabBar):
+    """แท็บไฟล์: ลากแท็บออกนอกแถบ (ขึ้น/ลงเกิน ~40 px) = แยกเป็นหน้าต่างใหม่ ณ ตำแหน่งที่ปล่อย."""
+    detach = Signal(int, QPoint)
+
+    def __init__(self):
+        super().__init__()
+        self._press = None
+
+    def mousePressEvent(self, e):
+        self._press = self.tabAt(e.position().toPoint()) if e.button() == Qt.LeftButton else None
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        p = e.position().toPoint()
+        if (self._press is not None and self._press >= 0 and e.buttons() & Qt.LeftButton and self.count() > 1
+                and (p.y() < -40 or p.y() > self.height() + 40)):
+            i, g = self._press, e.globalPosition().toPoint()
+            self._press = None
+            from PySide6.QtGui import QMouseEvent
+            rel = QMouseEvent(QEvent.MouseButtonRelease, e.position(), e.globalPosition(), Qt.LeftButton,
+                              Qt.NoButton, Qt.NoModifier)
+            super().mouseReleaseEvent(rel)            # จบการลากสลับลำดับของ Qt ก่อน
+            QTimer.singleShot(0, lambda: self.detach.emit(i, g))
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        self._press = None
+        super().mouseReleaseEvent(e)
+
+
 class MainWindow(QMainWindow):
     # ค่าของไฟล์ในแท็บปัจจุบัน
     doc = _tab_attr("doc", lambda: None)
@@ -1858,8 +1921,10 @@ class MainWindow(QMainWindow):
     security = _tab_attr("security", lambda: None)
     ocr_text = _tab_attr("ocr_text", str)
 
-    def __init__(self):
+    def __init__(self, secondary: bool = False):
         super().__init__()
+        self.secondary = secondary        # หน้าต่างที่แยกแท็บออกมา (ไม่ตรวจอัปเดตซ้ำ)
+        _WINDOWS.append(self)
         self.resize(1400, 900)
         self.setStyleSheet(chrome.qss())
         self.setAcceptDrops(True)
@@ -1918,7 +1983,7 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
         self._alt_alone = False
         self._update_ui()
-        if not getattr(self, "startup_checked", False):   # ตรวจตอนเปิดไปแล้ว ไม่ต้องตรวจซ้ำ
+        if not getattr(self, "startup_checked", False) and not secondary:   # ตรวจตอนเปิดไปแล้ว ไม่ต้องตรวจซ้ำ
             QTimer.singleShot(2500, lambda: self.check_update(manual=False))
         # สแกนฟอนต์ในเครื่องล่วงหน้า (ครั้งแรกอาจใช้หลายวินาที ครั้งต่อไปใช้แคช) — ใช้ตอนแก้ข้อความ
         import threading
@@ -2006,6 +2071,81 @@ class MainWindow(QMainWindow):
         self._on_tab_changed(self.tabs.currentIndex())
         return True
 
+    # ------------------------------------------------------------ แยกแท็บเป็นหน้าต่างใหม่ / เปิดโฟลเดอร์
+    def _tab_menu(self, pos):
+        i = self.seg_tabs.tabAt(pos)
+        if i < 0:
+            return
+        st = self.tabs.widget(i).state
+        m = QMenu(self)
+        a = m.addAction("เปิดในหน้าต่างใหม่  (ลากแท็บออกได้)", lambda: self.detach_tab(i))
+        if self.tabs.count() < 2:
+            a.setEnabled(False); a.setText(tr("เปิดในหน้าต่างใหม่ (ต้องเปิดไว้มากกว่า 1 ไฟล์)"))
+        b = m.addAction("เปิดโฟลเดอร์ที่เก็บไฟล์", lambda: self.open_folder(st.path))
+        b.setEnabled(bool(st.path))
+        c = m.addAction("คัดลอกที่อยู่ไฟล์", lambda: QApplication.clipboard().setText(str(st.path)))
+        c.setEnabled(bool(st.path))
+        m.addSeparator()
+        m.addAction("ปิดแท็บนี้", lambda: self.close_tab(i))
+        m.exec(self.seg_tabs.mapToGlobal(pos))
+
+    def open_folder(self, path=None):
+        """เปิด File Explorer ที่โฟลเดอร์ของไฟล์ และเลือกไฟล์นั้นไว้ให้."""
+        path = Path(path or self.path or "")
+        if not str(path) or not path.exists():
+            return self.state_label.setText("[เตือน] ไฟล์นี้ยังไม่ได้บันทึก / ไม่พบไฟล์ในเครื่อง")
+        if sys.platform == "win32":
+            import subprocess
+            subprocess.Popen(f'explorer /select,"{os.path.normpath(str(path))}"')
+        else:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+        self.state_label.setText(f"[เปิดโฟลเดอร์] {path.parent}")
+
+    def detach_tab(self, i: int, gpos: QPoint | None = None):
+        """ย้ายแท็บ i ไปหน้าต่างใหม่ (โปรแกรมเดียวกัน) — ย้ายทั้งไฟล์ที่แก้ค้าง, เลิกทำ/ทำซ้ำ, หน้าที่ดู, ซูม."""
+        w = self.tabs.widget(i)
+        if w is None:
+            return None
+        if self.tabs.count() < 2:
+            self.state_label.setText("[แยกไม่ได้] ต้องเปิดไว้มากกว่า 1 ไฟล์ จึงจะแยกไฟล์ไปอีกหน้าต่างได้")
+            return None
+        w.finish_inline()
+        st = w.state
+        nw = MainWindow(secondary=True)
+        nw.resize(self.size())
+        if gpos is not None:
+            nw.move(gpos - QPoint(160, 20))
+        else:
+            nw.move(self.pos() + QPoint(48, 48))
+        nw.show()
+        nw._adopt(st, w.current, None if w.fit_width else w.zoom, self.tabs.tabText(i))
+        self.tabs.removeTab(self.tabs.indexOf(w))
+        self.thumb_stack.removeWidget(st.thumbs)
+        st.thumbs.deleteLater(); w.deleteLater()
+        if self._last_viewer is w:
+            self._last_viewer = None
+        self._on_tab_changed(self.tabs.currentIndex())
+        name = st.path.name if st.path else tr("ไม่มีชื่อ")
+        self.state_label.setText(f"[แยกหน้าต่าง] {name} เปิดในหน้าต่างใหม่แล้ว")
+        nw.raise_(); nw.activateWindow()
+        return nw
+
+    def _adopt(self, src: "DocTab", page: int = 0, zoom: float | None = None, title: str = ""):
+        t = self._new_tab(title or (src.path.name if src.path else "ไม่มีชื่อ"))
+        for k in ("doc", "path", "history", "redo", "base_msg", "dirty", "security", "ocr_text", "auto_ocr_tried"):
+            setattr(t, k, getattr(src, k))
+        src.doc = None; src.history = []; src.redo = []
+        t.viewer.set_doc(t.doc)
+        t.thumbs.load(t.doc)
+        if zoom is not None:
+            t.viewer.set_zoom(zoom)
+        QTimer.singleShot(0, lambda: t.viewer.goto(page))
+        self.log(TAG_INFO, f"ย้ายมาจากหน้าต่างอื่น: {t.path or title}")
+        self._update_ui()
+        return t
+
     def _confirm_all(self) -> bool:
         for i in range(self.tabs.count()):
             if self.tabs.widget(i).state.dirty:
@@ -2063,6 +2203,10 @@ class MainWindow(QMainWindow):
         self.a_history = self._act("ประวัติการแก้ไข", lambda: (self.dock_history.show(), self.dock_history.raise_()),
                                    "Ctrl+H", "☷", "ดูทุกขั้นที่แก้ไข แล้วคลิกเพื่อย้อนกลับ")
         self.a_props = self._act("คุณสมบัติเอกสาร", self.show_props, "Ctrl+D")
+        self.a_folder = self._act("เปิดโฟลเดอร์ที่เก็บไฟล์", lambda: self.open_folder(), None, None,
+                                  "เปิด File Explorer ที่โฟลเดอร์ของไฟล์นี้ (เลือกไฟล์ไว้ให้)")
+        self.a_detach = self._act("เปิดในหน้าต่างใหม่", lambda: self.detach_tab(self.tabs.currentIndex()), None, None,
+                                  "ย้ายไฟล์นี้ไปเปิดอีกหน้าต่าง (หรือลากแท็บออกนอกแถบ)")
         self.a_insert_img = self._act("แทรกรูป…", lambda: self.insert_image_file(), "Ctrl+Shift+I", "▣",
                                       "แทรกรูปจากไฟล์ (PNG, JPG ฯลฯ) ลงหน้านี้ แล้วลาก/ปรับขนาดได้")
         self.a_paste = self._act("วางรูป", lambda: self.paste_image_clipboard(), "Ctrl+V", None,
@@ -2094,7 +2238,7 @@ class MainWindow(QMainWindow):
                             self.a_clearform, self.a_save, self.a_saveas, self.a_close, self.a_merge, self.a_insert,
                             self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
                             self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
-                            self.a_props, self.a_prev, self.a_next, self.a_zin, self.a_zout, self.a_fit, self.a_history,
+                            self.a_props, self.a_folder, self.a_detach, self.a_prev, self.a_next, self.a_zin, self.a_zout, self.a_fit, self.a_history,
                             *self.mode_actions.values()]
 
     def _build_menus(self):
@@ -2102,7 +2246,7 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("ไฟล์")
         for a in (self.a_open, self.a_img2pdf, None, self.a_save, self.a_saveas, None, self.a_print, None,
                   self.a_merge, None, self.a_security, None,
-                  self.a_txt, self.a_img, None, self.a_props, None, self.a_close):
+                  self.a_txt, self.a_img, None, self.a_props, self.a_folder, self.a_detach, None, self.a_close):
             m.addSeparator() if a is None else m.addAction(a)
         self.a_default_pdf = self._act("ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…", self.set_default_pdf, None, None,
                                        "ให้ไฟล์ PDF ในเครื่องแสดงไอคอน PDFThai และดับเบิลคลิกแล้วเปิดด้วย PDFThai")
@@ -2213,12 +2357,12 @@ class MainWindow(QMainWindow):
             b.setIconSize(QSize(20, 20))
             return b
 
-        # ---- แถวเดียว (กระชับ): [แถบหน้า][เลิกทำ][ทำซ้ำ] • เครื่องมือ • [ค้นหา][เปิด][พิมพ์][บันทึก]
-        #      แท็บไฟล์ย้ายไปด้านล่าง, ซูมย้ายไปแถบสถานะ (มุมขวาล่าง แบบ Acrobat/Word)
+        # ---- แถวเครื่องมือ (กระชับ): [แถบหน้า][เลิกทำ][ทำซ้ำ] • เครื่องมือ • [ค้นหา][เปิด][พิมพ์][บันทึก]
+        #      อยู่ใต้แถวแท็บไฟล์, ซูมอยู่แถบสถานะ (มุมขวาล่าง แบบ Acrobat/Word)
         self.a_side = QAction(chrome.icon("side", 20, tint=True), "แถบหน้า", self)
         self.a_side.setToolTip("ซ่อน/แสดงแถบหน้า"); self.a_side.triggered.connect(
             lambda: self.dock_thumbs.setVisible(not self.dock_thumbs.isVisible()))
-        self.doc_title = QLabel(APP_NAME)   # ชื่อไฟล์อยู่ที่แท็บด้านล่าง + ชื่อหน้าต่าง
+        self.doc_title = QLabel(APP_NAME)   # ชื่อไฟล์อยู่ที่แท็บด้านบน + ชื่อหน้าต่าง
         self.doc_sub = QLabel(""); self.doc_sub.setObjectName("docSub")
         # ---- แถวเครื่องมือ
         tb = QToolBar("เครื่องมือ"); tb.setObjectName("tooltb"); tb.setMovable(False); tb.setFloatable(False)
@@ -2316,23 +2460,27 @@ class MainWindow(QMainWindow):
         self._zoom_btns = (zo, zi)
         self._zoom_pill = pill
 
-        # ---- แท็บไฟล์ด้านล่าง: กว้างเท่ากันทุกแท็บ, เปิดเยอะจนล้น = ปุ่ม ◀ ▶ เลื่อนดู + ปุ่มรายชื่อไฟล์ทั้งหมด
+        # ---- แท็บไฟล์บนสุด (เครื่องมืออยู่ใต้แท็บ แบบเบราว์เซอร์/Acrobat): กว้างเท่ากันทุกแท็บ,
+        #      เปิดเยอะจนล้น = ปุ่ม ◀ ▶ เลื่อนดู + ปุ่มรายชื่อไฟล์ทั้งหมด, ลากแท็บออก = แยกหน้าต่าง
         bt = QToolBar("ไฟล์ที่เปิด"); bt.setObjectName("tabtb"); bt.setMovable(False); bt.setFloatable(False)
         bt.toggleViewAction().setVisible(False)
-        self.addToolBar(Qt.BottomToolBarArea, bt)
+        self.insertToolBar(tb, bt); self.insertToolBarBreak(tb)
         self.files_btn = QToolButton(); self.files_btn.setObjectName("filesBtn")
         self.files_btn.setPopupMode(QToolButton.InstantPopup)
         self.files_btn.setToolTip("รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น")
         self.files_menu = QMenu(self.files_btn); self.files_btn.setMenu(self.files_menu)
         self.files_menu.aboutToShow.connect(self._fill_files_menu)
         bt.addWidget(self.files_btn)
-        self.seg_tabs = QTabBar(); self.seg_tabs.setObjectName("docTabs")
+        self.seg_tabs = _DocTabBar(); self.seg_tabs.setObjectName("docTabs")
         self.seg_tabs.setDrawBase(False); self.seg_tabs.setExpanding(False); self.seg_tabs.setTabsClosable(True)
         self.seg_tabs.setMovable(True); self.seg_tabs.setElideMode(Qt.ElideMiddle); self.seg_tabs.setUsesScrollButtons(True)
         self.seg_tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.seg_tabs.currentChanged.connect(lambda i: i >= 0 and i != self.tabs.currentIndex() and self.tabs.setCurrentIndex(i))
         self.seg_tabs.tabCloseRequested.connect(self.close_tab)
         self.seg_tabs.tabMoved.connect(lambda a, b: self.tabs.tabBar().moveTab(a, b))
+        self.seg_tabs.detach.connect(lambda i, g: self.detach_tab(i, g))
+        self.seg_tabs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.seg_tabs.customContextMenuRequested.connect(self._tab_menu)
         bt.addWidget(self.seg_tabs)
         self.tabs.tabBar().hide()
         bt.addWidget(self.doc_sub)
@@ -2361,7 +2509,7 @@ class MainWindow(QMainWindow):
              + [self.a_insert_img, self.a_paste, self.a_undo, self.a_redo, self.a_history]),
             ("คอมเมนต์", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [self.a_comments]),
             ("วาด", [ma[k] for k in DRAW_MODES]),
-            ("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_merge, self.a_img2pdf, self.a_props, self.a_close]),
+            ("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_merge, self.a_img2pdf, self.a_props, self.a_folder, self.a_detach, self.a_close]),
             ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
             ("ลายเซ็นและฟอร์ม", [self.a_stamp, self.a_clearform]),
             ("ปกป้องข้อมูล", [self.a_security, ma["redact"]]),
@@ -2810,10 +2958,12 @@ class MainWindow(QMainWindow):
         self.state_label.setText("[วางแล้ว] ลากรูป = ย้าย • ลากมุม = ย่อ-ขยาย • ปรับตำแหน่ง/ขนาด/ความละเอียดได้ที่แผงขวา")
 
     def paste_image_clipboard(self, index=None, pt=None):
-        """Ctrl+V: วางรูปจากคลิปบอร์ด — รูปที่คัดลอกจากโปรแกรมอื่น หรือไฟล์รูปที่คัดลอกใน File Explorer."""
+        """Ctrl+V: กล่องข้อความที่คัดลอกไว้ (Ctrl+C) หรือรูป — รูปที่คัดลอกจากโปรแกรมอื่น / ไฟล์รูปใน File Explorer."""
         if not self.cur:
             return
         md = QApplication.clipboard().mimeData()
+        if md is not None and md.hasFormat(TB_MIME):
+            return self.paste_textbox(bytes(md.data(TB_MIME)), index, pt)
         exts = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".jfif"}
         files = [Path(u.toLocalFile()) for u in (md.urls() if md and md.hasUrls() else []) if u.isLocalFile()]
         files = [f for f in files if f.suffix.lower() in exts and f.is_file()]
@@ -2844,6 +2994,56 @@ class MainWindow(QMainWindow):
             self.history.pop()
             return
         self._show_placed(index, rects, "วางรูป")
+
+    def copy_annot(self, index, it):
+        """Ctrl+C บนกล่องข้อความ: เก็บข้อความ + รูปแบบ + ขนาด (วางซ้ำได้ทุกไฟล์/ทุกหน้าต่าง) และข้อความล้วน (วางในโปรแกรมอื่น)."""
+        from PySide6.QtCore import QMimeData
+        doc = self.doc
+        a = next((x for x in doc[index].annots() or [] if x.xref == it.xref), None)
+        text = (a.info.get("content", "") if a is not None else "") or it.content or ""
+        md = QMimeData(); md.setText(text)
+        st = TB.get_style(doc, it.xref) if it.kind == "FreeText" else None
+        if st is not None:
+            r = pymupdf.Rect(it.box)
+            md.setData(TB_MIME, json.dumps({"text": text, "style": st.to_json(), "w": r.width, "h": r.height,
+                                            "rect": [r.x0, r.y0, r.x1, r.y1], "page": index,
+                                            "doc": f"{os.getpid()}:{id(doc)}",
+                                            "min_h": TB.get_min_h(doc, it.xref)}, ensure_ascii=False).encode("utf-8"))
+        QApplication.clipboard().setMimeData(md)
+        one = text.replace("\n", " / ")[:40]
+        self.state_label.setText(f"[คัดลอกแล้ว] กล่องข้อความ \"{one}\" — วางด้วย Ctrl+V หรือคลิกขวาที่ว่าง → วาง"
+                                 if st is not None else f"[คัดลอกแล้ว] ข้อความคอมเมนต์ {len(text)} ตัวอักษร")
+
+    def paste_textbox(self, raw: bytes, index=None, pt=None):
+        """วางกล่องข้อความที่คัดลอกไว้: ตรงเมาส์/จุดที่คลิกขวา; ถ้าชี้อยู่บนกล่องต้นฉบับ (เพิ่งกด Ctrl+C) = เยื้องลงขวา 12 pt."""
+        try:
+            d = json.loads(raw.decode("utf-8"))
+            st = TB.TBStyle.from_json(d["style"])
+        except Exception as ex:
+            return self.state_label.setText(f"[วางไม่ได้] ข้อมูลในคลิปบอร์ดเสีย: {ex}")
+        if index is None:
+            index, pt, _ = self._target_point()
+        page = self.doc[index]
+        w, h = float(d["w"]), float(d["h"])
+        src = pymupdf.Rect(d["rect"])
+        same = d.get("doc") == f"{os.getpid()}:{id(self.doc)}" and d.get("page") == index
+        if pt is None or (same and src.contains(pymupdf.Point(pt))):
+            x0, y0 = (src.x0 + 12, src.y0 + 12) if same else (36, 36)
+        else:
+            x0, y0 = pt.x, pt.y
+        pr = page.rect
+        x0 = min(max(pr.x0 + 2, x0), max(pr.x0 + 2, pr.x1 - w - 2))
+        y0 = min(max(pr.y0 + 2, y0), max(pr.y0 + 2, pr.y1 - h - 2))
+        self.viewer.finish_inline()
+        self._snapshot()
+        a = TB.add_textbox(page, pymupdf.Rect(x0, y0, x0 + w, y0 + h), d.get("text", ""), st,
+                           min_h=float(d.get("min_h") or 0))
+        x = a.xref
+        del a, page
+        one = d.get("text", "").replace("\n", " / ")[:40]
+        self._changed(f"วางกล่องข้อความ หน้า {index + 1}: \"{one}\"", rebuild=False, pages=[index])
+        self.viewer.select_ann(index, x)
+        QTimer.singleShot(0, self._tb_sync)
 
     def insert_image_file(self, index=None, pt=None):
         if not self.cur:
@@ -3369,11 +3569,24 @@ class MainWindow(QMainWindow):
             self.viewer.finish_inline()
         if not self._confirm_all():
             e.ignore(); self._restart = False; return
+        others = _live_windows(exclude=self)
+        restart = getattr(self, "_restart", False)
+        files_all = []
+        if restart:   # เปิดโปรแกรมใหม่ = ปิดทุกหน้าต่าง (ถามบันทึกทีละหน้าต่าง) แล้วเปิดไฟล์ทั้งหมดคืน
+            for o in others:
+                files_all += [str(o.tabs.widget(i).state.path) for i in range(o.tabs.count()) if o.tabs.widget(i).state.path]
+                if not o.close():
+                    e.ignore(); self._restart = False; return
+            others = []
         e.accept()
-        if getattr(self, "_restart", False):
+        if others:    # ยังมีหน้าต่างอื่นเปิดอยู่: ส่งต่อหน้าที่ (ติดตั้งอัปเดตตอนปิด) ให้หน้าต่างที่เหลือ
+            if getattr(self, "_install_on_exit", False):
+                others[0]._install_on_exit = True; others[0].upd_rel = self.upd_rel
+            return
+        if restart:
             from PySide6.QtCore import QProcess
             files = [str(self.tabs.widget(i).state.path) for i in range(self.tabs.count())
-                     if self.tabs.widget(i).state.path]
+                     if self.tabs.widget(i).state.path] + files_all
             args = files if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())] + files
             if getattr(self, "ipc", None) is not None:   # ปิดช่องรับไฟล์ก่อน ไม่งั้นตัวใหม่จะส่งไฟล์มาที่ตัวเก่าแล้วปิดไป
                 self.ipc.close()
@@ -3404,19 +3617,26 @@ class MainWindow(QMainWindow):
         winassoc.open_settings()
 
     def _ipc_receive(self):
-        """มีคนดับเบิลคลิกไฟล์ PDF ขณะโปรแกรมเปิดอยู่: เปิดเป็นแท็บใหม่ในหน้าต่างนี้."""
+        """มีคนดับเบิลคลิกไฟล์ PDF ขณะโปรแกรมเปิดอยู่: เปิดเป็นแท็บใหม่ในหน้าต่างที่ใช้ล่าสุด
+        (หน้าต่างนี้อาจถูกปิดไปแล้วถ้ามีหน้าต่างที่แยกออกมายังเปิดอยู่)."""
+        files = []
         while self.ipc.hasPendingConnections():
             c = self.ipc.nextPendingConnection()
             data = b""
             while c.waitForReadyRead(800):
                 data += bytes(c.readAll())
             c.close()
-            for f in data.decode("utf-8", "replace").splitlines():
-                if f.strip() and f != "<show>":
-                    self.load(f.strip())
-        if self.isMinimized():
-            self.showNormal()
-        self.raise_(); self.activateWindow()
+            files += [f.strip() for f in data.decode("utf-8", "replace").splitlines() if f.strip() and f != "<show>"]
+        aw = QApplication.activeWindow()
+        live = _live_windows()
+        target = aw if aw in live else (live[-1] if live else self)
+        if not target.isVisible():
+            target.show()
+        for f in files:
+            target.load(f)
+        if target.isMinimized():
+            target.showNormal()
+        target.raise_(); target.activateWindow()
 
     def show_props(self):
         m = self.doc.metadata or {}
@@ -3754,6 +3974,8 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- ย้าย/แก้/ลบ คอมเมนต์ที่มีอยู่
     def _annot_action(self, mode, index, it, dx, dy):
         kind = ANN_TYPES.get(it.kind, it.kind)
+        if mode == "annotcopy":
+            return self.copy_annot(index, it)
         if mode == "annotmove":
             self._snapshot()
             try:

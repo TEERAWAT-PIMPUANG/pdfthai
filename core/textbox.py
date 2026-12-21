@@ -22,6 +22,8 @@ TB_KEY = "PDFThaiTB"
 TBH_KEY = "PDFThaiTBH"   # ความสูงที่ผู้ใช้ลากกำหนด (pt) — ไม่มี = สูงพอดีข้อความ
 PAD = 3.0          # ระยะขอบในกล่อง (pt) ไม่รวมความหนาเส้น
 LINE_H = 1.3       # ระยะบรรทัด (เท่าของขนาดตัวอักษร)
+HTML_DX = 1.0      # insert_htmlbox วางตัวแรกที่ x + 1 pt (วัดแล้วคงที่ทุกขนาด)
+TAB = 36.0         # ระยะแท็บ (pt) = ½ นิ้ว แบบ Word — กล่องพิมพ์บนจอใช้ค่าเดียวกัน (ตอนพิมพ์กับตอนวาดจริงตรงกัน)
 MIN_W = 40.0
 
 # ทุกสีมีชื่อกำกับ (ไม่ใช้สีอย่างเดียวบอกความหมาย)
@@ -150,15 +152,54 @@ def inner(st: TBStyle) -> float:
     return (st.bw if has_border(st) else 0.0) + PAD
 
 
+def _flow(tp, x0: float, y0: float, x1: float, text: str, st: TBStyle) -> float:
+    """วางข้อความลงหน้า tp เริ่มที่ (x0, y0) กว้างถึง x1 -> ความสูงที่ใช้ (pt).
+    บรรทัดที่มีแท็บ: แต่ละช่วงวางที่จุดหยุดแท็บถัดไป (ทุก TAB pt) เหมือนตอนพิมพ์ —
+    HTML ยุบแท็บเหลือช่องว่างเดียว จึงวาดทีละช่วงเอง."""
+    fp = Path(st.usable_font())
+    css, arch = _css(st, fp), pymupdf.Archive(str(fp.parent))
+    one = st.size * LINE_H
+    big = 4000.0
+
+    def box(x, y, txt):
+        # MuPDF วางตัวอักษรเยื้องขวา 1 pt จากขอบกรอบเสมอ -> ชดเชย ให้ตรงกับกล่องพิมพ์บนจอ
+        spare, _ = tp.insert_htmlbox(pymupdf.Rect(x - HTML_DX, y, max(x + 1, x1) - HTML_DX, y + big), _body(txt), css=css,
+                                     archive=arch, scale_low=1)
+        return big - spare if spare >= 0 else one
+    if "\t" not in text:
+        return box(x0, y0, text or " ")
+    t2 = pymupdf.open(); p2 = t2.new_page(width=200, height=big)
+    sp, _ = p2.insert_htmlbox(pymupdf.Rect(0, 0, 100, big), _body(" "), css=css, archive=arch, scale_low=1)
+    extra = max(0.0, (big - sp) - one) if sp >= 0 else 0.0     # ส่วนเกินต่อกล่อง (นับครั้งเดียว ไม่ใช่ทุกบรรทัด)
+    font = pymupdf.Font(fontfile=str(fp))
+    y, plain = y0, []
+
+    def flush():
+        nonlocal y
+        if plain:
+            y += box(x0, y, "\n".join(plain)) - extra; plain.clear()
+    for ln in text.split("\n"):
+        if "\t" not in ln:
+            plain.append(ln); continue
+        flush()
+        x, h = 0.0, one
+        for i, seg in enumerate(ln.split("\t")):
+            if i:
+                x = (int(x // TAB) + 1) * TAB
+            if seg and x0 + x < x1 - 1:
+                h = max(h, box(x0 + x, y, seg) - extra)
+            x += font.text_length(seg, fontsize=st.size)
+        y += h
+    flush()
+    return y - y0 + extra
+
+
 def fit_height(text: str, width: float, st: TBStyle) -> float:
     """ความสูงกล่อง (pt) ที่พอดีข้อความเมื่อกว้าง width."""
-    fp = Path(st.usable_font())
     pad = inner(st)
     tw = max(10.0, width - 2 * pad)
     tmp = pymupdf.open(); tp = tmp.new_page(width=tw + 10, height=4000)
-    spare, _ = tp.insert_htmlbox(pymupdf.Rect(0, 0, tw, 4000), _body(text or " "), css=_css(st, fp),
-                                 archive=pymupdf.Archive(str(fp.parent)), scale_low=1)
-    used = 4000 - spare if spare >= 0 else st.size * LINE_H
+    used = _flow(tp, 0, 0, tw, text or " ", st)
     return max(used, st.size * LINE_H) + 2 * pad + 1
 
 
@@ -173,8 +214,7 @@ def _appearance(doc, rect: pymupdf.Rect, text: str, st: TBStyle) -> int:
                      color=st.border if has_border(st) else None, fill=st.fill, width=st.bw if has_border(st) else 0)
     pad = inner(st)
     if text:
-        tp.insert_htmlbox(pymupdf.Rect(pad, pad, w - pad, h - pad + st.size), _body(text), css=_css(st, fp),
-                          archive=pymupdf.Archive(str(fp.parent)), scale_low=1)
+        _flow(tp, pad, pad, w - pad, text, st)
     res = tmp.xref_get_key(tp.xref, "Resources")
     memo: dict[int, int] = {}
     res_s = _remap(res[1], doc, tmp, memo) if res[0] in ("dict", "xref") else "<<>>"

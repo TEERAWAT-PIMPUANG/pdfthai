@@ -389,6 +389,16 @@ def run() -> int:
                and idoc.xref_get_key(io2.xref, "Filter")[1] == "/DCTDecode")
         fails += not iok
         lines.append(f"[{'PASS' if iok else 'FAIL'}] image insert + resample: {d0:.0f} -> {d1:.0f} dpi, {nbytes} bytes")
+        # แท็บในกล่องข้อความ (v0.6.44): ตอนวาดจริงต้องหยุดที่ระยะแท็บเดียวกับตอนพิมพ์ (ไม่ยุบเหลือ 1 ช่อง)
+        kdoc = pymupdf.open(); kpg = kdoc.new_page()
+        kst = TBX.with_changes(TBX.load_default(), size=12, border=None, bw=0)
+        TBX.add_textbox(kpg, pymupdf.Rect(50, 50, 450, 60), "Freight\t\tUSD 1\nInsurance\t\tUSD 2", kst)
+        kdoc = pymupdf.open("pdf", kdoc.tobytes())
+        kws = [w_ for w_ in kdoc[0].get_text("words") if w_[4] == "USD"]
+        kx0 = 50 + TBX.inner(kst)
+        kok = len(kws) == 2 and all(abs((w_[0] - kx0) - n * TBX.TAB) < 1.5 for w_, n in zip(kws, (3, 3)))
+        fails += not kok
+        lines.append(f"[{'PASS' if kok else 'FAIL'}] text box tab stops: USD at {[round(w_[0] - kx0, 1) for w_ in kws]} pt (want {3 * TBX.TAB:g})")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())
