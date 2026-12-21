@@ -2303,6 +2303,11 @@ class MainWindow(QMainWindow):
         self.a_panel.setChecked(self.props_on)
         self.a_panel.toggled.connect(self._set_props_on)
         m.addAction(self.a_panel)
+        self.a_fold = QAction("พับแผงคุณสมบัติเข้าขอบ", self, checkable=True)
+        self.a_fold.setShortcut(QKeySequence("Shift+F4"))
+        self.a_fold.setToolTip(tr("พับแผงคุณสมบัติเข้าขอบขวา / กางออก") + "  (Shift+F4)")
+        self.a_fold.toggled.connect(self._set_props_collapsed)
+        m.addAction(self.a_fold)
         m.addSeparator()
         lm = m.addMenu("ภาษา / Language")
         grp = QActionGroup(self)
@@ -2517,7 +2522,7 @@ class MainWindow(QMainWindow):
             ("สแกนและ OCR", [self.a_ocr]),
             ("ปรับแต่งและส่งออก", [self.a_compress, self.a_repair, self.a_txt, self.a_img]),
             ("โปรแกรม", [*self.theme_actions, *self.lang_actions, self.dock_thumbs.toggleViewAction(),
-                         self.dock_log.toggleViewAction(), self.a_panel, self.a_default_pdf, self.a_check_upd, self.a_about]),
+                         self.dock_log.toggleViewAction(), self.a_panel, self.a_fold, self.a_default_pdf, self.a_check_upd, self.a_about]),
         ]
         self.dock_log.toggleViewAction().setText("บันทึกการทำงาน")
         self.dock_thumbs.toggleViewAction().setText("แถบหน้า")
@@ -4496,27 +4501,74 @@ class MainWindow(QMainWindow):
         d.setFeatures(QDockWidget.NoDockWidgetFeatures)
         d.setTitleBarWidget(QWidget())
         d.setFixedWidth(300)   # กว้างคงที่: เปลี่ยนเนื้อหาแผงแล้วหน้ากระดาษ/ซูมไม่ขยับ
+        # [แถบขอบ (ตอนพับ)] [หัวแผง: ปุ่มพับ + เนื้อหาแผงที่สลับตามสิ่งที่เลือก]
+        host = QWidget(); host.setObjectName("inspHost"); host.setAttribute(Qt.WA_StyledBackground, True)
+        hl = QHBoxLayout(host); hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(0)
+        self.props_edge = chrome.EdgeTab(tr("คุณสมบัติ"))
+        self.props_edge.setToolTip(tr("กางแผงคุณสมบัติออก (พับ/กางค้างไว้ จำไว้ครั้งหน้า)"))
+        self.props_edge.clicked.connect(lambda: self._set_props_collapsed(False))
+        body = QWidget(); bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
+        head = QHBoxLayout(); head.setContentsMargins(10, 6, 10, 0); head.addStretch(1)
+        self.props_fold = QToolButton(); self.props_fold.setObjectName("foldBtn")
+        self.props_fold.setText("พับเข้าขอบ ▸")
+        self.props_fold.setToolTip("พับแผงนี้เก็บเข้าขอบขวา (ค้างไว้ จำไว้ครั้งหน้า) — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก")
+        self.props_fold.clicked.connect(lambda: self._set_props_collapsed(True))
+        head.addWidget(self.props_fold)
+        bl.addLayout(head)
+        self._insp_slot = QVBoxLayout(); self._insp_slot.setContentsMargins(0, 0, 0, 0)
+        bl.addLayout(self._insp_slot, 1)
+        hl.addWidget(self.props_edge); hl.addWidget(body, 1)
+        d.setWidget(host)
+        self._insp_body, self._insp_w = body, None
         self.addDockWidget(Qt.RightDockWidgetArea, d)
         d.hide()
         self.edit_bar = d
+        self.props_collapsed = bool(i18n._load().get("props_collapsed", False))
+        self._apply_props_fold()
+
+    def inspector(self):
+        """เนื้อหาแผงขวาที่แสดงอยู่ (แผงกล่องข้อความ / รูป / แก้ข้อความ / คุณสมบัติ)."""
+        return self._insp_w
 
     def _set_inspector(self, w):
-        old = self.edit_bar.widget()
+        old = self._insp_w
         if old is not w:
-            self.edit_bar.setWidget(w)
+            if old is not None:
+                self._insp_slot.removeWidget(old); old.hide()
+            self._insp_slot.addWidget(w); w.show()
+            self._insp_w = w
         if old is not None and old is not w and not getattr(old, "_keep", False):
-            old.deleteLater()
+            old.setParent(None); old.deleteLater()
         self.edit_bar.setVisible(bool(self.cur) and self.props_on)
 
-    def _set_props_on(self, on: bool):
-        """เปิด/ปิดแผงคุณสมบัติด้านขวา (จำไว้ครั้งหน้า). ปิดแล้วยังพิมพ์/แก้ได้ด้วยคีย์บอร์ดตามปกติ."""
-        self.props_on = on
+    def _apply_props_fold(self):
+        c = self.props_collapsed
+        self._insp_body.setVisible(not c)
+        self.props_edge.setVisible(c)
+        self.edit_bar.setFixedWidth(34 if c else 300)
+        if hasattr(self, "a_fold"):
+            self.a_fold.blockSignals(True); self.a_fold.setChecked(c); self.a_fold.blockSignals(False)
+
+    def _set_props_collapsed(self, on: bool):
+        """พับแผงขวาเข้าขอบ / กางออก — ค้างตามที่เลือก (ไม่กางเองตอนคลิกกล่อง) และจำไว้ครั้งหน้า."""
+        self.props_collapsed = bool(on)
+        self._save_pref("props_collapsed", self.props_collapsed)
+        self._apply_props_fold()
+        self.state_label.setText("[พับแผง] แผงคุณสมบัติพับเข้าขอบขวา — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก" if on
+                                 else "[กางแผง] แผงคุณสมบัติกางค้างไว้")
+
+    def _save_pref(self, key, value):
         try:
-            d = i18n._load(); d["props_panel"] = on
+            d = i18n._load(); d[key] = value
             pth = i18n._settings_path(); pth.parent.mkdir(parents=True, exist_ok=True)
             pth.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
         except Exception:
             pass
+
+    def _set_props_on(self, on: bool):
+        """เปิด/ปิดแผงคุณสมบัติด้านขวา (จำไว้ครั้งหน้า). ปิดแล้วยังพิมพ์/แก้ได้ด้วยคีย์บอร์ดตามปกติ."""
+        self.props_on = on
+        self._save_pref("props_panel", on)
         self.edit_bar.setVisible(bool(self.cur) and on)
 
     def _props_idle(self):
@@ -4532,7 +4584,7 @@ class MainWindow(QMainWindow):
                           "• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n"
                           "• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n"
                           "• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n"
-                          "• ซ่อนแผงนี้ได้ที่ มุมมอง → แผงคุณสมบัติด้านขวา")
+                          "• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)")
             hint.setObjectName("sub"); hint.setWordWrap(True)
             for w in (t, f.sub, f.status, hint):
                 v.addWidget(w)

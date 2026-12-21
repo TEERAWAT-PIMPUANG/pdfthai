@@ -7,7 +7,7 @@ from __future__ import annotations
 from PySide6.QtCore import QByteArray, QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
 from .i18n import _load, _settings_path, tr
@@ -117,6 +117,9 @@ QPushButton#okBtn { background:%(accent)s; color:#ffffff; border:none; font-weig
 QPushButton#okBtn:disabled { background:%(hover)s; color:%(dis)s; }
 QFrame#card { background:%(card)s; border:1px solid %(line)s; border-radius:12px; }
 QWidget#inspector { background:%(bar)s; }
+QWidget#inspHost { background:%(bar)s; border-left:1px solid %(line)s; }
+QToolButton#foldBtn { border:1px solid %(line)s; border-radius:7px; padding:2px 8px; background:%(bar)s; color:%(ink)s; }
+QToolButton#foldBtn:hover { background:%(hover)s; }
 QLabel#inspTitle { font-weight:bold; color:%(ink)s; }
 QMenu { background:%(bar)s; color:%(ink)s; border:1px solid %(line)s; padding:4px; }
 QMenu::item { padding:6px 26px 6px 22px; border:1px solid transparent; border-radius:6px; color:%(ink)s; background:transparent; }
@@ -316,6 +319,46 @@ class _ToolItem(QToolButton):
             p.setPen(self.palette().color(QPalette.PlaceholderText) if not self.isChecked() else QColor("#ffffff"))
             p.drawText(self.rect().adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, self.shortcut_text)
             p.end()
+
+
+class EdgeTab(QAbstractButton):
+    """แถบตั้งที่ขอบหน้าต่าง (ตอนพับแผงเข้าขอบ): ลูกศร + ชื่อแผงเขียนแนวตั้ง — กดเพื่อกางแผงออก."""
+
+    def __init__(self, text: str):
+        super().__init__()
+        self.setText(text); self.setCursor(Qt.PointingHandCursor)
+        self.setFixedWidth(34)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+
+    def sizeHint(self):
+        return QSize(34, self.fontMetrics().horizontalAdvance(self.text()) + 60)
+
+    def paintEvent(self, e):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect()
+        p.fillRect(r, QColor(P["bg"]))
+        p.setPen(QColor(P["line"])); p.drawLine(r.topLeft(), r.bottomLeft())
+        f = p.font(); f.setBold(True); f.setPointSizeF(f.pointSizeF() * 1.05); p.setFont(f)
+        tw = p.fontMetrics().horizontalAdvance(self.text())
+        tab = QRectF(3, 6, r.width() - 6, tw + 44)          # ปุ่มแท็บตั้ง: กรอบ + ลูกศร + ชื่อ (ไม่ใช้สีอย่างเดียว)
+        p.setBrush(QColor(P["hover"] if self.underMouse() else P["bar"])); p.setPen(QColor(P["line"]))
+        p.drawRoundedRect(tab, 7, 7)
+        p.setPen(QColor(P["ink"]))
+        cx, cy = tab.center().x(), tab.y() + 14          # ลูกศรชี้ซ้าย = กางแผงออกมาทางซ้าย
+        from PySide6.QtGui import QPolygonF
+        from PySide6.QtCore import QPointF
+        p.setBrush(QColor(P["ink"])); p.setPen(Qt.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(cx - 4, cy), QPointF(cx + 3, cy - 5), QPointF(cx + 3, cy + 5)]))
+        p.setPen(QColor(P["ink"]))
+        p.save(); fm = p.fontMetrics(); p.translate(tab.center().x() - (fm.ascent() - fm.descent()) / 2, tab.y() + 30); p.rotate(90)
+        p.drawText(0, 0, self.text())
+        p.restore(); p.end()
+
+    def enterEvent(self, e):
+        self.update(); super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.update(); super().leaveEvent(e)
 
 
 class _Flow(QWidget):

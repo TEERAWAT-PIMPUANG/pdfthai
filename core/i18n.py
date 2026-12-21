@@ -41,6 +41,17 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.45: พับแผงขวาเข้าขอบ
+    "พับเข้าขอบ ▸": "Collapse ▸", "พับแผงคุณสมบัติเข้าขอบ": "Collapse properties panel to edge",
+    "พับแผงคุณสมบัติเข้าขอบขวา / กางออก": "Collapse / expand the properties panel",
+    "กางแผงคุณสมบัติออก (พับ/กางค้างไว้ จำไว้ครั้งหน้า)": "Expand the properties panel (stays as you leave it, remembered next time)",
+    "พับแผงนี้เก็บเข้าขอบขวา (ค้างไว้ จำไว้ครั้งหน้า) — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก":
+        "Collapse this panel to the right edge (stays, remembered next time) — click the 'Properties' tab on the edge to expand",
+    "[พับแผง] แผงคุณสมบัติพับเข้าขอบขวา — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก":
+        "[Collapsed] Properties panel folded to the right edge — click the 'Properties' tab on the edge to expand",
+    "[กางแผง] แผงคุณสมบัติกางค้างไว้": "[Expanded] Properties panel stays open",
+    "• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)":
+        "• Collapse this panel: the 'Collapse ▸' button above or Shift+F4 (expand: click the tab on the right edge)",
     # v0.6.44: แยกหน้าต่าง / เปิดโฟลเดอร์ / คัดลอก-วางกล่องข้อความ
     "คัดลอก (Ctrl+C)": "Copy (Ctrl+C)", "วางกล่องข้อความ (Ctrl+V)": "Paste text box (Ctrl+V)",
     "วาง (คลิปบอร์ดไม่มีกล่องข้อความ/รูป)": "Paste (clipboard has no text box/image)",
@@ -506,8 +517,8 @@ EN: dict[str, str] = {
     "แผงคุณสมบัติด้านขวา": "Properties panel (right)", "คุณสมบัติ": "Properties",
     "ยังไม่ได้เลือกอะไร": "Nothing selected", "[ว่าง] ไม่มีค่าให้ปรับตอนนี้": "[Idle] Nothing to adjust right now",
     "เลือกอยู่: {} หน้า {}": "Selected: {}, page {}", "[เลือกอยู่] Delete = ลบ • คลิกขวา = เมนู": "[Selected] Delete = delete • right-click = menu",
-    "• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n• ซ่อนแผงนี้ได้ที่ มุมมอง → แผงคุณสมบัติด้านขวา":
-        "• Comment → click on the page to place a text box, then set font/size/border/background here\n• Edit → click a paragraph, then set font/size here\n• Click an existing text box → restyle it right away\n• Images: Ctrl+V pastes a copied image / Ctrl+Shift+I inserts from a file → set position/size/resolution here\n• Hide this panel in View → Properties panel (right)",
+    "• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)":
+        "• Comment → click on the page to place a text box, then set font/size/border/background here\n• Edit → click a paragraph, then set font/size here\n• Click an existing text box → restyle it right away\n• Images: Ctrl+V pastes a copied image / Ctrl+Shift+I inserts from a file → set position/size/resolution here\n• Collapse this panel: the 'Collapse ▸' button above or Shift+F4 (expand: click the tab on the right edge)",
     "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก": "Editing — click elsewhere / Ctrl+Enter = OK • Esc = cancel",
     # ---- v0.6.40: แทรก/วางรูป + แผงรูปภาพ
     "แทรกรูป…": "Insert image…", "วางรูป": "Paste image", "แทรกรูป": "Insert image",
