@@ -2406,7 +2406,8 @@ class MainWindow(QMainWindow):
 
         def sep():
             f = QFrame(); f.setObjectName("toolSep"); f.setFixedSize(1, 30); gl.addSpacing(3); gl.addWidget(f); gl.addSpacing(3)
-        for k in ("pointer", "area", "select", "edittext", "textbox"):
+        # "เลือกพื้นที่"/"เลือกข้อความ" ไม่อยู่บนแถบ: เครื่องมือชี้ทำได้ทั้งคู่ (ยังใช้ M / V และอยู่ใน "ทั้งหมด")
+        for k in ("pointer", "edittext", "textbox"):
             tool(ma[k])
         sep()
         self.hl_btn = tool(ma["highlight"], self.hl_menu)
@@ -2515,10 +2516,10 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_undo_btns"):
             return
         w = self.width()
-        compact = w < 1600
+        compact = w < 1440
         self._search_act.setVisible(not compact); self._search_btn_act.setVisible(compact)
         for a in self._io_acts:   # จอ 1280–1366: ปุ่มเปิด/พิมพ์หลบไป (ยังใช้ Ctrl+O / Ctrl+P / 'ทั้งหมด' ได้)
-            a.setVisible(w >= 1380)
+            a.setVisible(w >= 1300)
 
     def _build_all_tools(self):
         ma = self.mode_actions
