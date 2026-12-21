@@ -411,7 +411,7 @@ def run() -> int:
                for s_ in l_["spans"] for c_ in s_["chars"] if c_["c"] == "U"]
         aps = paragraphs_on_page(adoc[0])
         aone = [pa_ for pa_ in aps if "Freight" in pa_.text]
-        aok = len(aus) == 2 and all(abs(u_ - 3 * TBX.TAB) < 2.0 for u_ in aus) and len(aone) == 1 and "USD 1" in aone[0].text
+        aok = len(aus) == 2 and all(abs(u_ - 3 * TBX.TAB) < 2.0 for u_ in aus) and len(aone) == 1 and "USD 1" in aone[0].text.replace("\xa0", " ")   # Tahoma: ช่องว่างอ่านกลับเป็น NBSP
         _f = pymupdf.Font(fontfile=ast.usable_font())
         adiag = (f" | paras={[pa_.text for pa_ in aps]!r} | units="
                  f"{[(hex(ord(c_)), _f.has_glyph(ord(c_)), round(_f.text_length(c_, fontsize=12), 2)) for c_ in ' \u2007\u2002\u2004\u2005\u2006\u2009\u200a']}"
