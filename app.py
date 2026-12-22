@@ -45,7 +45,7 @@ from core import pagetools
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
                           WatermarkDialog)
 from core.repair import open_pdf, save_clean
-from core.pagetree import fix_tree, remove_pages
+from core.pagetree import fix_tree, insert_pages, remove_pages, select_pages
 
 APP_NAME = "PDFThai"
 HISTORY_MAX = 30   # จำนวนขั้นที่ย้อนกลับได้ต่อไฟล์
@@ -323,7 +323,8 @@ class PageWidget(QLabel):
                 return                    # กรอกฟอร์ม: คลิกช่องอื่น = ไปช่องนั้นเลย ไม่ต้องคลิกซ้ำ
         if e.button() == Qt.LeftButton and mode in ("select", "area", "pointer", "edittext"):
             pt = self.to_pdf(e.position().toPoint())
-            if self.viewer.widget_at(self.index, pt) is not None:
+            if self.viewer.widget_at(self.index, pt) is not None and not (
+                    mode == "edittext" and self._field_text_edge(e.position(), pt)):
                 self.viewer.request_action.emit("form", self.index, pymupdf.Rect(pt, pt))
                 return
         if e.button() != Qt.LeftButton:
@@ -479,7 +480,8 @@ class PageWidget(QLabel):
                     self.setCursor(Qt.CrossCursor)   # หน้าสแกน: ลากกรอบแทน
             if mode == "select":
                 return
-        if mode == "edittext" and not self.obj_drag and self.viewer.widget_at(self.index, pt) is not None:
+        if mode == "edittext" and not self.obj_drag and self.viewer.widget_at(self.index, pt) is not None \
+                and not self._field_text_edge(e.position(), pt):
             self.viewer.edge_hover = None
             self.setCursor(Qt.IBeamCursor)       # ช่องฟอร์มในโหมดแก้ไข: คลิก = แก้ข้อความในช่อง
             return
@@ -621,6 +623,11 @@ class PageWidget(QLabel):
         z = self.viewer.zoom
         rr = pa.bbox * self.viewer.doc[self.index].rotation_matrix
         return QRectF(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4)
+
+    def _field_text_edge(self, pos: QPointF, pt) -> bool:
+        """ชี้ขอบกรอบของข้อความที่พิมพ์ทับช่องฟอร์มว่าง = ลากย้าย/เลือกได้เหมือนข้อความทั่วไป."""
+        pa = self.para_edge(pos)
+        return pa is not None and self.viewer.text_in_field(self.index, pt) is pa
 
     def para_edge(self, pos: QPointF):
         """ชี้ที่ขอบกรอบข้อความ (ไม่ใช่ข้างใน) = จับลากย้ายได้ แบบ Acrobat."""
@@ -1395,7 +1402,10 @@ class DocViewer(QScrollArea):
 
     def widgets_on(self, index: int) -> list:
         if index not in self._fields:
-            self._fields[index] = [pymupdf.Rect(w.rect) for w in (self.doc[index].widgets() or [])]
+            ws = [(pymupdf.Rect(w.rect), w.field_type == pymupdf.PDF_WIDGET_TYPE_TEXT and not w.field_value)
+                  for w in (self.doc[index].widgets() or [])]
+            self._fields[index] = [r for r, _ in ws]
+            self._blank[index] = [b for _, b in ws]       # ช่องข้อความที่ยังว่าง
         return self._fields[index]
 
     def widget_at(self, index: int, pt):
@@ -1406,10 +1416,32 @@ class DocViewer(QScrollArea):
 
     def paras_on(self, index: int) -> list:
         if index not in self._lines:
-            fields = self.widgets_on(index)       # ข้อความในช่องฟอร์มแก้ที่ช่อง ไม่ใช่เนื้อหาหน้า
+            # ข้อความในช่องฟอร์มแก้ที่ช่อง ไม่ใช่เนื้อหาหน้า (ช่องที่ว่าง: ข้อความตรงนั้นเป็นของหน้า)
+            fields = [r for r, blank in zip(self.widgets_on(index), self._blank[index]) if not blank]
             self._lines[index] = [pa for pa in paragraphs_on_page(self.doc[index])
                                   if not any(r.contains((pymupdf.Rect(pa.bbox).tl + pymupdf.Rect(pa.bbox).br) / 2) for r in fields)]
         return self._lines[index]
+
+    def text_in_field(self, index: int, pt):
+        """คลิกช่องฟอร์มที่ว่าง แต่มีข้อความพิมพ์ไว้บนหน้าตรงนั้น (โปรแกรมอื่นพิมพ์ทับ ไม่ได้กรอกลงช่อง):
+        คืนกล่องคอมเมนต์หรือย่อหน้านั้น — ไม่งั้นช่องว่างพื้นขาวจะบังข้อความแล้วแก้ไม่ได้."""
+        k = self.widget_at(index, pt)
+        if k is None or not self._blank[index][k]:
+            return None
+        r = self._fields[index][k]
+        for it in reversed(self.annots_on(index)):
+            b = pymupdf.Rect(it.box)
+            if it.kind == "FreeText" and r.contains((b.tl + b.br) / 2) and TB.get_style(self.doc, it.xref):   # กล่องของโปรแกรมนี้
+                return it
+        best, most = None, 1           # ตัวหนังสือจริงอย่างน้อย 2 ตัว (จุดไข่ปลา/วงเล็บ/หางตัวข้างๆ ไม่นับ)
+        for pa in self.paras_on(index):
+            n = 0
+            for ln in pa.lines:
+                if r.y0 <= (ln.bbox.y0 + ln.bbox.y1) / 2 <= r.y1:
+                    n += sum(r.x0 <= x <= r.x1 and c.isalnum() for c, x in zip(ln.lead + ln.text, ln.xs))
+            if n > most:
+                best, most = pa, n
+        return best
 
     def objs_on(self, index: int) -> list:
         if index not in self._objs:
@@ -1481,7 +1513,7 @@ class DocViewer(QScrollArea):
         """บันทึกแล้วเลขวัตถุในไฟล์ถูกจัดใหม่: ทิ้งเลขที่จำไว้ (ไม่งั้นคลิกกล่อง/ช่องฟอร์มแล้วหาไม่เจอ)."""
         if self.sel_ann:
             self.select_ann(None)
-        self._annots.clear(); self._fields.clear(); self._objs.clear()
+        self._annots.clear(); self._fields.clear(); self._blank.clear(); self._objs.clear()
 
     def finish_inline(self) -> bool:
         """มีกล่องแก้ข้อความค้างอยู่ -> ตกลงก่อน. คืน True ถ้ามี."""
@@ -1495,6 +1527,7 @@ class DocViewer(QScrollArea):
         self.doc = doc
         self._lines = {}
         self._fields = {}
+        self._blank = {}
         self._objs = {}
         self._ptext = {}
         self._annots = {}
@@ -4176,7 +4209,7 @@ class MainWindow(QMainWindow):
         moved = [p for p in getattr(self.thumbs, "moved_pages", []) if p in order]
         self.thumbs.moved_pages = []
         self._snapshot()
-        self.doc.select(order)
+        select_pages(self.doc, order)
         if moved:
             new = [order.index(p) for p in moved]
             self._changed(f"ย้ายหน้า {self._fmt(moved)} ไปเป็นหน้า {self._fmt(new)}")
@@ -4199,7 +4232,7 @@ class MainWindow(QMainWindow):
             return
         out = pymupdf.open()
         for i in pages:
-            out.insert_pdf(self.doc, from_page=i, to_page=i)
+            insert_pages(out, self.doc, from_page=i, to_page=i)
         out.save(f, garbage=4, deflate=True)
         self.log(TAG_OK, f"แยกหน้า {self._fmt(pages)} ไปที่ {f}")
 
@@ -4212,7 +4245,7 @@ class MainWindow(QMainWindow):
             if Path(f).suffix.lower() in pagetools.IMAGE_EXT:
                 img, log = pagetools.images_to_pdf([f], "A4", 14)
                 if img.page_count:
-                    self.doc.insert_pdf(img, start_at=-1 if at is None else at + added)
+                    insert_pages(self.doc, img, start_at=-1 if at is None else at + added)
                     added += img.page_count
                 else:
                     self.log(TAG_ERR, log[0] if log else f"ข้ามไฟล์ {Path(f).name}")
@@ -4223,7 +4256,7 @@ class MainWindow(QMainWindow):
             if res.repaired:
                 self.log(TAG_WARN, f"{Path(f).name} เสีย — ซ่อมก่อนรวม")
             pos = -1 if at is None else at + added
-            self.doc.insert_pdf(res.doc, start_at=pos)
+            insert_pages(self.doc, res.doc, start_at=pos)
             added += res.doc.page_count
         self._changed(f"เพิ่ม {added} หน้าจาก {len(files)} ไฟล์")
 
@@ -4288,7 +4321,7 @@ class MainWindow(QMainWindow):
         pages = self._target_pages()
         out = pymupdf.open()
         for i in pages:
-            out.insert_pdf(self.doc, from_page=i, to_page=i)
+            insert_pages(out, self.doc, from_page=i, to_page=i)
         head = {"n": len(pages), "name": self.path.name if self.path else tr("ไม่มีชื่อ")}
         md = QMimeData()
         md.setData(PAGES_MIME, json.dumps(head).encode() + b"\n" + out.tobytes(garbage=3, deflate=True))
@@ -4310,7 +4343,7 @@ class MainWindow(QMainWindow):
             return self.log(TAG_ERR, f"วางหน้าไม่สำเร็จ: {e}")
         self._snapshot()
         fix_tree(self.doc)
-        self.doc.insert_pdf(src, start_at=at)
+        insert_pages(self.doc, src, start_at=at)
         self._changed(f"วาง {n} หน้าจาก {clip['name']} เป็นหน้า {self._fmt(list(range(at, at + n)))}")
         th = self.thumbs
         th.clearSelection()
@@ -4965,7 +4998,14 @@ class MainWindow(QMainWindow):
         elif ft in (T.PDF_WIDGET_TYPE_TEXT, T.PDF_WIDGET_TYPE_COMBOBOX):
             x = w.xref
             del w, page
-            return self._ff_open(index, x)
+            on = self.viewer.text_in_field(index, pt)
+            if on is None:
+                return self._ff_open(index, x)
+            if hasattr(on, "kind"):             # กล่องคอมเมนต์ที่วางทับช่อง
+                self._annot_action("annotedit", index, on, None, None)
+            else:
+                self._start_inline(index, on)
+            return self.state_label.setText(f"[แก้ข้อความบนหน้า] ข้อความนี้พิมพ์ทับไว้ ไม่ได้อยู่ในช่อง '{name}' — แก้ได้เลย, คลิกที่อื่น = ตกลง (ลบข้อความนี้ออกแล้วจึงกรอกลงช่องได้)")
         elif ft == T.PDF_WIDGET_TYPE_LISTBOX:
             opts = [o[1] if isinstance(o, (list, tuple)) else o for o in (w.choice_values or [])]
             m = QMenu(self)

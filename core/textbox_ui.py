@@ -278,7 +278,8 @@ class FieldEditor(_FieldMixin, TextBoxEditor):
         self.setGeometry(round(r.x()), round(r.y()), max(8, round(r.width())), max(8, round(r.height())))
         font = qt_font(st.usable_font(), st.size * z, self.pw.logicalDpiY() or 96)
         self.setFont(font); self.document().setDefaultFont(font); self.document().setDocumentMargin(0)
-        bg = _css_rgb(f.fill) if f.fill else "#ffffff"
+        # ช่องที่ว่างอยู่เดิม: พื้นใส เห็นเส้น/ข้อความที่พิมพ์ไว้บนหน้า (พื้นทึบใช้บังค่าเดิมของช่องระหว่างแก้เท่านั้น)
+        bg = _css_rgb(f.fill) if f.fill else "#ffffff" if f.value else "rgba(255,255,255,0)"
         self.setStyleSheet(f"QTextEdit{{background:{bg}; color:{_css_rgb(st.color)}; border:1px solid #0a64d6; padding:0;}}")
         lh, text = FF.lead(self.toPlainText()), self.toPlainText()
         opt = self.document().defaultTextOption()

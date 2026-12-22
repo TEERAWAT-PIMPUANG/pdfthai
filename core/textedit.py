@@ -19,6 +19,7 @@ from pathlib import Path
 import pymupdf
 
 from . import fontstyle
+from .pagetree import insert_pages
 from .paths import app_dir
 from .thaitext import FLAGS_TEXT, html_escape, insert_text_box, join_lines, normalize_thai, thai_runs, wrap_text
 
@@ -310,15 +311,43 @@ def _chars_used_with_font(doc: pymupdf.Document, font: str) -> set[str]:
 
 
 def _embedded_font(doc, page, font: str) -> tuple[bytes, str] | None:
-    for xref, ext, _type, basefont, *_ in page.get_fonts():
-        if _base_font_name(basefont) == font and ext not in ("n/a", ""):
-            try:
-                _n, ext2, _t, buf = doc.extract_font(xref)
-            except Exception:
-                return None
-            if buf:
-                return buf, ext2 or ext
+    plain = lambda n: re.sub(r"regular$", "", _norm(n))
+    fonts = [(f[0], f[1], _base_font_name(f[3])) for f in page.get_fonts(full=True) if f[1] not in ("n/a", "")]
+    # ชื่อในไฟล์กับชื่อที่อ่านได้ต่างกันได้ ("Cordia New Regular" = "CordiaNew")
+    for x, ext, _n in [f for f in fonts if f[2] == font] or [f for f in fonts if plain(f[2]) == plain(font)]:
+        try:
+            _n, ext2, _t, buf = doc.extract_font(x)
+        except Exception:
+            continue
+        if buf:
+            return buf, ext2 or ext
     return None
+
+
+_DRAWN: dict = {}
+
+
+def _drawable(font_bytes: bytes, chars) -> bool:
+    """ฟอนต์ที่ฝังมีเส้นของตัวอักษรเหล่านี้จริง (ฟอนต์ที่ถูกตัดย่ออาจเหลือรหัสแต่รูปว่าง)."""
+    k = hash(font_bytes)
+    if k not in _DRAWN:
+        try:
+            import io
+            from fontTools.ttLib import TTFont
+            f = TTFont(io.BytesIO(font_bytes), lazy=True)
+            _DRAWN[k] = (f.getBestCmap() or {}, f["glyf"], {})
+        except Exception:
+            _DRAWN[k] = None
+    if _DRAWN[k] is None:
+        return False
+    cmap, glyf, seen = _DRAWN[k]
+    for c in chars:
+        if c not in seen:
+            g = cmap.get(ord(c))
+            seen[c] = bool(g) and g in glyf.keys() and glyf[g].numberOfContours != 0
+        if not seen[c]:
+            return False
+    return True
 
 
 _BASE14 = {"helvetica": "helv", "arial": "helv", "calibri": "helv", "segoe": "helv", "tahoma": "helv",
@@ -376,7 +405,7 @@ def choose_font(doc, page, line: LineInfo, text: str, pre=None) -> tuple[bytes, 
     emb = pre[0] if pre else _embedded_font(doc, page, line.font)
     used = (pre[1] if pre else _chars_used_with_font(doc, line.font)) if emb else set()
     thai_marks = bool(_THAI_MARKS.search(text))
-    if emb and need <= used and _has_all(emb[0], need) and (not thai_marks or _can_shape_thai(emb[0])):
+    if emb and (need <= used or _drawable(emb[0], need - used)) and _has_all(emb[0], need) and (not thai_marks or _can_shape_thai(emb[0])):
         return emb[0], emb[1], f"{line.font} (ฟอนต์เดิมในไฟล์)", "embedded"
     sysf = _system_fonts()
     base = _norm(line.font)
@@ -812,7 +841,7 @@ def _shift_down(page, y_from: float, y_to: float, dy: float) -> None:
     W = page.rect.width
     band = pymupdf.Rect(page.rect.x0, y_from, page.rect.x1, y_to)
     src = pymupdf.open()
-    src.insert_pdf(doc, from_page=page.number, to_page=page.number, annots=False, widgets=False)
+    insert_pages(src, doc, from_page=page.number, to_page=page.number, annots=False, widgets=False)
     sp = src[0]  # สำเนาต้องเหลือเฉพาะแถบนี้ — กันข้อความนอกแถบค้างในไฟล์ (มองไม่เห็นแต่ค้นเจอ)
     for r in (pymupdf.Rect(sp.rect.x0, sp.rect.y0 - 1, sp.rect.x1, y_from),
               pymupdf.Rect(sp.rect.x0, y_to, sp.rect.x1, sp.rect.y1 + 1)):
@@ -889,7 +918,7 @@ class BlockEditor:
         page = doc[para.page_no]
         self.rotated = bool(page.rotation)
         self.src = pymupdf.open()
-        self.src.insert_pdf(doc, from_page=para.page_no, to_page=para.page_no)
+        insert_pages(self.src, doc, from_page=para.page_no, to_page=para.page_no)
         self.src_bytes = self.src.tobytes()
         self.scan_fonts = None
         if any(l.ocr for l in para.lines) and not page.rotation:

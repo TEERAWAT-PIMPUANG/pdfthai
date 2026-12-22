@@ -63,6 +63,72 @@ def fix_tree(doc: pymupdf.Document) -> int:
     return fixed
 
 
+def _acro(doc) -> tuple[int, str]:
+    """(วัตถุ, คำนำหน้าคีย์) ของ /AcroForm; (0, "") = ไม่มี."""
+    cat = doc.pdf_catalog()
+    x = _ref(doc, cat, "AcroForm")
+    return (x, "") if x else (cat, "AcroForm/") if doc.xref_get_key(cat, "AcroForm")[0] == "dict" else (0, "")
+
+
+def fix_fields(doc: pymupdf.Document) -> int:
+    """ช่องฟอร์มที่อยู่บนหน้าแต่ไม่อยู่ในรายชื่อ /AcroForm/Fields: ใส่คืน (ไม่งั้นคัดลอก/รวมหน้าแล้วช่องหาย
+    และโปรแกรมอื่นไม่เห็นเป็นฟอร์ม). คืนจำนวนที่ใส่เพิ่ม."""
+    if not doc.is_pdf or doc.needs_pass:
+        return 0
+    tops = {}
+    for page in doc:
+        for x, kind, _ in page.annot_xrefs():
+            if kind != pymupdf.PDF_ANNOT_WIDGET:
+                continue
+            seen = set()
+            while x not in seen:
+                seen.add(x)
+                up = _ref(doc, x, "Parent")
+                if not up or doc.xref_get_key(up, "Type")[1] == "/Page":
+                    break
+                x = up
+            tops[x] = 1
+    if not tops:
+        return 0
+    x, pre = _acro(doc)
+    if not x:
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<</Fields[]/DA(/Helv 0 Tf 0 g)>>")
+        x, pre = _acro(doc)
+    kind, v = doc.xref_get_key(x, pre + "Fields")
+    if kind == "xref":
+        v = doc.xref_object(int(_REF.match(v).group(1)))
+    have = [int(n) for n in _REF.findall(v)] if kind in ("array", "xref") else []
+    new = [t for t in tops if t not in have]
+    if new:
+        doc.xref_set_key(x, pre + "Fields", "[" + " ".join(f"{n} 0 R" for n in have + new) + "]")
+    return len(new)
+
+
+def select_pages(doc: pymupdf.Document, order: list[int]) -> None:
+    """เรียง/เลือกหน้า แล้วคืนข้อมูลฟอร์มที่ doc.select() ทิ้งไป (/AcroForm: รายชื่อช่อง ฟอนต์ ค่าเริ่มต้น)."""
+    x, pre = _acro(doc)
+    keep = {k: doc.xref_get_key(x, pre + k) for k in ("DR", "DA", "Q", "NeedAppearances")} if x else {}
+    doc.select(order)
+    fix_fields(doc)
+    x, pre = _acro(doc)
+    for k, (kind, v) in keep.items():
+        if x and kind != "null" and doc.xref_get_key(x, pre + k)[0] in ("null", "string" if k == "DA" else "null"):
+            doc.xref_set_key(x, pre + k, pymupdf.get_pdf_str(v) if kind == "string" else v)
+
+
+def insert_pages(dst: pymupdf.Document, src: pymupdf.Document, **kw) -> None:
+    """dst.insert_pdf(src) โดยไม่ทำให้ไฟล์ต้นทางเสีย: PyMuPDF ล้าง /AcroForm/Fields ของต้นทางทุกครั้งที่คัดลอก
+    (เมื่อ /AcroForm เป็นวัตถุแยก — ฟอร์มจาก Acrobat เกือบทั้งหมด) ช่องฟอร์มจึงหายจากการคัดลอกครั้งถัดไปและจากไฟล์ที่บันทึก."""
+    x, pre = _acro(src) if src.is_pdf else (0, "")
+    keep = [(k, *src.xref_get_key(x, pre + k)) for k in ("Fields", "CO")] if x else []
+    try:
+        dst.insert_pdf(src, **kw)
+    finally:
+        for k, kind, v in keep:
+            if src.xref_get_key(x, pre + k) != (kind, v) and kind in ("array", "xref", "null"):
+                src.xref_set_key(x, pre + k, v)
+
+
 def _check(doc, want: int):
     if doc.page_count != want:
         raise ValueError(f"{doc.page_count} != {want}")
@@ -88,7 +154,7 @@ def remove_pages(doc: pymupdf.Document, pages: list[int], data: bytes) -> tuple[
 
     def select():
         d = pymupdf.open("pdf", data)
-        fix_tree(d); d.select(keep); _check(d, len(keep))
+        fix_tree(d); select_pages(d, keep); _check(d, len(keep))
         return d
 
     def qpdf():

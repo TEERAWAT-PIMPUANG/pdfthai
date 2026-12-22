@@ -21,6 +21,7 @@ from typing import Callable
 
 import pymupdf
 
+from .pagetree import insert_pages
 from .paths import app_dir
 
 _FONT = app_dir() / "fonts" / "Sarabun-Regular.ttf"
@@ -505,7 +506,7 @@ def ocr_document(
             log.append("ยกเลิกโดยผู้ใช้")
             break
         if not force and not page_needs_ocr(page):
-            out.insert_pdf(doc, from_page=i, to_page=i)
+            insert_pages(out, doc, from_page=i, to_page=i)
             texts.append(page.get_text("text"))
             log.append(f"หน้า {i + 1}: มีข้อความอยู่แล้ว — ข้าม")
             continue
@@ -513,9 +514,9 @@ def ocr_document(
         pix.set_dpi(dpi, dpi)
         try:
             data, raw = _ocr_page_builtin(pix, tessdata, language)
-            out.insert_pdf(pymupdf.open("pdf", data))
+            insert_pages(out, pymupdf.open("pdf", data))
         except Exception as e:
-            out.insert_pdf(doc, from_page=i, to_page=i)
+            insert_pages(out, doc, from_page=i, to_page=i)
             texts.append("")
             log.append(f"หน้า {i + 1}: OCR ล้มเหลว ({e}) — คงหน้าเดิมไว้")
             continue

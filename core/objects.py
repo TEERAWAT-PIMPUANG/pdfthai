@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pymupdf
+from .pagetree import insert_pages
 
 TILE = 6.0  # ด้านสั้นกว่านี้ = ชิ้นส่วนของรูป
 
@@ -231,7 +232,7 @@ def _reload(page):
 def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300, alpha: bool = True) -> pymupdf.Pixmap:
     """ภาพของรูปที่ประกอบจากหลายชิ้น — เฉพาะชิ้นของรูปนี้ พื้นโปร่งใส."""
     tmp = pymupdf.open()
-    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
+    insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
     tp = tmp[0]
     tp.add_redact_annot(tp.rect, fill=False)  # ลบข้อความและเส้นในสำเนา
     tp.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
@@ -349,7 +350,7 @@ def _visible(page, obj) -> bool:
         return True
     a = page.get_pixmap(clip=clip, dpi=36, alpha=False).samples
     tmp = pymupdf.open()
-    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+    insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number)
     tp = tmp[0]
     if not remove_images(tp, obj.parts):
         return True
