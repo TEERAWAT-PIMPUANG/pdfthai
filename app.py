@@ -2819,25 +2819,37 @@ class MainWindow(QMainWindow):
             a.setVisible(w >= 1300)
 
     def _build_all_tools(self):
+        """5 คอลัมน์ 10-11 แถวเท่าๆ กัน (เพิ่มคำสั่งใหม่: ใส่คอลัมน์ที่สั้นสุดที่ความหมายตรง) + การตั้งค่าโปรแกรมที่แถบล่าง."""
         ma = self.mode_actions
-        groups = [
-            ("เลือกและแก้ไข", [ma[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
-             + [self.a_insert_img, self.a_paste, self.a_undo, self.a_redo, self.a_history]),
-            ("คอมเมนต์", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [self.a_comments]),
-            ("วาด", [ma[k] for k in DRAW_MODES]),
-            ("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_merge, self.a_compare, self.a_img2pdf, self.a_props, self.a_folder, self.a_detach, self.a_close]),
-            ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
-            ("ลายเซ็นและฟอร์ม", [self.a_stamp, self.a_clearform]),
-            ("ปกป้องข้อมูล", [self.a_security, ma["redact"]]),
-            ("หน้ากระดาษ", [self.a_watermark, self.a_hf]),
-            ("สแกนและ OCR", [self.a_ocr, self.a_ocr_all]),
-            ("ปรับแต่งและส่งออก", [self.a_compress, self.a_repair, self.a_txt, self.a_img]),
-            ("โปรแกรม", [*self.theme_actions, *self.lang_actions, self.dock_thumbs.toggleViewAction(),
-                         self.dock_log.toggleViewAction(), self.a_panel, self.a_fold, self.a_default_pdf, self.a_check_upd, self.a_about]),
-        ]
+        for a, name in ((ma["note"], "note"), (ma["underline"], "underline"), (ma["strike"], "strike"), (ma["arrow"], "arrow"), (ma["line"], "line"),
+                        (ma["rect"], "rect"), (ma["ellipse"], "ellipse"), (ma["pen"], "pen"), (ma["redact"], "redact"),
+                        (self.a_insert_img, "image"), (self.a_paste, "paste"), (self.a_history, "history"), (self.a_comments, "list"),
+                        (self.a_save, "save"), (self.a_saveas, "saveas"), (self.a_merge, "merge"), (self.a_compare, "compare"), (self.a_img2pdf, "img2pdf"),
+                        (self.a_props, "props"), (self.a_folder, "folder"), (self.a_detach, "newwin"), (self.a_close, "close"),
+                        (self.a_rot_l, "rotl"), (self.a_rot_r, "rotr"), (self.a_insert, "insert"), (self.a_blank, "blank"), (self.a_extract, "extract"),
+                        (self.a_delete, "trash"), (self.a_watermark, "drop"), (self.a_hf, "hf"), (self.a_clearform, "clear"), (self.a_security, "lock"),
+                        (self.a_ocr_all, "ocrall"), (self.a_compress, "shrink"), (self.a_repair, "repair"), (self.a_txt, "txt"), (self.a_img, "imgout")):
+            a.setIcon(chrome.icon(name, 18, menu=True)); a.setProperty("toolIcon", name)
+        for a, name in ((self.a_open, "open"), (self.a_print, "print"), (self.a_undo, "undo"), (self.a_redo, "redo")):
+            a.setProperty("toolIcon", name)
         self.dock_log.toggleViewAction().setText("บันทึกการทำงาน")
         self.dock_thumbs.toggleViewAction().setText("แถบหน้า")
-        self.all_tools = AllTools(self, groups)
+        columns = [
+            [("เลือกและแก้ไข", [ma[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
+              + [self.a_insert_img, self.a_paste, self.a_undo, self.a_redo, self.a_history])],
+            [("คอมเมนต์และวาด", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [ma[k] for k in DRAW_MODES] + [self.a_comments])],
+            [("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete,
+                             self.a_merge, self.a_img2pdf, self.a_watermark, self.a_hf])],
+            [("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_compare, self.a_repair, self.a_props,
+                      self.a_folder, self.a_detach, self.a_close])],
+            [("สแกนและส่งออก", [self.a_ocr, self.a_ocr_all, self.a_txt, self.a_img, self.a_compress]),
+             ("ลงนามและปกป้อง", [self.a_stamp, self.a_clearform, self.a_security, ma["redact"]])],
+        ]
+        footer = [
+            [("แสดง", [self.dock_thumbs.toggleViewAction(), self.dock_log.toggleViewAction(), self.a_panel, self.a_fold])],
+            [("ธีม", self.theme_actions), ("ภาษา", self.lang_actions), ("โปรแกรม", [self.a_default_pdf, self.a_check_upd, self.a_about])],
+        ]
+        self.all_tools = AllTools(self, columns, footer)
 
     def set_theme(self, code):
         if code == chrome.THEME:

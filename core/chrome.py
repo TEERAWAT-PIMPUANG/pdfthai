@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractButton, QComboBox, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
@@ -173,11 +173,14 @@ QMenu::item:disabled { color:%(dis)s; }
 QMenu::separator { height:1px; background:%(line)s; margin:4px 8px; }
 QMenuBar { background:%(bar)s; color:%(ink)s; }
 QFrame#allTools { background:%(bar)s; border:1px solid %(line)s; border-radius:16px; }
-QFrame#allTools QToolButton { background:transparent; border:1px solid transparent; border-radius:7px; padding:3px 8px; color:%(ink)s; text-align:left; }
+QFrame#allTools QToolButton { background:transparent; border:1px solid transparent; border-radius:7px; padding:1px 7px; color:%(ink)s; text-align:left; }
 QFrame#toolCard { background:%(chip)s; border-radius:12px; }
 QFrame#allTools QToolButton:hover { background:%(hover)s; border-color:%(accent)s; }
 QFrame#allTools QToolButton:disabled { color:%(dis)s; background:transparent; font-weight:normal; }
 QFrame#allTools QToolButton:checked { background:%(accent)s; color:#ffffff; font-weight:bold; }
+QFrame#allTools QToolButton[chip="true"] { border:1px solid %(line)s; text-align:center; }
+QFrame#allTools QToolButton[chip="true"]:checked { background:%(hover)s; border:1px solid %(sub)s; color:%(ink)s; font-weight:bold; }
+QFrame#allTools QToolButton[first="true"], QFrame#allTools QToolButton:focus { border:2px solid %(accent)s; padding:0px 6px; }
 QLabel#grpTitle { color:%(sub)s; font-weight:bold; }
 QScrollArea#allScroll, QWidget#allBody { background:transparent; border:none; }
 """
@@ -193,6 +196,24 @@ ICONS = {
     "undo": "M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3", "redo": "M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3",
     "search": "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4", "print": "M6 9V3h12v6M6 18H4v-7h16v7h-2M8 14h8v7H8z",
     "side": "M4 5h16v14H4zM9 5v14", "open": "M3 7h6l2 2h10v10H3z",
+    # ชุดของ 'เครื่องมือทั้งหมด' (v0.6.70): ทุกคำสั่งใช้ไอคอนเส้นแบบเดียวกัน
+    "image": "M4 5h16v14H4zM8.5 9.5h.01M4 17l5-5 4 4 3-3 4 4", "paste": "M8 5H5v16h14V5h-3M9 3h6v4H9z",
+    "history": "M5 8a8 8 0 11-1 4M4 4v4h4M12 8v4l3 2", "underline": "M7 4v6a5 5 0 0010 0V4M5 20h14",
+    "strike": "M4 12h16M16.5 7.5C15.5 3 7.5 3.500 7.500 8c0 1.500 1 2.500 2 3M7.500 16.500c1 4.500 9 4 9-.5 0-1-.3-1.800-1-2.500",
+    "note": "M5 4h14v10l-6 6H5zM13 20v-6h6", "arrow": "M5 19L19 5M10 5h9v9", "line": "M5 19L19 5", "rect": "M4 6h16v12H4z",
+    "ellipse": "M12 6c5 0 9 2.700 9 6s-4 6-9 6-9-2.700-9-6 4-6 9-6z", "pen": "M4 20l1.500-5L16 4.500l3.500 3.500L9 18.500zM14 6.500l3.500 3.500",
+    "list": "M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01", "save": "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
+    "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z", "merge": "M9 9h11v11H9zM15 9V4H4v11h5",
+    "compare": "M3 4h7v16H3zM14 4h7v16h-7M5.500 9h2M16.500 9h2M16.500 13h2", "img2pdf": "M7 3h7l5 5v13H7zM14 3v5h5M9 18l3-4 2 2 1-1 2 3",
+    "props": "M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01", "folder": "M3 19V5h6l2 2h8v3M3 19l3-9h16l-3 9z",
+    "newwin": "M14 4h6v6M20 4l-9 9M17 14v6H4V7h6", "close": "M6 6l12 12M18 6L6 18",
+    "rotl": "M4 4v5h5M4.500 9A8 8 0 1112 20", "rotr": "M20 4v5h-5M19.500 9A8 8 0 1012 20",
+    "insert": "M7 3h7l5 5v13H7zM13 11v6M10 14h6", "blank": "M7 3h7l5 5v13H7zM14 3v5h5", "extract": "M11 21H5V3h8l4 4v4M11 16h10M18 13l3 3-3 3",
+    "trash": "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5", "drop": "M12 3s6 6.500 6 11a6 6 0 01-12 0c0-4.500 6-11 6-11z",
+    "hf": "M5 3h14v18H5zM8 6.500h8M8 17.500h8", "clear": "M4 5h16v6H4zM4 16h8M16 15l4 4M20 15l-4 4", "lock": "M6 11h12v9H6zM8 11V8a4 4 0 018 0v3",
+    "redact": "M4 5h16M4 19h16M4 10h16v4H4zM8 10l-3 4M12 10l-3 4M16 10l-3 4M20 10l-3 4", "ocrall": "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 10h8M8 14h8",
+    "shrink": "M4 4l6 6M10 5v5H5M20 20l-6-6M14 19v-5h5", "repair": "M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM12 9v6M9 12h6",
+    "txt": "M7 3h7l5 5v13H7zM14 3v5h5M10 12h6M10 16h6", "imgout": "M20 11V5H4v14h8M4 16l5-5 4 4M15 18h6M18 15l3 3-3 3",
 }
 
 
@@ -208,12 +229,12 @@ def _render(path: str, color: str, size: int) -> QPixmap:
     return pm
 
 
-def icon(name: str, size: int = 22, tint: bool = False) -> QIcon:
+def icon(name: str, size: int = 22, tint: bool = False, menu: bool = False) -> QIcon:
     """ไอคอนเส้น: ปกติ = สีตัวอักษร (หรือสีเน้นถ้า tint), เลือกอยู่ = ขาว (บนพื้นทึบ), ใช้ไม่ได้ = เทา."""
     d = ICONS[name]
     ic = QIcon()
     base = _render(d, P["tint"] if tint else P["ink"], size)
-    white = _render(d, "#ffffff", size)
+    white = base if menu else _render(d, "#ffffff", size)      # menu: พื้นเมนูไม่ทึบ ไอคอนขาวจะมองไม่เห็น
     dis = _render(d, P["dis"], size)
     for mode in (QIcon.Normal, QIcon.Active):
         ic.addPixmap(base, mode, QIcon.Off); ic.addPixmap(white, mode, QIcon.On)
@@ -223,129 +244,183 @@ def icon(name: str, size: int = 22, tint: bool = False) -> QIcon:
 
 # ---------------------------------------------------------------- หน้าต่าง "เครื่องมือทั้งหมด"
 class AllTools(QFrame):
-    """ทุกคำสั่งของโปรแกรม (Ctrl+K): หมวดเป็นการ์ด เรียงเป็นคอลัมน์สูงพอๆ กัน, ทุกปุ่มกว้างเท่ากัน
-    ไอคอน + ชื่อชิดซ้าย + คีย์ลัดชิดขวา. พิมพ์ค้นหาได้ Enter = ทำคำสั่งแรก. คลิก = ใช้คำสั่งแล้วปิด."""
-    ROW_H = 30
-    COL_W = 250
+    """ทุกคำสั่งของโปรแกรม (Ctrl+K): 5 คอลัมน์กว้าง-สูงเท่ากัน เห็นครบโดยไม่ต้องเลื่อน, การตั้งค่าโปรแกรมแยกไว้แถบล่าง.
+    พิมพ์ค้นหาได้ (Enter = คำสั่งแรกที่มีกรอบ + คำว่า Enter, ↓ = เลื่อนไปเลือกเอง). คลิก = ใช้คำสั่งแล้วปิด.
 
-    def __init__(self, parent, groups: list[tuple[str, list]]):
+    columns = [[(ชื่อหมวด, [คำสั่ง]), ...] ต่อคอลัมน์], footer = [(ป้าย, [คำสั่ง]), ...] ต่อแถว."""
+    ROW_H = 27
+    MIN_COL, GAP, PAD = 176, 8, 14
+
+    def __init__(self, parent, columns: list, footer: list = ()):
         super().__init__(parent, Qt.Popup)
         self.setObjectName("allTools")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.groups = groups
-        v = QVBoxLayout(self); v.setContentsMargins(18, 16, 18, 14); v.setSpacing(12)
-        head = QHBoxLayout()
-        t = QLabel("เครื่องมือทั้งหมด"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.45); f.setBold(True); t.setFont(f)
-        head.addWidget(t, 1)
-        self.find = QLineEdit(); self.find.setObjectName("searchField"); self.find.setFixedWidth(260)
+        v = QVBoxLayout(self); v.setContentsMargins(self.PAD, 12, self.PAD, 10); v.setSpacing(10)
+        head = QHBoxLayout(); head.setSpacing(12)
+        t = QLabel("เครื่องมือทั้งหมด"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.3); f.setBold(True); t.setFont(f)
+        head.addWidget(t)
+        self.hint = QLabel("Esc = ปิด • Alt = แถบเมนูแบบเดิม"); self.hint.setObjectName("sub"); head.addWidget(self.hint)
+        head.addStretch(1)
+        self.find = QLineEdit(); self.find.setObjectName("searchField"); self.find.setFixedWidth(250)
         self.find.setPlaceholderText("ค้นหาเครื่องมือ… (Ctrl+K)"); self.find.setClearButtonEnabled(True)
         self.find.textChanged.connect(self._filter)
         self.find.returnPressed.connect(self._run_first)
+        self.find.installEventFilter(self)
         head.addWidget(self.find)
         v.addLayout(head)
         self.body = QWidget(); self.body.setObjectName("allBody")
-        self.cols = QHBoxLayout(self.body); self.cols.setContentsMargins(0, 0, 0, 0); self.cols.setSpacing(14)
-        self.sections, self.chips = [], []
-        for title, acts in groups:
-            card = QFrame(); card.setObjectName("toolCard")
-            bl = QVBoxLayout(card); bl.setContentsMargins(10, 8, 10, 10); bl.setSpacing(2)
-            lab = QLabel(title); lab.setObjectName("grpTitle"); bl.addWidget(lab)
-            items = []
-            for a in acts:
-                b = _ToolItem(a, self.ROW_H)
-                b.clicked.connect(lambda _=False, a=a: (self.close(), a.trigger()))
-                bl.addWidget(b)
-                items.append((b, a)); self.chips.append((b, a))
-            self.sections.append((card, items))
+        self.grid = QGridLayout(self.body); self.grid.setContentsMargins(0, 0, 0, 0); self.grid.setSpacing(self.GAP)
+        self.cards, self.parts, self.chips = [], [], []      # การ์ด 1 ใบ = 1 คอลัมน์; parts = (ป้ายหมวด, [ปุ่ม])
+        for col in columns:
+            card = QFrame(self.body); card.setObjectName("toolCard")      # ต้องมี parent: ไม่งั้นตอนสั่งแสดงจะเป็นหน้าต่างแยก แย่งโฟกัส แผงปิดเอง
+            bl = QVBoxLayout(card); bl.setContentsMargins(6, 7, 6, 7); bl.setSpacing(0)
+            for n, (title, acts) in enumerate(col):
+                lab = QLabel(title); lab.setObjectName("grpTitle"); lab.setFixedHeight(self.ROW_H if n else self.ROW_H - 3); lab.setContentsMargins(8, 0, 0, 2)
+                bl.addWidget(lab); self.parts.append((lab, [self._item(a, bl) for a in acts]))
+            bl.addStretch(1); self.cards.append((card, [b for _l, bs in self.parts[-len(col):] for b in bs]))
+        self.none = QLabel("ไม่พบเครื่องมือที่ค้นหา", self); self.none.setObjectName("sub"); self.none.setAlignment(Qt.AlignCenter); self.none.hide()
         sc = QScrollArea(); sc.setObjectName("allScroll"); sc.setWidget(self.body); sc.setWidgetResizable(True)
-        sc.setFrameShape(QFrame.NoFrame); sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        v.addWidget(sc, 1)
-        foot = QLabel("กด Alt เพื่อแสดงแถบเมนูแบบเดิม • Esc = ปิด"); foot.setObjectName("sub")
-        v.addWidget(foot)
-        self._ncols = 0
-        self._tall, self._tall_cards = 6.0, 1
+        sc.setFrameShape(QFrame.NoFrame); sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.scroll = sc
+        v.addWidget(sc, 1); v.addWidget(self.none)
+        self.foot = QWidget(); self.foot_rows = QVBoxLayout(self.foot); self.foot_rows.setContentsMargins(0, 0, 0, 0); self.foot_rows.setSpacing(5)
+        self.foot_groups = []                                # [[กลุ่ม, ...] ต่อแถว] กลุ่ม = ป้าย + ปุ่ม
+        for row in footer:
+            self.foot_groups.append([])
+            for title, acts in row:
+                g = QWidget(self.foot); h = QHBoxLayout(g); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(5)
+                lab = QLabel(title); lab.setObjectName("grpTitle"); lab.setContentsMargins(8, 0, 6, 0); h.addWidget(lab)
+                self.parts.append((lab, [self._item(a, h, chip=True) for a in acts])); self.foot_groups[-1].append((g, lab))
+        self.line = QFrame(); self.line.setObjectName("toolSep"); self.line.setFixedHeight(1)
+        v.addWidget(self.line); v.addWidget(self.foot)
+        self.line.setVisible(bool(footer)); self.foot.setVisible(bool(footer))
+        self._ncols, self._first = 0, None
+        self.area = None                                # พื้นที่จอที่ใช้ได้ (เทสต์กำหนดเอง)
 
-    def _arrange(self, ncols: int):
-        """แจกหมวดลงคอลัมน์ตามลำดับ ให้แต่ละคอลัมน์สูงใกล้กันที่สุด (ไม่มีคอลัมน์ยาวโด่งอยู่คอลัมน์เดียว)."""
-        while self.cols.count():
-            it = self.cols.takeAt(0)
-            if it.layout():
-                while it.layout().count():
-                    it.layout().takeAt(0)
-                it.layout().deleteLater()
-        vis = [(c, sum(1 for b, _ in items if not b.isHidden())) for c, items in self.sections]
-        vis = [(c, n) for c, n in vis if n]
-        hs = [n + 1.6 for _, n in vis]                 # ความสูงโดยประมาณ (หน่วย = แถว)
-        target = sum(hs) / max(ncols, 1)
-        cols, cur, acc = [], [], 0.0
-        for (c, _n), h in zip(vis, hs):                # ตัดคอลัมน์ตามลำดับหมวด เมื่อเกินค่าเฉลี่ย
-            if cur and acc + h / 2 > target and len(cols) < ncols - 1:
-                cols.append(cur); cur, acc = [], 0.0
-            cur.append(c); acc += h
-        if cur:
-            cols.append(cur)
-        hmap = dict(zip([c for c, _ in vis], hs))
-        self._tall = max([sum(hmap[c] for c in col) for col in cols] + [6.0])   # คอลัมน์สูงสุด (แถว)
-        self._tall_cards = max([len(col) for col in cols] + [1])
-        for col in cols:
-            lay = QVBoxLayout(); lay.setSpacing(12)
-            for c in col:
-                lay.addWidget(c)
-            lay.addStretch(1)
-            self.cols.addLayout(lay, 1)
-        for i in range(len(cols), ncols):            # คอลัมน์ว่าง: คงความกว้างเท่ากัน
-            lay = QVBoxLayout(); lay.addStretch(1); self.cols.addLayout(lay, 1)
-        for c, items in self.sections:
-            c.setVisible(any(not b.isHidden() for b, _ in items))
+    def _item(self, a, lay, chip=False):
+        b = _ToolItem(a, self.ROW_H, chip)
+        b.clicked.connect(lambda _=False, a=a: (self.close(), a.trigger()))
+        lay.addWidget(b); self.chips.append((b, a))
+        return b
+
+    def _arrange_foot(self, room: int) -> int:
+        """จัดแถบล่าง: ตามแถวที่กำหนด หรือกลุ่มละแถวเมื่อจอแคบ. ป้ายต้นแถวกว้างเท่ากัน ปุ่มจึงเริ่มแนวเดียวกัน. คืนความกว้างที่ใช้."""
+        def width(row):
+            return sum(g.sizeHint().width() for g, _l in row) + 14 * (len(row) - 1)
+        for row in self.foot_groups:
+            for _g, lab in row:
+                lab.setMinimumWidth(0)
+        rows = self.foot_groups
+        if max([width(r) for r in rows] + [0]) + 30 > room:
+            rows = [[x] for r in rows for x in r]
+        first = max([r[0][1].sizeHint().width() for r in rows] + [0])
+        while self.foot_rows.count():
+            self.foot_rows.takeAt(0).layout().deleteLater()
+        for r in rows:
+            r[0][1].setMinimumWidth(first)
+            h = QHBoxLayout(); h.setSpacing(14); self.foot_rows.addLayout(h)
+            for g, _l in r:
+                h.addWidget(g)
+            h.addStretch(1)
+        return max([width(r) for r in rows] + [0])
+
+    def _arrange(self):
+        """วางการ์ดที่มีของเหลืออยู่ต่อกันจากซ้าย."""
+        while self.grid.count():
+            self.grid.takeAt(0)
+        n = 0
+        for card, bs in self.cards:
+            on = any(not b.isHidden() for b in bs); card.setVisible(on)
+            if on:
+                self.grid.addWidget(card, n // self._ncols, n % self._ncols); n += 1
+        self.grid.setRowStretch(max(0, (n - 1) // self._ncols) + 1, 0)
 
     def _filter(self, text: str):
-        q = text.strip().lower()
-        for card, items in self.sections:
-            for b, a in items:
-                hit = not q or q in b.label.lower() or q in a.text().lower() or q in a.toolTip().lower()
-                b.setVisible(hit)
-        self._arrange(self._ncols or 3)
+        q = " ".join(text.split()).lower()
+        name = lambda b: q in b.label.lower() or q in b.action_.text().lower()
+        hits = {b for lab, bs in self.parts for b in bs if not q or name(b) or q in lab.text().lower()}
+        if not hits:                                   # ไม่มีชื่อไหนตรง ค่อยดูคำอธิบาย (ไม่งั้นได้คำสั่งที่ไม่เกี่ยวปนมา)
+            hits = {b for b, a in self.chips if q in a.toolTip().lower()}
+        for lab, bs in self.parts:
+            for b in bs:
+                b.setVisible(b in hits)
+            lab.setVisible(any(b in hits for b in bs))
+        self._arrange()
+        shown = [b for b, _a in self.chips if not b.isHidden()]
+        # ชื่อขึ้นต้นด้วยคำที่พิมพ์มาก่อน แล้วค่อยชื่อที่มีคำนั้น แล้วค่อยคำอธิบาย
+        rank = lambda b: (0 if b.label.lower().startswith(q) else 1 if q in b.label.lower() else 2) + 3 * b.chip      # การตั้งค่าไว้หลังเครื่องมือ
+        self._first = min((b for b in shown if b.isEnabled()), key=rank, default=None) if q else None
+        for b, _a in self.chips:
+            b.mark(b is self._first)
+        self.none.setVisible(not shown)
 
     def _run_first(self):
-        for b, a in self.chips:
-            if b.isVisible() and b.isEnabled():
-                b.click(); return
+        if self._first is not None:
+            self._first.click()
+
+    def eventFilter(self, obj, e):
+        if obj is self.find and e.type() == QEvent.KeyPress and e.key() == Qt.Key_Down:
+            b = self._first or next((b for b, _a in self.chips if not b.isHidden() and b.isEnabled()), None)
+            if b is not None:
+                b.setFocus(Qt.TabFocusReason)
+            return True
+        return super().eventFilter(obj, e)
 
     def popup(self, anchor: QWidget | None = None):
-        for b, a in self.chips:
-            b.sync()
         scrn = (anchor.screen() if anchor is not None else None) or QGuiApplication.primaryScreen()
-        scr = scrn.availableGeometry()
-        self._ncols = max(2, min(4, (scr.width() - 80) // (self.COL_W + 14)))
-        # คอลัมน์กว้างพอสำหรับชื่อ + คีย์ลัดที่ยาวที่สุด (ภาษาอังกฤษยาวกว่าไทย) เท่าที่จอมี
-        need = max([b.need_width() for b, _ in self.chips] + [0]) + 20
-        col = max(self.COL_W, min(need, (scr.width() - 20 - 36) // self._ncols - 14))
-        w = self._ncols * (col + 14) + 36
+        scr = self.area or scrn.availableGeometry()
+        for b, _a in self.chips:
+            b.sync()
+        room, bar = scr.width() - 20 - 2 * self.PAD - 2, self.scroll.verticalScrollBar().sizeHint().width() + 4
+        n = max(1, len(self.cards))
+        while n > 1 and (room - (n - 1) * self.GAP) // n < self.MIN_COL:      # จอแคบมาก: ลดคอลัมน์ (เลื่อนลงได้)
+            n -= 1
+        if n < len(self.cards) or scr.height() < 520:                         # ต้องมีแถบเลื่อน: เผื่อที่ไว้ ไม่ให้ทับคอลัมน์ขวา
+            room -= bar
+        self._ncols = n
+        need = max([b.need_width() for _c, bs in self.cards for b in bs] + [0]) + 12
+        col = max(self.MIN_COL, min(need, (room - (n - 1) * self.GAP) // n))
+        for card, _bs in self.cards:
+            card.setFixedWidth(col)
         self.find.clear(); self._filter("")
-        # สูงพอดีคอลัมน์ที่ยาวที่สุด (ไม่ต้องเลื่อน) ถ้าจอพอ
-        h = min(int(self._tall * (self.ROW_H + 2) + 120), scr.height() - 60)
-        self.resize(w, h)
+        hs = [card.sizeHint().height() for card, _bs in self.cards]                 # สูงพอดีการ์ดที่สูงสุดของแต่ละแถว
+        rows = [max(hs[i:i + n]) for i in range(0, len(hs), n)]
+        fw = self._arrange_foot(room); edge = 2 * self.PAD + 2          # +2 = เส้นขอบหน้าต่าง
+        w = n * col + (n - 1) * self.GAP + edge
+        self.foot.updateGeometry(); self.foot_rows.activate(); self.layout().activate()            # จอเปลี่ยน: ขนาดขั้นต่ำเดิมต้องไม่ค้าง
+        m = self.layout().contentsMargins(); sp = self.layout().spacing()
+        rest = m.top() + m.bottom() + max(self.find.sizeHint().height(), self.hint.sizeHint().height()) + sp + 2
+        if self.foot.isVisibleTo(self):
+            rest += self.foot.sizeHint().height() + 1 + 2 * sp
+        need_h = sum(rows) + (len(rows) - 1) * self.GAP + rest
+        h = min(need_h, scr.height() - 20)
+        if h < need_h:
+            w += bar
+        w = min(max(w, fw + edge), scr.width() - 20)
+        self.resize(w, h)                          # ค้นหาแล้วหน้าต่างไม่กระโดด
+        self.grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         if anchor is not None:
-            g = anchor.mapToGlobal(QPoint(anchor.width(), anchor.height() + 6))
-            x = max(scr.left() + 10, min(g.x() - w, scr.right() - w - 10))
-            y = max(scr.top() + 10, min(g.y(), scr.bottom() - h - 10))
-            self.move(x, y)
+            win = anchor.window(); c = win.mapToGlobal(QPoint(win.width() // 2, 0)).x()      # กลางหน้าต่างโปรแกรม ใต้แถบเครื่องมือ
+            y = anchor.mapToGlobal(QPoint(0, anchor.height() + 6)).y()
+            self.move(max(scr.left() + 10, min(c - w // 2, scr.right() - w - 10)), max(scr.top() + 10, min(y, scr.bottom() - h - 10)))
         self.show(); self.find.setFocus()
 
 
 class _ToolItem(QToolButton):
-    """แถวคำสั่งใน 'เครื่องมือทั้งหมด': กว้างเต็มการ์ด, ไอคอน + ชื่อ, คีย์ลัดชิดขวา, ที่เลือกอยู่มี ✓ (ไม่ใช้สีอย่างเดียว)."""
+    """แถวคำสั่งใน 'เครื่องมือทั้งหมด': ไอคอน + ชื่อ, คีย์ลัดชิดขวา, ที่เลือกอยู่มี ✓ (ไม่ใช้สีอย่างเดียว).
+    chip = ปุ่มสั้นในแถบล่าง (ไม่มีไอคอน กว้างตามชื่อ)."""
 
-    def __init__(self, action, h):
+    def __init__(self, action, h, chip=False):
         super().__init__()
-        self.action_ = action
+        self.action_, self.chip, self.first = action, chip, False
         self.label = tr(action.text()).replace("&", "").rstrip("…")     # แปลก่อนตัด "…" (คำแปลผูกกับชื่อเต็ม)
-        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.setIconSize(QSize(16, 16))
-        self.setFixedHeight(h)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setToolButtonStyle(Qt.ToolButtonTextOnly if chip else Qt.ToolButtonTextBesideIcon)
+        self.setIconSize(QSize(0, 0) if chip else QSize(20, 16))      # 20: เว้นช่องไฟระหว่างไอคอนกับชื่อ
+        self.setFixedHeight(h - 1 if chip else h)
+        self.setSizePolicy(QSizePolicy.Fixed if chip else QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setToolTip(action.toolTip())
         self.setCheckable(action.isCheckable())
+        if chip:
+            self.setProperty("chip", True)
         sc = action.shortcut().toString(QKeySequence.NativeText) if action.shortcut() else ""
         self.shortcut_text = sc
 
@@ -353,11 +428,34 @@ class _ToolItem(QToolButton):
         a = self.action_
         on = a.isCheckable() and a.isChecked()
         self.setEnabled(a.isEnabled()); self.setChecked(on)
-        ic = a.icon()
-        if ic.isNull():                                # ไม่มีไอคอน → เว้นช่องให้ชื่อตรงแนวเดียวกัน
-            pm = QPixmap(16, 16); pm.fill(Qt.transparent); ic = QIcon(pm)
-        self.setIcon(ic)
+        if self.chip:
+            self.setFixedWidth(self.need_width())
+        else:
+            name = a.property("toolIcon")              # แถบบนใช้ไอคอนสีเน้น แต่ในแผงนี้ทุกตัวสีเดียวกัน
+            ic = icon(name, 16) if name else a.icon()
+            if ic.isNull():                            # ไม่มีไอคอน → เว้นช่องให้ชื่อตรงแนวเดียวกัน
+                pm = QPixmap(16, 16); pm.fill(Qt.transparent); ic = QIcon(pm)
+            self.setIcon(ic)
         self._fit()
+
+    def mark(self, on: bool):
+        """คำสั่งที่กด Enter แล้วจะทำงาน: กรอบ + คำว่า 'Enter' แทนคีย์ลัด."""
+        if on != self.first:
+            self.first = on
+            if self.chip:
+                self.setFixedWidth(self.need_width())
+            self._fit(); self.setProperty("first", on); self.style().unpolish(self); self.style().polish(self); self.update()
+
+    def right_text(self) -> str:
+        return "" if self.chip else "Enter ↵" if self.first else self.shortcut_text      # ปุ่มแถบล่าง: คีย์ลัดอยู่ใน tooltip
+
+    def full_text(self, checked: bool) -> str:
+        return ("✓ " if checked else "") + self.label + ("  ↵ Enter" if self.chip and self.first else "")
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.click(); return
+        super().keyPressEvent(e)
 
     def _sc_font(self):
         f = QFont(self.font()); f.setBold(False); f.setPointSizeF(max(7.0, f.pointSizeF() * 0.85))
@@ -365,7 +463,7 @@ class _ToolItem(QToolButton):
 
     def _side(self) -> int:
         """พื้นที่ที่ไม่ใช่ชื่อ: ขอบ + ไอคอน ทางซ้าย และคีย์ลัด + ช่องว่างคั่น ทางขวา."""
-        sc = QFontMetrics(self._sc_font()).horizontalAdvance(self.shortcut_text) + 10 + 14 if self.shortcut_text else 10
+        sc = QFontMetrics(self._sc_font()).horizontalAdvance(self.right_text()) + 8 + 10 if self.right_text() else 8
         return 9 + self.iconSize().width() + 8 + sc
 
     def _text_font(self):
@@ -375,12 +473,12 @@ class _ToolItem(QToolButton):
     def need_width(self) -> int:
         """ความกว้างที่ชื่อ (+ ✓) กับคีย์ลัดไม่ชนกัน."""
         self.ensurePolished()
-        t = ("✓ " if self.isCheckable() else "") + self.label
+        t = self.full_text(self.isCheckable())
         return QFontMetrics(self._text_font()).horizontalAdvance(t) + self._side() + 4
 
     def _fit(self):
         """จอแคบจนไม่พอ: ย่อชื่อด้วย "…" แทนการทับคีย์ลัด."""
-        t = ("✓ " if self.isCheckable() and self.isChecked() else "") + self.label
+        t = self.full_text(self.isCheckable() and self.isChecked())
         room = self.width() - self._side()
         t = QFontMetrics(self._text_font()).elidedText(t, Qt.ElideRight, room) if room > 40 else t
         if t != self.text():
@@ -391,11 +489,11 @@ class _ToolItem(QToolButton):
 
     def paintEvent(self, e):
         super().paintEvent(e)
-        if self.shortcut_text:
+        if self.right_text():
             p = QPainter(self)
             p.setFont(self._sc_font())
-            p.setPen(self.palette().color(QPalette.PlaceholderText) if not self.isChecked() else QColor("#ffffff"))
-            p.drawText(self.rect().adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, self.shortcut_text)
+            p.setPen(QColor("#ffffff") if self.isChecked() and not self.chip else QColor(P["sub"] if self.isEnabled() else P["dis"]))
+            p.drawText(self.rect().adjusted(0, 0, -8, 0), Qt.AlignRight | Qt.AlignVCenter, self.right_text())
             p.end()
 
 

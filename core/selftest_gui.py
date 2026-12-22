@@ -712,22 +712,60 @@ def _(b):
     return all(h >= m - 1 for _n, h, m in hs), str(hs)
 
 
-@check("All tools: names never run into shortcuts (Thai and English)")
+@check("All tools: 5 equal columns, no scrolling, every tool has an icon, names never run into shortcuts")
 def _(b):
+    from PySide6.QtCore import QRect, Qt
     from PySide6.QtGui import QFontMetrics
+    from PySide6.QtTest import QTest
     from . import i18n
     old, out, bad = i18n.LANG, [], []
     try:
         for lang in ("th", "en"):
-            i18n.LANG = lang; w = b.win(size=(1280, 720)); w.all_tools.popup(w.all_btn); b.pump(150)
-            for c, _a in w.all_tools.chips:
-                sc = QFontMetrics(c._sc_font()).horizontalAdvance(c.shortcut_text) + 10 if c.shortcut_text else 0
-                if QFontMetrics(c._text_font()).horizontalAdvance(c.text()) + 9 + 16 + 8 + sc > c.width() + 1 or len(c.text()) < min(4, len(c.label)):
-                    bad.append((lang, c.text()))
-            out.append((lang, len(w.all_tools.chips), w.all_tools._ncols)); w.all_tools.close(); b.close()
+            i18n.LANG = lang; w = b.win(pages_doc(1), size=(1280, 720)); t = w.all_tools
+            n0 = sum(x.isVisible() for x in b.qa.topLevelWidgets()); w.all_btn.click(); b.pump(250)      # ครั้งแรกที่เปิด: ต้องค้างอยู่ และไม่มีหน้าต่างอื่นโผล่
+            if not t.isVisible() or sum(x.isVisible() for x in b.qa.topLevelWidgets()) != n0 + 1:
+                bad.append((lang, "does not stay open", t.isVisible(), [type(x).__name__ for x in b.qa.topLevelWidgets() if x.isVisible()]))
+            t.close()
+            tools = [c for c, _a in t.chips if not c.chip]
+            for width, height in ((1920, 1040), (1280, 720), (900, 700)):
+                t.area = QRect(0, 0, width, height); t.popup(w.all_btn); b.pump(120)
+                if not t.isVisible():
+                    bad.append((lang, width, "closed by itself"))
+                cards = [c for c, _bs in t.cards]; bar = t.scroll.verticalScrollBar().maximum()
+                if t.width() > width or t.height() > height or len({c.width() for c in cards}) != 1 \
+                        or max(c.geometry().right() for c in cards) > t.scroll.viewport().width():
+                    bad.append((lang, width, "size", t.width(), t.height()))
+                if width >= 1280 and (t._ncols != 5 or bar or len({c.height() for c in cards}) != 1 or t.height() > 560):
+                    bad.append((lang, width, "columns", t._ncols, bar, t.height()))
+                for c, _a in t.chips:
+                    need = QFontMetrics(c._text_font()).horizontalAdvance(c.text()) + c._side()
+                    if need > c.width() + 1 or len(c.text()) < min(4, len(c.label)) or width >= 1280 and "…" in c.text():
+                        bad.append((lang, width, c.text()))
+                t.close()
+            sizes = [len(bs) for _c, bs in t.cards]
+            if max(sizes) - min(sizes) > 2:             # คอลัมน์ไม่สมดุล
+                bad.append((lang, sizes))
+            blank = [c.label for c in tools if c.action_.icon().isNull()] + [c.label for c, _a in t.chips if c.chip and c.right_text()]     # แถบล่าง: คีย์ลัดเคยทับชื่อ
+            r = w.mode_actions["rect"].icon(); on = r.pixmap(18, 18, r.Mode.Normal, r.State.On).toImage()      # เครื่องมือที่เลือกอยู่: ไอคอนในเมนู (พื้นขาว) ต้องไม่เป็นสีขาว
+            if on != r.pixmap(18, 18, r.Mode.Normal, r.State.Off).toImage():
+                blank.append("white icon in menus")
+            seen = [id(a) for _c, a in t.chips]
+            if blank or len(seen) != len(set(seen)):
+                bad.append((lang, "no icon", blank))
+            t.area = QRect(0, 0, 1920, 1040); t.popup(w.all_btn); b.pump(60); size = t.size(); q, want = {"th": ("ลายน้ำ", w.a_watermark), "en": ("page", w.a_insert)}[lang]
+            t.find.setText(q); b.pump(60); shown = [c.label for c in tools if c.isVisible()]
+            if t._first is None or t._first.action_ is not want or t.size() != size or "Comment" in shown or "↵" not in t._first.right_text():
+                bad.append((lang, "search", t._first and t._first.label, shown))
+            t.find.setText("zzzz"); b.pump(40)
+            if not t.none.isVisible():
+                bad.append((lang, "no message when nothing is found"))
+            t.find.setText(w.mode_actions["rect"].text() if lang == "th" else "Rectangle"); b.pump(40); QTest.keyClick(t.find, Qt.Key_Return); b.pump(60)
+            if w.mode != "rect" or t.isVisible():
+                bad.append((lang, "Enter", w.mode))
+            out.append((lang, len(t.chips), sizes)); b.close()
     finally:
         i18n.LANG = old
-    return not bad and all(n > 20 for _l, n, _c in out), f"{out} overlapping: {bad[:4]}"
+    return not bad and all(n > 50 for _l, n, _s in out), f"{out} wrong: {bad[:5]}"
 
 
 @check("arrows are visible in number boxes and drop-downs")
