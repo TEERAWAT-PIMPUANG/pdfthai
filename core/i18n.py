@@ -100,6 +100,25 @@ EN: dict[str, str] = {
     "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
         "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
     "เพิ่มข้อความไม่สำเร็จ: {}": "Could not add text: {}", "ไม่ได้เพิ่มข้อความ (ว่าง)": "No text added (empty)",
+    # v0.6.59: หนา/เอียง/ขีดเส้นใต้ + ลบคอมเมนต์หลายรายการ
+    "ตัวเอียง": "Italic", "ไม่มี": "None", "1 เส้น": "1 line", "2 เส้น": "2 lines",
+    "{} (ตัวหนา)": "{} (bold)", "{} (ตัวเอียง)": "{} (italic)", "{} (ตัวหนา เอียง)": "{} (bold italic)", "{} (ตัวปกติ)": "{} (regular)",
+    "{} (สร้างตัวหนาจากฟอนต์เดิม)": "{} (bold made from the original font)", "{} (สร้างตัวเอียงจากฟอนต์เดิม)": "{} (italic made from the original font)",
+    "{} (สร้างตัวหนา เอียงจากฟอนต์เดิม)": "{} (bold italic made from the original font)",
+    "{} (แทนตัวหนาของ {})": "{} (replaces the bold of {})", "{} (แทนตัวเอียงของ {})": "{} (replaces the italic of {})",
+    "{} (แทนตัวหนา เอียงของ {})": "{} (replaces the bold italic of {})", "{} (แทนตัวปกติของ {})": "{} (replaces the regular of {})",
+    "ลบคอมเมนต์ ({})": "Delete comments ({})", "ลบคอมเมนต์ {} รายการ หน้า {}": "Deleted {} comments, page {}",
+    "ลบรายการที่เลือก (Delete) — Ctrl+A = เลือกทั้งหมด, Ctrl/Shift + คลิก = เลือกหลายรายการ":
+        "Delete the selected comments (Delete) — Ctrl+A = select all, Ctrl/Shift + click = select several",
+    "{} รายการ • Ctrl+A แล้ว Delete = ลบทั้งหมด": "{} comments • Ctrl+A, Delete = delete all",
+    "คลิก = ไปที่หน้า • ดับเบิลคลิก = แก้ข้อความ • Ctrl/Shift + คลิก = เลือกหลายรายการ • Ctrl+A = เลือกทั้งหมด • Delete = ลบที่เลือก":
+        "Click = go to the page • double-click = edit text • Ctrl/Shift + click = select several • Ctrl+A = select all • Delete = delete the selected ones",
+    "กด Delete อีกครั้ง = ลบ • Esc = ยกเลิก": "Press Delete again = delete • Esc = cancel",
+    "ลบหน้าแบบปกติไม่ได้ ({}) — ใช้วิธีสำรอง": "Normal page delete failed ({}) — using the fallback",
+    "ลบหน้าไม่สำเร็จ: {}": "Could not delete the pages: {}", "ลบหน้าไม่สำเร็จ:\n{}": "Could not delete the pages:\n{}",
+    "คำสั่งทำงานไม่สำเร็จ: {}": "The command failed: {}",
+    "หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร":
+        "Bold/italic/underline: select words first = only those words, nothing selected = the whole paragraph • Drag the frame edge = move the text (old spot left blank) • Ctrl+Enter = OK • Esc = cancel • Ctrl+] / Ctrl+[ = bigger/smaller text",
     # v0.6.58: กรอกฟอร์มในช่อง + คัดลอก/วางหน้า
     "ช่องฟอร์ม": "Form field", "ล้างช่องนี้": "Clear this field", "ขนาดอัตโนมัติ (ย่อให้พอดีช่อง)": "Auto size (fit the field)",
     "ใช้รูปแบบนี้กับทุกช่องในไฟล์": "Use this style for every field",
@@ -276,7 +295,6 @@ EN: dict[str, str] = {
     "เส้นหลายช่วง": "Polyline", "ตรา": "Stamp", "ไฟล์แนบ": "Attachment", "แทรกข้อความ": "Insert text", "เสียง": "Sound",
     "แก้ข้อความคอมเมนต์": "Edit comment text", "ลบคอมเมนต์": "Delete comment", "ข้อความคอมเมนต์:": "Comment text:",
     "{} {} คำ หน้า {}": "{}: {} words, page {}", "{} หน้า {}": "{}, page {}",
-    "คอมเมนต์ทั้งหมด {} รายการ — คลิกเพื่อไปที่หน้า, ดับเบิลคลิกเพื่อแก้ข้อความ": "{} comments — click to go to the page, double-click to edit",
     "สี": "colour ", "เหลือง": "Yellow", "ส้ม": "Orange",
     "แก้คอมเมนต์ หน้า {}": "Edited comment, page {}", "ลบคอมเมนต์ ({}) หน้า {}": "Deleted comment ({}), page {}",
     # ---- แปลงรูปเป็นข้อความ

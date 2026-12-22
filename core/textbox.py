@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pymupdf
 
+from . import fontstyle
 from .paths import app_dir
 
 TB_KEY = "PDFThaiTB"
@@ -86,12 +87,20 @@ class TBStyle:
     border: tuple | None = (0.85, 0.35, 0.0)   # None = ไม่มีเส้น (โปร่งใส)
     bw: float = 1.5
     fill: tuple | None = None
+    bold: bool = False
+    italic: bool = False
+    under: int = 0             # ขีดเส้นใต้ 0 / 1 / 2 เส้น
 
-    def usable_font(self) -> str:
+    def base_font(self) -> str:
         p = self.font_path
         if p and Path(p).exists() and Path(p).suffix.lower() in (".ttf", ".otf"):
             return p
         return bundled_font()
+
+    def usable_font(self) -> str:
+        """ไฟล์ฟอนต์จริงที่ใช้วาด (รวมตัวหนา/เอียง)."""
+        p = self.base_font()
+        return fontstyle.variant(p, self.bold, self.italic) if self.bold or self.italic else p
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -154,6 +163,21 @@ def _body(text: str) -> str:
     return "".join(f"<div>{html.escape(ln) or '&#160;'}</div>" for ln in text.split("\n"))
 
 
+_THAI = re.compile(r"[\u0e00-\u0e7f]+")
+
+
+def _setup(text: str, st: TBStyle):
+    """(css, archive, ฟังก์ชันแต่ง html). ฟอนต์ไม่มีอักษรไทย + ตัวหนา/เอียง: คำไทยใช้ Sarabun แบบเดียวกัน (ไม่งั้นไทยไม่หนา)."""
+    fp = Path(st.usable_font())
+    css, arch, deco = _css(st, fp), pymupdf.Archive(str(fp.parent)), (lambda h: h)
+    if (st.bold or st.italic) and _THAI.search(text) and not pymupdf.Font(fontfile=str(fp)).has_glyph(0x0E01):
+        th = Path(fontstyle.variant(bundled_font(), st.bold, st.italic))
+        arch.add(str(th.parent))
+        css += f" @font-face {{font-family: TH; src: url({th.name});}} .th {{font-family: TH;}}"
+        deco = lambda h: _THAI.sub(lambda m: f'<span class="th">{m.group(0)}</span>', h)
+    return css, arch, deco
+
+
 def _raised(text: str, st: TBStyle) -> tuple[str, float]:
     """(html, ระยะเผื่อเหนือบรรทัดแรก pt). MuPDF ตัดทุกอย่างที่สูงเกินขอบบนของกรอบ -> วรรณยุกต์ซ้อนสระ (นี้ ที่ เที่ยง)
     ในบรรทัดแรกหายบางส่วน: เริ่มกรอบให้สูงขึ้นแล้วเว้นช่องว่างเท่ากันไว้ข้างบน ข้อความอยู่ที่เดิม."""
@@ -170,14 +194,14 @@ def _flow(tp, x0: float, y0: float, x1: float, text: str, st: TBStyle) -> float:
     บรรทัดที่มีแท็บ: แต่ละช่วงวางที่จุดหยุดแท็บถัดไป (ทุก TAB pt) เหมือนตอนพิมพ์ —
     HTML ยุบแท็บเหลือช่องว่างเดียว จึงวาดทีละช่วงเอง."""
     fp = Path(st.usable_font())
-    css, arch = _css(st, fp), pymupdf.Archive(str(fp.parent))
+    css, arch, deco = _setup(text, st)
     one = st.size * LINE_H
     big = 4000.0
 
     def box(x, y, txt):
         # MuPDF วางตัวอักษรเยื้องขวา 1 pt จากขอบกรอบเสมอ -> ชดเชย ให้ตรงกับกล่องพิมพ์บนจอ
         body, head = _raised(txt, st)
-        spare, _ = tp.insert_htmlbox(pymupdf.Rect(x - HTML_DX, y - head, max(x + 1, x1) - HTML_DX, y + big), body, css=css,
+        spare, _ = tp.insert_htmlbox(pymupdf.Rect(x - HTML_DX, y - head, max(x + 1, x1) - HTML_DX, y + big), deco(body), css=css,
                                      archive=arch, scale_low=1)
         return big - spare if spare >= 0 else one
     if "\t" not in text:
@@ -229,6 +253,7 @@ def _appearance(doc, rect: pymupdf.Rect, text: str, st: TBStyle) -> int:
     pad = inner(st)
     if text:
         _flow(tp, pad, pad, w - pad, text, st)
+        fontstyle.draw_rules(tp, fontstyle.all_segs(tp, st.under, st.size, st.color))
     res = tmp.xref_get_key(tp.xref, "Resources")
     memo: dict[int, int] = {}
     res_s = _remap(res[1], doc, tmp, memo) if res[0] in ("dict", "xref") else "<<>>"
@@ -378,6 +403,10 @@ def add_page_text(page, rect: pymupdf.Rect, text: str, st: TBStyle, wrap: bool) 
     r = pymupdf.Rect(rect)
     x1 = r.x1 - pad if wrap else max(r.x1 - pad, min(page.rect.x1, r.x1 + r.width * 0.5 + 20))
     used = _flow(page, r.x0 + pad, r.y0 + pad, x1, expand_tabs(text, st), st)
+    if st.under:                 # หาตำแหน่งบรรทัดจากหน้าเปล่า (หน้าจริงมีข้อความอื่นปน)
+        tmp = pymupdf.open(); tp = tmp.new_page(width=page.rect.width, height=page.rect.height)
+        _flow(tp, r.x0 + pad, r.y0 + pad, x1, expand_tabs(text, st), st)
+        fontstyle.draw_rules(page, fontstyle.all_segs(tp, st.under, st.size, st.color))
     return pymupdf.Rect(r.x0, r.y0, r.x1, r.y0 + used + 2 * pad)
 
 

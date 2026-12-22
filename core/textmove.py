@@ -11,6 +11,13 @@ import pymupdf
 from .textedit import Paragraph, _erase, lines_on_page
 
 
+def _redraw_rules(page, para: Paragraph, dx: float, dy: float) -> None:
+    """เส้นใต้ย้ายตามข้อความ."""
+    for ln in para.lines:
+        for r, w, col, (y, x0, x1) in ln.under_rules:
+            page.draw_line((x0 + dx, y + dy), (x1 + dx, y + dy), color=col, width=w, overlay=True)
+
+
 def move_paragraph(doc: pymupdf.Document, para: Paragraph, dx: float, dy: float) -> str:
     page = doc[para.page_no]
     if page.rotation:
@@ -52,6 +59,7 @@ def _move_vector(doc, page, para: Paragraph, dx: float, dy: float) -> str:
     # ลบที่เดิมก่อน (ถ้าย้ายนิดเดียว ที่ใหม่ทับที่เดิม จะไม่โดนลบไปด้วย)
     _erase(page, para.lines)
     page.show_pdf_page(box + (dx, dy, dx, dy), src, 0, clip=box, overlay=True, keep_proportion=False)
+    _redraw_rules(page, para, dx, dy)
     return "ข้อความ"
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pymupdf
 
+from . import fontstyle
 from . import textbox as T
 
 FF_KEY = "PDFThaiFF"
@@ -140,7 +141,7 @@ def style_of(page, w, f: Field | None = None) -> T.TBStyle:
 def with_glyphs(st: T.TBStyle, text: str) -> T.TBStyle:
     """พิมพ์ไทยในฟอนต์ที่ไม่มีอักษรไทย (เช่น Arial): เปลี่ยนเป็น Tahoma/Sarabun ให้ ไม่ปล่อยให้เป็นฟอนต์สุ่ม."""
     th = _THAI.search(text)
-    if th and not _has(st.usable_font(), th.group(0)):
+    if th and not _has(st.base_font(), th.group(0)):
         name, path = T.default_font()
         return replace(st, font_name=name, font_path=path)
     return st
@@ -189,7 +190,9 @@ def _ink(path: str, ch: str) -> tuple[float, float]:
 def _span(text: str, st: T.TBStyle) -> tuple[float, float]:
     """ความสูงหมึกเหนือ/ใต้เส้นฐาน (pt) ที่ข้อความนี้ต้องใช้ — ไทยที่มีวรรณยุกต์ซ้อนสระสูงกว่า."""
     th = _THAI.search(text)
-    a, b = _ink(st.usable_font(), "\u0e1b\u0e35\u0e48\u0e01\u0e39" if _STACK.search(text) else "\u0e01\u0e35\u0e01\u0e39" if th else "Hg")
+    a, b = _ink(st.base_font(), "\u0e1b\u0e35\u0e48\u0e01\u0e39" if _STACK.search(text) else "\u0e01\u0e35\u0e01\u0e39" if th else "Hg")
+    if st.under:                                     # เส้นใต้ต้องไม่ตกขอบช่อง
+        b = max(b, fontstyle.rule_ys(1.0, st.under)[-1] + 0.05)
     return a * st.size, b * st.size
 
 
@@ -229,11 +232,11 @@ def auto_size(f: Field, text: str, st: T.TBStyle, turn: int = 0) -> float:
 
 # ---------------------------------------------------------------- วาด
 def _put(tp, rect, text, st, align=0) -> float:
-    fp = Path(st.usable_font())
-    css = T._css(st, fp) + f" div {{text-align: {('left', 'center', 'right')[align]}; line-height: {lead(text)};}}"
+    css, arch, deco = T._setup(text, st)
+    css += f" div {{text-align: {('left', 'center', 'right')[align]}; line-height: {lead(text)};}}"
     body, head = T._raised(text, st)
-    spare, _ = tp.insert_htmlbox(rect + (-T.HTML_DX, -head, -T.HTML_DX, 0), body, css=css,
-                                 archive=pymupdf.Archive(str(fp.parent)), scale_low=1)
+    spare, _ = tp.insert_htmlbox(rect + (-T.HTML_DX, -head, -T.HTML_DX, 0), deco(body), css=css,
+                                 archive=arch, scale_low=1)
     return rect.height - spare if spare >= 0 else rect.height
 
 
@@ -273,6 +276,7 @@ def _appearance(doc, f: Field, text: str, st: T.TBStyle, turn: int) -> int:
         x = {0: pad, 1: (w - tw) / 2, 2: w - pad - tw}[f.align]
         _put(tp, pymupdf.Rect(x, top, x + 8000, top + 500), t, st)
     if t:
+        fontstyle.draw_rules(tp, fontstyle.all_segs(tp, st.under, st.size, st.color))
         try:
             tmp.subset_fonts()       # ฝังเฉพาะตัวอักษรที่ใช้ (ไม่งั้นแต่ละช่องพกฟอนต์ทั้งไฟล์)
         except Exception:

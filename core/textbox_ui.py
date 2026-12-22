@@ -3,14 +3,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
-from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPixmap, QTextBlockFormat, QTextCursor,
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Signal
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPen, QPixmap, QTextBlockFormat, QTextCursor,
                            QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
                                QVBoxLayout)
 
 import pymupdf
 
+from . import fontstyle
 from . import formfield as FF
 from . import textbox as T
 from .i18n import tr
@@ -40,6 +41,38 @@ def qt_font(path: str, px: float, dpi: float) -> QFont:
     return f
 
 
+def paint_underlines(edit: QTextEdit, under_at, size_px: float, color=None):
+    """วาดเส้นใต้ในกล่องพิมพ์ตรงกับที่จะบันทึก (Qt วาดเส้นคู่เองไม่ได้). under_at(ตำแหน่ง) = 0/1/2."""
+    doc = edit.document()
+    p = QPainter(edit.viewport()); p.setRenderHint(QPainter.Antialiasing)
+    p.translate(-edit.horizontalScrollBar().value(), -edit.verticalScrollBar().value())
+    b = doc.begin()
+    while b.isValid():
+        lay, o, text, base = b.layout(), doc.documentLayout().blockBoundingRect(b).topLeft(), b.text(), b.position()
+        for k in range(lay.lineCount() if lay else 0):
+            ln = lay.lineAt(k); i, end = ln.textStart(), ln.textStart() + ln.textLength()
+            while i < end:
+                u, j = under_at(base + i), i
+                while j < end and under_at(base + j) == u:
+                    j += 1
+                a, z = i, j
+                while a < z and text[a].isspace():
+                    a += 1
+                while z > a and text[z - 1].isspace():
+                    z -= 1
+                if u and z > a:
+                    xa, xb = ln.cursorToX(a), ln.cursorToX(z)
+                    xa, xb = (v[0] if isinstance(v, (tuple, list)) else v for v in (xa, xb))
+                    c = color(base + a) if color else edit.palette().color(edit.foregroundRole())
+                    p.setPen(QPen(c, max(1.0, fontstyle.rule_w(size_px))))
+                    for off in fontstyle.rule_ys(size_px, u):
+                        y = o.y() + ln.y() + ln.ascent() + off
+                        p.drawLine(QPointF(o.x() + xa, y), QPointF(o.x() + xb, y))
+                i = j
+        b = b.next()
+    p.end()
+
+
 def pymupdf_rect(r):
     return pymupdf.Rect(r)
 
@@ -53,6 +86,7 @@ class TextBoxEditor(QTextEdit):
     คลิกที่อื่น / Ctrl+Enter / Esc = เสร็จ (กล่องว่าง = ไม่สร้าง)."""
     done = Signal(str)
     cancelled = Signal()
+    style_key = Signal(object)       # Ctrl+B / I / U ระหว่างพิมพ์
 
     def __init__(self, pw, rect_pt, st: T.TBStyle, text: str = "", kind: str = "comment", autowidth: bool = False):
         super().__init__(pw)
@@ -88,6 +122,12 @@ class TextBoxEditor(QTextEdit):
         self.setTabStopDistance(T.TAB * z)   # ระยะแท็บเท่าตอนวาดจริง (ไม่งั้นพิมพ์แล้วห่าง กดออกแล้วชิด)
         self._fit()
 
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.st.under:
+            c = QColor.fromRgbF(*self.st.color)
+            paint_underlines(self, lambda _p: self.st.under, self.st.size * self.pw.viewer.zoom, lambda _p: c)
+
     def _fit(self):
         z = self.pw.viewer.zoom
         bw = max(1, round(self.st.bw * z)) if T.has_border(self.st) else 1
@@ -110,7 +150,14 @@ class TextBoxEditor(QTextEdit):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape or (e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier):
             self.commit(); return
+        if self._style_key(e):
+            return
         super().keyPressEvent(e)
+
+    def _style_key(self, e) -> bool:
+        if e.modifiers() == Qt.ControlModifier and e.key() in (Qt.Key_B, Qt.Key_I, Qt.Key_U):
+            self.style_key.emit(e); return True
+        return False
 
     def text(self) -> str:
         return self.toPlainText()
@@ -246,7 +293,7 @@ class FieldEditor(_FieldMixin, TextBoxEditor):
         self.insertPlainText(t if self.f.multiline else " ".join(t.splitlines()))
 
     def keyPressEvent(self, e):
-        if not self._key(e):
+        if not self._key(e) and not self._style_key(e):
             QTextEdit.keyPressEvent(self, e)
 
 
@@ -350,6 +397,8 @@ class TextBoxPanel(QFrame):
         self.size_box = QDoubleSpinBox(); self.size_box.setRange(5, 96); self.size_box.setDecimals(1)
         self.size_box.setSingleStep(1); self.size_box.setPrefix(tr("ขนาด ")); self.size_box.setSuffix(" pt")
         self.color_box = _color_box(T.COLORS, "ตัวอักษร: ")
+        from .chrome import StyleRow
+        self.style_row = StyleRow()
         self.width_box = QComboBox()
         for name, w in T.WIDTHS:
             self.width_box.addItem(f"{tr('เส้นกรอบ:')} {T.disp(name)}", w)
@@ -366,7 +415,7 @@ class TextBoxPanel(QFrame):
         self.auto_box = QCheckBox("ขนาดอัตโนมัติ (ย่อให้พอดีช่อง)")
         self.auto_box.toggled.connect(lambda on: None if self._loading else self.auto_changed.emit(on))
         self.auto_box.hide()
-        v.addWidget(card(self.font_box, self.size_box, self.auto_box, self.color_box))
+        v.addWidget(card(self.font_box, self.size_box, self.auto_box, self.color_box, self.style_row))
         self.b_all = QPushButton("ใช้รูปแบบนี้กับทุกช่องในไฟล์"); self.b_all.clicked.connect(self.all_clicked)
         self.b_all.setToolTip("ตั้งฟอนต์/ขนาด/สีนี้ให้ช่องข้อความทุกช่อง รวมช่องที่ยังไม่ได้กรอก (Ctrl+Z ย้อนได้)")
         self.b_all.hide(); v.addWidget(self.b_all)
@@ -394,7 +443,8 @@ class TextBoxPanel(QFrame):
             w.setMinimumWidth(0)
         self._loading = False
         self.set_style(st)
-        self.font_box.currentIndexChanged.connect(self._emit)
+        self.font_box.currentIndexChanged.connect(self._font_picked)
+        self.style_row.changed.connect(self._emit)
         self.size_box.valueChanged.connect(self._emit)
         for b in (self.color_box, self.width_box, self.border_box, self.fill_box):
             b.currentIndexChanged.connect(self._emit)
@@ -418,6 +468,7 @@ class TextBoxPanel(QFrame):
     def set_style(self, st: T.TBStyle):
         self._loading = True
         self.st = st
+        self.style_row.set(st.bold, st.italic, st.under)
         i = self.font_box.findData(st.font_path)
         if i < 0 and st.font_path:
             self.font_box.addItem(st.font_name or st.font_path, st.font_path); i = self.font_box.count() - 1
@@ -452,7 +503,24 @@ class TextBoxPanel(QFrame):
         return T.TBStyle(font_name=self.font_box.currentText().replace(" (มากับโปรแกรม)", "").replace(" (bundled)", ""),
                          font_path=self.font_box.currentData() or T.bundled_font(), size=self.size_box.value(),
                          color=self.color_box.currentData(), border=self.border_box.currentData(),
-                         bw=self.width_box.currentData(), fill=self.fill_box.currentData())
+                         bw=self.width_box.currentData(), fill=self.fill_box.currentData(),
+                         bold=self.style_row.bold.isChecked(), italic=self.style_row.italic.isChecked(),
+                         under=self.style_row.under.currentIndex())
+
+    def _font_picked(self, *_):
+        """เลือก 'Tahoma Bold' = Tahoma + ติ๊กตัวหนา (เอาติ๊กออกได้ทีหลัง)."""
+        if self._loading or not self.font_box.currentData():
+            return
+        path, b, i = fontstyle.split(self.font_box.currentData())
+        if b or i:
+            self._loading = True
+            k = self.font_box.findData(path)
+            if k >= 0:
+                self.font_box.setCurrentIndex(k)
+                self.style_row.set(b or self.style_row.bold.isChecked(), i or self.style_row.italic.isChecked(),
+                                   self.style_row.under.currentIndex())
+            self._loading = False
+        self._emit()
 
     def _emit(self, *_):
         if self._loading:
