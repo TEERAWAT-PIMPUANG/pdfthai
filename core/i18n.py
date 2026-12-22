@@ -767,6 +767,38 @@ EN: dict[str, str] = {
         "1. The Settings page will open\n2. Click .pdf and choose PDFThai\n\n"
         "Afterwards every PDF file shows the PDFThai icon and double-click opens it as a tab here\n"
         "(If your company locks the PDF app, this cannot be changed — use right-click → Open with → PDFThai instead)",
+    # ---- เปรียบเทียบไฟล์
+    "เปรียบเทียบไฟล์…": "Compare files…", "เปรียบเทียบไฟล์": "Compare files", "เปรียบเทียบ": "Compare",
+    "เทียบ 2 ไฟล์วางคู่กัน บอกคำ/ตัวเลข/ภาพที่ต่างกันทุกจุด": "Compare 2 files side by side: every changed word, number and picture",
+    "ไฟล์เดิม": "Old file", "ไฟล์ใหม่": "New file", "⇄ สลับ": "⇄ Swap", "สลับไฟล์เดิมกับไฟล์ใหม่": "Swap the old and new file",
+    "เลือกไฟล์จากเครื่อง…": "Choose a file…", "— เลือกไฟล์ —": "— choose a file —", "เลือกไฟล์ PDF": "Choose a PDF file",
+    "ไฟล์เดิม: เลือกด้านบน หรือลากไฟล์ PDF มาวางที่นี่": "Old file: choose above, or drop a PDF here",
+    "ไฟล์ใหม่: เลือกด้านบน หรือลากไฟล์ PDF มาวางที่นี่": "New file: choose above, or drop a PDF here",
+    "เลือก 2 ไฟล์ แล้วกด 'เปรียบเทียบ'": "Choose 2 files, then press 'Compare'", "กำลังเปรียบเทียบ…": "Comparing…",
+    "แก้": "Changed", "เพิ่ม": "Added", "ถูกลบ": "Removed", "ย้ายที่": "Moved", "ภาพ": "Picture", "เพิ่มหน้า": "Page added", "หน้าถูกลบ": "Page removed", "ย้ายหน้า": "Page moved",
+    "ไม่มีหน้านี้ในไฟล์นี้": "This page is not in this file", "ไม่มีหน้านี้": "page not in this file", "ไม่มีตรงนี้": "not here",
+    "◀ ก่อนหน้า": "◀ Previous", "ถัดไป ▶": "Next ▶", "จุดก่อนหน้า": "Previous difference", "จุดถัดไป": "Next difference",
+    "คัดลอกรายการ": "Copy list", "บันทึกรายงาน PDF…": "Save PDF report…", "บันทึกรายงาน PDF": "Save PDF report", "ต่อจาก": "after", "พอดี": "Fit",
+    "ซ่อนคำที่ OCR อาจอ่านตก": "Hide words OCR may have missed", "ซ่อนคำที่ OCR อาจอ่านตก ({})": "Hide words OCR may have missed ({})", "ซ่อนอยู่ {}": "{} hidden",
+    "ต่างกัน {} จุด": "{} differences", "[ไม่พบจุดต่าง] ข้อความตรงกัน {} คำ": "[No differences] {} words match",
+    "[เทียบข้อความไม่ได้] ทั้งสองไฟล์ไม่มีข้อความ เทียบได้เฉพาะภาพ และไม่พบจุดต่าง": "[Text not compared] Neither file has text; only the pictures were compared and no difference was found",
+    "[เลือกไฟล์ซ้ำ] ไฟล์เดิมกับไฟล์ใหม่เป็นไฟล์เดียวกัน": "[Same file] The old and new file are the same file",
+    "[ยกเลิกแล้ว] ยังไม่มีผลเปรียบเทียบ": "[Cancelled] No result yet", "[ผิดพลาด] เปรียบเทียบไม่สำเร็จ": "[Error] Could not compare",
+    "[ครบแล้ว] วนกลับไปจุดแรก": "[End] Back to the first difference", "[จุดแรกแล้ว] วนไปจุดสุดท้าย": "[Start] Went to the last difference",
+    "[คัดลอกแล้ว] {} จุด — วางในอีเมลหรือแชทได้เลย": "[Copied] {} differences — paste into an email or chat",
+    "[บันทึกแล้ว] {}": "[Saved] {}", "[บันทึกไม่สำเร็จ] {}": "[Not saved] {}", "แท็บนี้ถูกปิดไปแล้ว": "This tab has been closed", "เปิดไฟล์ไม่ได้": "Cannot open the file",
+    "อ่านข้อความไฟล์เดิม หน้า {}": "Reading old file, page {}", "อ่านข้อความไฟล์ใหม่ หน้า {}": "Reading new file, page {}", "กำลังจับคู่ข้อความ": "Matching text",
+    "เทียบภาพและเส้น หน้า {}": "Comparing pictures and lines, page {}", "อ่าน OCR ไฟล์เดิม หน้า {} ({})": "OCR old file, page {} ({})", "อ่าน OCR ไฟล์ใหม่ หน้า {} ({})": "OCR new file, page {} ({})",
+    "หน้าเดิม {} → หน้าใหม่ {}": "old page {} → new page {}", "หน้าเดิม {} / หน้าใหม่ {}": "old page {} / new page {}",
+    "หน้า {} ของไฟล์ใหม่": "page {} of the new file", "หน้า {} ของไฟล์เดิม": "page {} of the old file",
+    "ภาพ/เส้น/ตรายาง ต่างกัน": "Picture, line or stamp is different", "มีภาพ/เส้น/ตรายาง เพิ่มในไฟล์ใหม่": "Picture, line or stamp added in the new file",
+    "ภาพ/เส้น/ตรายาง หายไปจากไฟล์ใหม่": "Picture, line or stamp missing from the new file", "หน้านี้ถูกย้ายที่": "This page was moved",
+    "[OCR] ไฟล์เดิม หน้า {} เป็นภาพสแกน ตัวอ่านอาจผิด — ดูภาพประกอบด้วย": "[OCR] Old file, page {} is a scan and may be misread — check the image too",
+    "[OCR] ไฟล์ใหม่ หน้า {} เป็นภาพสแกน ตัวอ่านอาจผิด — ดูภาพประกอบด้วย": "[OCR] New file, page {} is a scan and may be misread — check the image too",
+    "[อ่านไม่ได้] ไฟล์เดิม หน้า {} เป็นภาพที่ไม่มีข้อความให้เทียบ": "[Not readable] Old file, page {} is a picture with no text to compare",
+    "[อ่านไม่ได้] ไฟล์ใหม่ หน้า {} เป็นภาพที่ไม่มีข้อความให้เทียบ": "[Not readable] New file, page {} is a picture with no text to compare",
+    "[ไม่ได้เทียบภาพ] หน้า {}: เทียบเฉพาะข้อความ (เป็นภาพสแกน หรือขนาดกระดาษต่างกัน)": "[Pictures not compared] Page {}: text only (scanned page or different paper size)",
+    "ผลเปรียบเทียบไฟล์": "File comparison", "OCR ไม่พบคำนี้ในภาพสแกน อาจยังอยู่ — ดูภาพ": "OCR did not find this in the scan; it may still be there — check the image",
 }
 
 _templates: list = []
