@@ -40,6 +40,14 @@ class Box:
             self.pump(20)
         return bool(f())
 
+    def steady(self, f, ms=400, sec=10.0):
+        """รอจนค่านิ่งครบ ms (หลังเปิดไฟล์ แถบเลื่อนโผล่แล้วซูมปรับอีกครั้ง; เครื่องช้าอาจเกิน 250 ms)."""
+        end = time.monotonic() + sec; last, t = f(), time.monotonic()
+        while time.monotonic() < end and time.monotonic() - t < ms / 1000:
+            self.pump(20); now = f()
+            if now != last:
+                last, t = now, time.monotonic()
+
     def file(self, doc, name="") -> str:
         self.n += 1
         f = self.dir / (name or f"t{self.n}.pdf"); f.write_bytes(doc.tobytes())
@@ -740,7 +748,7 @@ def _(b):
 @check("properties panel: stays put when things are selected; fold is remembered")
 def _(b):
     from . import textbox as T
-    w = b.win(pages_doc(1)); base = (w.edit_bar.isVisible(), w.edit_bar.width(), w.viewer.width(), round(w.viewer.zoom, 3)); seen = {base}
+    w = b.win(pages_doc(1)); b.steady(lambda: (w.viewer.zoom, w.viewer.viewport().width())); base = (w.edit_bar.isVisible(), w.edit_bar.width(), w.viewer.width(), round(w.viewer.zoom, 3)); seen = {base}
     w._snapshot(); a = T.add_textbox(w.doc[0], pymupdf.Rect(80, 300, 300, 320), "box", T.load_default()); x = a.xref; del a
     w._changed("t", rebuild=False, pages=[0])
     for step in (lambda: w.viewer.select_ann(0, x), lambda: w.viewer.select_ann(None), lambda: w.set_mode("edittext"),
@@ -818,10 +826,11 @@ def _(b):
 @check("compare files: engine finds exactly the changed words, numbers, rows, pages")
 def _(b):
     from . import compare as C
+    from .textbox import bundled_font             # ตัวที่แพ็กแล้วเก็บฟอนต์คนละที่กับซอร์ส
     rows = [("MSKU1234567", "120 CTNS", "12,500.00"), ("TCLU7654321", "98 CTNS", "9,870.50"), ("EITU5550001", "98 CTNS", "9,870.50")]
 
     def bill(rows, thai="ส่งสินค้าไปยังคลังลาดกระบังวันที่ 15 มกราคม", stamp=False, back=False, down=0, name="SIAM EXPORT CO., LTD."):
-        d = pymupdf.open(); p = d.new_page(); p.insert_font("h", latin_font()); p.insert_font("s", str(Path(__file__).parent.parent / "fonts" / "Sarabun-Regular.ttf"))
+        d = pymupdf.open(); p = d.new_page(); p.insert_font("h", latin_font()); p.insert_font("s", bundled_font())
         T = [(50, 60, name, "h"), (50, 260 + down, thai, "s")] + [(50 + 150 * k, 120 + down + 20 * n, t, "h") for n, r in enumerate(rows) for k, t in enumerate(r)]
         for x, y, t, f in T[::-1] if back else T:
             p.insert_text((x, y), t, fontname=f, fontsize=10)
