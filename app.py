@@ -13,12 +13,12 @@ import pymupdf
 from PySide6.QtCore import QEvent, QItemSelectionModel, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QPolygon, QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QIcon, QImage, QKeySequence, QPainter,
-    QPen, QPixmap, QTextDocument,
+    QPen, QPixmap, QShortcut, QTextDocument,
 )
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
     QCheckBox, QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea,
+    QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
     QSpinBox, QStackedWidget, QStyle, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
     QAbstractSpinBox, QTextEdit,
     QTableWidget, QTableWidgetItem, QHeaderView,
@@ -2554,7 +2554,7 @@ class MainWindow(QMainWindow):
 
     def _build_toolbars(self):
         """แบบ D: แถวบน = แท็บไฟล์ + ชื่อไฟล์ + ค้นหา/พิมพ์/บันทึก, แถวสอง = เครื่องมือมีชื่อกำกับทุกปุ่ม."""
-        from PySide6.QtWidgets import QSizePolicy, QTabBar
+        from PySide6.QtWidgets import QTabBar
         ma = self.mode_actions
         for k, name in (("pointer", "pointer"), ("area", "area"), ("select", "select"), ("edittext", "edittext"),
                         ("textbox", "textbox"), ("highlight", "highlight"), ("comment", "comment")):
@@ -2832,6 +2832,17 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ state
     def log(self, tag, msg):
         self.logbox.appendPlainText(f"{tag} {msg}")
+
+    def _crash_note(self, etype, e, tb):
+        """ข้อผิดพลาดที่ไม่คาดคิด: บอกบนจอ + ลงบันทึกกิจกรรม (เดิมใน .exe เงียบ เห็นแค่ 'กดแล้วไม่ทำงาน')."""
+        import traceback
+        sys.__excepthook__(etype, e, tb) if sys.__stderr__ else None
+        try:
+            at = traceback.extract_tb(tb)[-1]
+            self.log(TAG_ERR, f"คำสั่งทำงานไม่สำเร็จ: {etype.__name__}: {e} ({Path(at.filename).name}:{at.lineno})")
+            self.state_label.setText(f"[ผิดพลาด] คำสั่งทำงานไม่สำเร็จ: {e}")
+        except Exception:
+            pass
 
     def _report_engines(self):
         self.tessdata = find_tessdata()
@@ -3569,15 +3580,22 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- แผงคอมเมนต์
     def _build_comments_panel(self):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(4, 4, 4, 4)
-        self.cm_info = QLabel(""); self.cm_info.setWordWrap(True); v.addWidget(self.cm_info)
+        self.cm_info = QLabel(""); v.addWidget(self.cm_info)     # บรรทัดเดียว: จอเตี้ยแล้วรายการไม่ถูกบีบ
+        self.cm_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.cm_list = QListWidget(); self.cm_list.setWordWrap(True)
         self.cm_list.setTextElideMode(Qt.ElideNone); self.cm_list.setSpacing(2)
+        self.cm_list.setSelectionMode(QAbstractItemView.ExtendedSelection)     # Ctrl/Shift + คลิก, Ctrl+A
+        self.cm_list.setMinimumHeight(70)
+        self.cm_list.itemSelectionChanged.connect(self._comment_selected)
+        for key in (Qt.Key_Delete, Qt.Key_Backspace):
+            QShortcut(QKeySequence(key), self.cm_list, self._comment_delete, context=Qt.WidgetShortcut)
         self.cm_list.itemClicked.connect(self._comment_goto)
         self.cm_list.itemDoubleClicked.connect(self._comment_edit)
         v.addWidget(self.cm_list, 1)
         h = QHBoxLayout()
-        b1 = QPushButton("แก้ข้อความคอมเมนต์"); b1.clicked.connect(lambda: self._comment_edit(self.cm_list.currentItem()))
-        b2 = QPushButton("ลบคอมเมนต์"); b2.clicked.connect(self._comment_delete)
+        self.cm_edit = b1 = QPushButton("แก้ข้อความคอมเมนต์"); b1.clicked.connect(lambda: self._comment_edit(self.cm_list.currentItem()))
+        self.cm_del = b2 = QPushButton("ลบคอมเมนต์"); b2.setToolTip("ลบรายการที่เลือก (Delete) — Ctrl+A = เลือกทั้งหมด, Ctrl/Shift + คลิก = เลือกหลายรายการ")
+        b2.clicked.connect(self._comment_delete)
         h.addWidget(b1); h.addWidget(b2); v.addLayout(h)
         d = QDockWidget("คอมเมนต์", self); d.setWidget(w)
         d.setFeatures(QDockWidget.DockWidgetClosable)
@@ -3622,7 +3640,15 @@ class MainWindow(QMainWindow):
                 it = QListWidgetItem(text)
                 it.setData(Qt.UserRole, (page.number, a.xref, tuple(a.rect)))
                 self.cm_list.addItem(it); n += 1
-        self.cm_info.setText(f"คอมเมนต์ทั้งหมด {n} รายการ — คลิกเพื่อไปที่หน้า, ดับเบิลคลิกเพื่อแก้ข้อความ")
+        self.cm_info.setText(tr(f"{n} รายการ • Ctrl+A แล้ว Delete = ลบทั้งหมด"))
+        tip = tr("คลิก = ไปที่หน้า • ดับเบิลคลิก = แก้ข้อความ • Ctrl/Shift + คลิก = เลือกหลายรายการ • Ctrl+A = เลือกทั้งหมด • Delete = ลบที่เลือก")
+        self.cm_info.setToolTip(tip); self.cm_list.setToolTip(tip)
+        self._comment_selected()
+
+    def _comment_selected(self):
+        n = len(self.cm_list.selectedItems())
+        self.cm_del.setText(tr(f"ลบคอมเมนต์ ({n})") if n > 1 else tr("ลบคอมเมนต์"))
+        self.cm_del.setEnabled(n > 0); self.cm_edit.setEnabled(n == 1)
 
     @staticmethod
     def _color_name(rgb, t):
@@ -3664,16 +3690,31 @@ class MainWindow(QMainWindow):
             self._changed(f"แก้คอมเมนต์ หน้า {page.number + 1}", rebuild=False, pages=[page.number])
 
     def _comment_delete(self):
-        page, a = self._find_annot(self.cm_list.currentItem())
-        if a is None:
+        """ลบคอมเมนต์ที่เลือกทั้งหมดในครั้งเดียว (ย้อนกลับได้ด้วย Ctrl+Z ครั้งเดียว)."""
+        items = [it.data(Qt.UserRole) for it in self.cm_list.selectedItems()]
+        if not items or not self.doc:
             return
+        self.viewer.finish_inline()
+        first = min(self.cm_list.row(it) for it in self.cm_list.selectedItems())
         self._snapshot()
-        kind = ANN_TYPES.get(a.type[1], a.type[1])
-        x = a.xref
-        del a
-        delete_group(page, x)
+        n, kinds = 0, []
+        for pno in sorted({d[0] for d in items}):
+            page = self.doc[pno]
+            for x in [d[1] for d in items if d[0] == pno]:
+                a = next((a for a in page.annots() or [] if a.xref == x), None)
+                if a is None:            # ถูกลบไปพร้อมคู่ของมันแล้ว (ขีดฆ่า + กล่องข้อความ)
+                    n += 1; continue
+                kinds.append(ANN_TYPES.get(a.type[1], a.type[1]))
+                del a
+                delete_group(page, x); n += 1
         self.viewer.hits = []
-        self._changed(f"ลบคอมเมนต์ ({kind}) หน้า {page.number + 1}", rebuild=False, pages=[page.number])
+        self.viewer.select_ann(None)
+        pages = sorted({d[0] for d in items})
+        self._changed(f"ลบคอมเมนต์ ({kinds[0]}) หน้า {pages[0] + 1}" if n == 1 and kinds else
+                      f"ลบคอมเมนต์ {n} รายการ หน้า {self._fmt(pages)}", rebuild=False, pages=pages)
+        if self.cm_list.count():         # เลือกรายการถัดไปไว้: กด Delete ต่อได้เลย
+            self.cm_list.setCurrentRow(min(first, self.cm_list.count() - 1))
+        self.cm_list.setFocus()
 
     def _snapshot(self, st: DocTab | None = None):
         st = st or self.cur
@@ -3745,10 +3786,12 @@ class MainWindow(QMainWindow):
     def _build_history_panel(self):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(4, 4, 4, 4)
         self.hist_info = QLabel("คลิกขั้นใดก็ได้เพื่อย้อนไปที่ขั้นนั้น (ย้อนแล้วยังทำซ้ำกลับได้)")
-        self.hist_info.setWordWrap(True); v.addWidget(self.hist_info)
+        self.hist_info.setToolTip(tr("คลิกขั้นใดก็ได้เพื่อย้อนไปที่ขั้นนั้น (ย้อนแล้วยังทำซ้ำกลับได้)"))
+        self.hist_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); v.addWidget(self.hist_info)
         self.hist_list = QListWidget(); self.hist_list.setWordWrap(True); self.hist_list.setSpacing(1)
         self.hist_list.setTextElideMode(Qt.ElideNone)
         self.hist_list.itemClicked.connect(self._history_goto)
+        self.hist_list.setMinimumHeight(70)
         v.addWidget(self.hist_list, 1)
         h = QHBoxLayout()
         b1 = QPushButton("↶ เลิกทำ"); b1.clicked.connect(self.undo)
@@ -4088,11 +4131,26 @@ class MainWindow(QMainWindow):
         b_del = box.addButton(tr("ลบหน้า"), QMessageBox.DestructiveRole)
         b_no = box.addButton(tr("ยกเลิก"), QMessageBox.RejectRole)
         box.setDefaultButton(b_no)   # กด Enter เผลอ = ไม่ลบ
+        again = QShortcut(QKeySequence(Qt.Key_Delete), box, b_del.click)   # กด Delete อีกครั้ง = ยืนยัน
+        again.setAutoRepeat(False)       # กดค้างไว้ไม่นับ (กันลบเผลอ)
+        box.setInformativeText(tr("กด Delete อีกครั้ง = ลบ • Esc = ยกเลิก"))
         box.exec()
         if box.clickedButton() is not b_del:
             return
         self._snapshot()
-        self.doc.delete_pages(pages)
+        n = self.doc.page_count
+        try:
+            self.doc.delete_pages(pages)
+        except Exception as e:           # โครงสร้างไฟล์ผิดปกติ (บุ๊กมาร์ก/ลิงก์เสีย): เลือกเฉพาะหน้าที่เหลือแทน
+            self.log(TAG_WARN, f"ลบหน้าแบบปกติไม่ได้ ({e}) — ใช้วิธีสำรอง")
+            try:
+                self.cur.doc = pymupdf.open("pdf", self.cur.history[-1]["data"])
+                self.doc.select([i for i in range(n) if i not in pages])
+            except Exception as e2:
+                self.cur.doc = pymupdf.open("pdf", self.cur.history.pop()["data"])
+                self.viewer.set_doc(self.doc, keep_page=self.viewer.current); self.thumbs.load(self.doc)
+                self.log(TAG_ERR, f"ลบหน้าไม่สำเร็จ: {e2}")
+                QMessageBox.critical(self, APP_NAME, f"ลบหน้าไม่สำเร็จ:\n{e2}"); return
         self._changed(f"ลบหน้า {self._fmt(pages)}")
 
     def insert_blank(self):
@@ -4686,6 +4744,8 @@ class MainWindow(QMainWindow):
         ed = TextBoxEditor(viewer.pages[index], rect, st, text)
         ed.xref = xref
         viewer.inline = ed
+        if hasattr(ed, "style_key"):
+            ed.style_key.connect(lambda e: self.tb_panel.style_row.key(e))
         self.state_label.setText("[พิมพ์อยู่] พิมพ์ในกล่องได้เลย — คลิกที่อื่น / Esc / Ctrl+Enter = เสร็จ • ฟอนต์/สี/เส้นกรอบ ปรับที่แผงขวา")
         ed.done.connect(lambda t: self._tb_done(tab, index, ed, t))
         ed.cancelled.connect(lambda: self._tb_done(tab, index, ed, None))
@@ -4720,6 +4780,8 @@ class MainWindow(QMainWindow):
         ed = TextBoxEditor(viewer.pages[index], pymupdf.Rect(x0, y0, x1, y0 + lh + 2 * pad), st, "",
                            kind="text", autowidth=not fixed)
         viewer.inline = ed
+        if hasattr(ed, "style_key"):
+            ed.style_key.connect(lambda e: self.tb_panel.style_row.key(e))
         ed.done.connect(lambda t: self._at_done(tab, index, ed, t))
         ed.cancelled.connect(lambda: self._at_done(tab, index, ed, None))
         self.state_label.setText("[พิมพ์อยู่] พิมพ์ได้เลย — คลุมดำ / Space / Tab / ฟอนต์-ขนาด ที่แผงขวา • คลิกที่อื่น / Esc = เสร็จ")
@@ -4927,6 +4989,8 @@ class MainWindow(QMainWindow):
         ed = (FieldCombo if f.kind == FF.COMBO else FieldEditor)(viewer.pages[index], f, st, auto, turn)
         ed.before = (f.value, st, auto)
         viewer.inline = ed
+        if hasattr(ed, "style_key"):
+            ed.style_key.connect(lambda e: self.tb_panel.style_row.key(e))
         ed.done.connect(lambda t: self._ff_done(tab, index, ed, t))
         ed.cancelled.connect(lambda: self._ff_done(tab, index, ed, None))
         ed.adapted.connect(self._tb_sync)
@@ -5152,8 +5216,14 @@ class MainWindow(QMainWindow):
         self.props_fold.clicked.connect(lambda: self._set_props_collapsed(True))
         head.addWidget(self.props_fold)
         bl.addLayout(head)
-        self._insp_slot = QVBoxLayout(); self._insp_slot.setContentsMargins(0, 0, 0, 0)
-        bl.addLayout(self._insp_slot, 1)
+        # เปิดหลายแผงพร้อมกัน (คอมเมนต์ + ประวัติ + คุณสมบัติ) ที่ไม่พอ: เลื่อนดูได้ ไม่บีบช่องจนตัวหนังสือขาด
+        slot = QWidget(); slot.setObjectName("inspSlot"); slot.setMinimumWidth(1)   # กว้างเท่าแผงเสมอ ไม่ล้นขวา
+        self._insp_slot = QVBoxLayout(slot); self._insp_slot.setContentsMargins(0, 0, 0, 0)
+        sc = QScrollArea(); sc.setObjectName("inspScroll"); sc.setWidget(slot); sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame); sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sc.setMinimumHeight(160)
+        self._insp_scroll = sc
+        bl.addWidget(sc, 1)
         hl.addWidget(self.props_edge); hl.addWidget(body, 1)
         d.setWidget(host)
         self._insp_body, self._insp_w = body, None
@@ -5174,6 +5244,7 @@ class MainWindow(QMainWindow):
                 self._insp_slot.removeWidget(old); old.hide()
             self._insp_slot.addWidget(w); w.show()
             self._insp_w = w
+            self._insp_scroll.verticalScrollBar().setValue(0)
         if old is not None and old is not w and not getattr(old, "_keep", False):
             old.setParent(None); old.deleteLater()
         self.edit_bar.setVisible(bool(self.cur) and self.props_on)
@@ -5259,7 +5330,8 @@ class MainWindow(QMainWindow):
         for w in ws + bs:
             w.setEnabled(False)
         status.setStyleSheet("font-weight:bold;")
-        chrome.build_inspector(f, "ข้อความ", "ยังไม่ได้เลือกย่อหน้า", ws[0], ws[1], ws[2], ws[3], ws[4],
+        style = chrome.StyleRow(); style.setEnabled(False)
+        chrome.build_inspector(f, "ข้อความ", "ยังไม่ได้เลือกย่อหน้า", ws[0], ws[1], ws[2], style, ws[3], ws[4],
                                status, hint, *bs)
         self._set_inspector(f)
 
@@ -5705,6 +5777,7 @@ def main():
     files = _reopen_files() + files
     MainWindow.startup_checked = upd_warn is None
     w = MainWindow()
+    sys.excepthook = w._crash_note
     _show_on_screen(w)
     if upd_warn:
         w.log(TAG_WARN, upd_warn); w.state_label.setText("[เตือน] " + upd_warn)

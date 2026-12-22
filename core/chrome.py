@@ -4,10 +4,10 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractButton, QComboBox, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
 from .i18n import _load, _settings_path, tr
@@ -161,6 +161,7 @@ QPushButton#okBtn { background:%(accent)s; color:#ffffff; border:none; font-weig
 QPushButton#okBtn:disabled { background:%(hover)s; color:%(dis)s; }
 QFrame#card { background:%(card)s; border:1px solid %(line)s; border-radius:12px; }
 QWidget#inspector { background:%(bar)s; }
+QScrollArea#inspScroll, QWidget#inspSlot { background:%(bar)s; border:none; }
 QWidget#inspHost { background:%(bar)s; border-left:1px solid %(line)s; }
 QToolButton#foldBtn { border:1px solid %(line)s; border-radius:7px; padding:2px 8px; background:%(bar)s; color:%(ink)s; }
 QToolButton#foldBtn:hover { background:%(hover)s; }
@@ -479,7 +480,54 @@ class _Flow(QWidget):
 
 
 # ---------------------------------------------------------------- แผงแก้ข้อความ (ด้านขวา)
-def build_inspector(frame: QWidget, title: str, subtitle: str, font_box, font_label, size_box,
+class StyleRow(QWidget):
+    """ตัวหนา / ตัวเอียง / ขีดเส้นใต้ 1-2 เส้น (มีข้อความกำกับทุกปุ่ม ไม่ใช้สีอย่างเดียว)."""
+    changed = Signal(str)          # "bold" | "italic" | "under" (ที่เพิ่งเปลี่ยน)
+
+    def __init__(self):
+        super().__init__()
+        v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(8)
+        h = QHBoxLayout(); h.setSpacing(14)
+        self.bold, self.italic = QCheckBox(tr("ตัวหนา")), QCheckBox(tr("ตัวเอียง"))
+        f = self.bold.font(); f.setBold(True); self.bold.setFont(f)
+        f = self.italic.font(); f.setItalic(True); self.italic.setFont(f)
+        self.bold.setToolTip("Ctrl+B"); self.italic.setToolTip("Ctrl+I")
+        h.addWidget(self.bold); h.addWidget(self.italic); h.addStretch(1)
+        v.addLayout(h)
+        self.under = QComboBox(); self.under.setToolTip("Ctrl+U")
+        for n, t in enumerate(("ไม่มี", "1 เส้น", "2 เส้น")):
+            self.under.addItem(f"{tr('ขีดเส้นใต้')}: {tr(t)}", n)
+        v.addWidget(self.under)
+        self._quiet = False
+        self.bold.toggled.connect(lambda _: self._emit("bold"))
+        self.italic.toggled.connect(lambda _: self._emit("italic"))
+        self.under.currentIndexChanged.connect(lambda _: self._emit("under"))
+
+    def _emit(self, what):
+        if not self._quiet:
+            self.changed.emit(what)
+
+    def set(self, bold: bool, italic: bool, under: int):
+        self._quiet = True
+        self.bold.setChecked(bool(bold)); self.italic.setChecked(bool(italic)); self.under.setCurrentIndex(int(under))
+        self._quiet = False
+
+    def key(self, e) -> bool:
+        """Ctrl+B / Ctrl+I / Ctrl+U จากกล่องพิมพ์."""
+        if not (e.modifiers() & Qt.ControlModifier) or e.modifiers() & (Qt.ShiftModifier | Qt.AltModifier):
+            return False
+        if e.key() == Qt.Key_B:
+            self.bold.toggle()
+        elif e.key() == Qt.Key_I:
+            self.italic.toggle()
+        elif e.key() == Qt.Key_U:
+            self.under.setCurrentIndex(0 if self.under.currentIndex() else 1)
+        else:
+            return False
+        return True
+
+
+def build_inspector(frame: QWidget, title: str, subtitle: str, font_box, font_label, size_box, style_row,
                     ck_push, ck_fit, status, hint, b_del, b_no, b_ok) -> None:
     """จัดวางตัวควบคุมการแก้ข้อความเป็นแผงแนวตั้งแบบ iOS (การ์ดเป็นกลุ่ม)."""
     frame.setObjectName("inspector")
@@ -503,7 +551,7 @@ def build_inspector(frame: QWidget, title: str, subtitle: str, font_box, font_la
     font_label.setObjectName("sub"); font_label.setStyleSheet("")
     hint.setObjectName("sub")
     font_box.setMinimumWidth(0); size_box.setMinimumWidth(0)
-    v.addWidget(card(font_box, font_label, size_box))
+    v.addWidget(card(font_box, font_label, size_box, style_row))
     v.addWidget(card(ck_push, ck_fit))
     v.addWidget(status)
     v.addWidget(hint)

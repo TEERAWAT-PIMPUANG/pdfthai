@@ -28,8 +28,15 @@ PUA_THAI = {
 }
 
 
+# ฟอนต์ไทยรุ่นเก่า (Loma, Angsana ฯลฯ): วรรณยุกต์ถูกวางก่อนสระบน/ล่าง -> เรียงกลับตามการพิมพ์
+_VOWEL, _TONE = "\u0e31\u0e34-\u0e3a", "\u0e48-\u0e4c"
+_SWAPPED = re.compile(f"([{_TONE}])([{_VOWEL}])")
+_TYPED = re.compile(f"([{_VOWEL}])([{_TONE}])")
+
+
 def normalize_thai(s: str) -> str:
-    return s.translate(PUA_THAI).replace("\u0e4d\u0e32", "\u0e33")
+    s = s.translate(PUA_THAI).replace("\u0e4d\u0e32", "\u0e33")
+    return _SWAPPED.sub(r"\2\1", s)
 
 
 def search_page(page: pymupdf.Page, query: str) -> list:
@@ -37,6 +44,9 @@ def search_page(page: pymupdf.Page, query: str) -> list:
     hits = page.search_for(query, flags=FLAGS_SEARCH)
     if "\u0e33" in query:
         hits += page.search_for(query.replace("\u0e33", "\u0e4d\u0e32"), flags=FLAGS_SEARCH)
+    swapped = _TYPED.sub(r"\2\1", query)
+    if swapped != query:
+        hits += page.search_for(swapped, flags=FLAGS_SEARCH)
     return hits
 
 

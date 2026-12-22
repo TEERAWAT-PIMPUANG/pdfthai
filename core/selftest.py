@@ -93,6 +93,25 @@ def run() -> int:
         ok = all(g == ("ที่นี่ เที่ยง 123", "", 11.0, 11, True, True) for g in got)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] form field font/size/colour: {got}")
 
+        # ตัวหนา/เอียง/ขีดเส้นใต้: ฟอนต์จริง + ฟอนต์ที่สร้างให้, อ่านกลับมาแก้ต่อได้, เอาออกได้
+        from . import fontstyle as FST
+        from .textedit import BlockEditor, BlockOptions, paragraphs_on_page
+        reg = TBX.bundled_font()
+        made = FST.synth(open(reg, "rb").read(), True, True)
+        bd = pymupdf.open(); bp = bd.new_page()
+        bp.insert_font("sb", reg); bp.insert_text((60, 100), "ที่นี่ Total amount 123", fontname="sb", fontsize=14)
+        seen = []
+        for mark in ((True, True, 2), (False, False, 0)):
+            para = next(p for p in paragraphs_on_page(bp) if "Total" in p.text)
+            be = BlockEditor(bd, para); be.set_marks(para.text, [mark] * len(para.text))
+            be.commit(para.text, BlockOptions(push=False))
+            bp = bd[0]; para = next(p for p in paragraphs_on_page(bp) if "Total" in p.text)
+            ks, us = para.text_styles()[1], para.underlines()
+            seen.append((para.text, all(k[1] for k in ks if k), all(k[2] for k in ks if k), set(us), len(bp.get_drawings())))
+        ok = (bool(made) and FST.is_synth(made) and [s[1:] for s in seen] == [(True, True, {2}, 2), (False, False, {0}, 0)]
+              and all("ที่นี่" in s[0] and "123" in s[0] for s in seen))
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] bold/italic/underline: {seen}")
+
         # OCR หลายไฟล์พร้อมกัน (ทุกแท็บ): ผลถูกไฟล์ถูกหน้า, บุ๊กมาร์กอยู่ครบ, ไฟล์ที่มีข้อความแล้วไม่ถูกแตะ
         from .ocr import read_pages, apply_reads
         many = []

@@ -13,9 +13,18 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QImage, 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QTextEdit)
 
+from . import fontstyle
 from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, block_geometry
 
 _FAMILIES: dict[int, str] = {}
+# รูปแบบที่ผู้ใช้ตั้งทีละตัว เก็บไปกับตัวอักษรในกล่องพิมพ์ (พิมพ์แทรก/ลบแล้วยังตามไปถูกที่): 1 = ใช่, 2 = ไม่
+_P_BOLD, _P_ITALIC, _P_UNDER = 0x100000 + 11, 0x100000 + 12, 0x100000 + 13
+
+
+def _label(names: str) -> str:
+    """ชื่อฟอนต์หลายตัวต่อกัน: แปลทีละตัว."""
+    from .i18n import tr
+    return " / ".join(tr(n) for n in names.split(" / "))
 
 
 def _qt_family(font_bytes: bytes, fallback: str) -> str:
@@ -31,6 +40,13 @@ class _Edit(QTextEdit):
     submit = Signal()
     cancel = Signal()
     size_step = Signal(float)
+    style_key = Signal(object)
+    painter = None             # วาดเส้นใต้ทับข้อความ (ตั้งโดย InlineTextEditor)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.painter:
+            self.painter()
 
     def keyPressEvent(self, e):
         if e.modifiers() & Qt.ControlModifier and e.key() in (Qt.Key_Greater, Qt.Key_Less, Qt.Key_BracketRight, Qt.Key_BracketLeft):
@@ -39,6 +55,8 @@ class _Edit(QTextEdit):
             self.submit.emit(); return
         if e.key() == Qt.Key_Escape:
             self.cancel.emit(); return
+        if e.modifiers() == Qt.ControlModifier and e.key() in (Qt.Key_B, Qt.Key_I, Qt.Key_U):
+            self.style_key.emit(e); return
         super().keyPressEvent(e)
 
 
@@ -98,6 +116,10 @@ class InlineTextEditor(QObject):
         if len(para.lines) > 1 and para.breaks[0] == " " and self.anchor_r is None:
             from .textedit import para_indent
             self.indent = para_indent(para)       # บรรทัดแรกย่อหน้าเข้าไป
+        self.restyled = False                     # ผู้ใช้เปลี่ยนหนา/เอียง/เส้นใต้แล้ว
+        if any(editor.base_under):                # เส้นใต้เดิมในไฟล์
+            self._set_prop(_P_UNDER, None, 0, len(self.original), values=editor.base_under)
+        self.edit.painter = self._paint_under
         self._restyle()
         self._apply_line_height()
         self.edit.submit.connect(self.commit)
@@ -129,6 +151,12 @@ class InlineTextEditor(QObject):
         except Exception:
             pass
         self.font_box.currentIndexChanged.connect(self._on_font)
+        from .chrome import StyleRow, build_inspector
+        self.style_row = StyleRow()
+        self.style_row.changed.connect(self._on_style)
+        self.edit.style_key.connect(self.style_row.key)
+        self.edit.selectionChanged.connect(self._sync_style)
+        self.edit.cursorPositionChanged.connect(self._sync_style)
         self.size_box = QDoubleSpinBox()
         self.size_box.setDecimals(1); self.size_box.setRange(4.0, 96.0); self.size_box.setSingleStep(0.5)
         self.size_box.setPrefix("ขนาด "); self.size_box.setSuffix(" pt")
@@ -141,16 +169,15 @@ class InlineTextEditor(QObject):
         self.status.setMaximumWidth(380)   # ข้อความยาว (เช่นภาษาอังกฤษ) ไม่ดันแถบทั้งแถบไปซ่อน
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # จอแคบ: ตัดข้อความแทน (ดูเต็มที่ tooltip)
         self.status.setMinimumWidth(0)
-        self.font_label = QLabel(f"ฟอนต์: {editor.fonts_for(self.original).label}")
+        self.font_label = QLabel(f"ฟอนต์: {_label(editor.fonts_for(self.original).label)}")
         self.font_label.setStyleSheet("color:#333;")
         self.font_label.setMaximumWidth(320)
         self.font_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.font_label.setMinimumWidth(0)
-        hint = QLabel("ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร")
-        from .chrome import build_inspector
+        hint = QLabel("หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร")
         scan = any(getattr(ln, "ocr", False) for ln in para.lines)
         build_inspector(self.bar, "ข้อความ", f"{'ข้อความจากภาพสแกน' if scan else 'ย่อหน้า'} หน้า {para.page_no + 1}",
-                        self.font_box, self.font_label, self.size_box, self.ck_push, self.ck_fit, self.status, hint,
+                        self.font_box, self.font_label, self.size_box, self.style_row, self.ck_push, self.ck_fit, self.status, hint,
                         b_del, b_no, b_ok)
 
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(300)
@@ -159,7 +186,90 @@ class InlineTextEditor(QObject):
         self.edit.show(); self.edit.raise_()
         self.edit.setFocus()
         cur = self.edit.textCursor(); cur.movePosition(QTextCursor.End); self.edit.setTextCursor(cur)
+        self._sync_style()
         self._set_status("[แก้ไข] พิมพ์ได้เลย — หน้าจะแสดงผลจริงขณะพิมพ์")
+
+    # ---------------------------------------------------------------- หนา / เอียง / ขีดเส้นใต้
+    def _marks(self) -> list:
+        """(หนา|None, เอียง|None, เส้นใต้) ของทุกตัวอักษรในกล่อง (คู่กับ text())."""
+        out, b = [], self.edit.document().begin()
+        flag = {1: True, 2: False}
+        while b.isValid():
+            it = b.begin()
+            while not it.atEnd():
+                fr = it.fragment(); f = fr.charFormat()
+                out += [(flag.get(f.intProperty(_P_BOLD)), flag.get(f.intProperty(_P_ITALIC)), f.intProperty(_P_UNDER))] * fr.length()
+                it += 1
+            b = b.next()
+            if b.isValid():
+                out.append(out[-1] if out else (None, None, 0))       # ขึ้นบรรทัดใหม่
+        return out
+
+    def _set_prop(self, prop: int, value, a: int, z: int, values=None):
+        cur = QTextCursor(self.edit.document())
+        i = a
+        while i < z:
+            j = i + 1
+            if values is None:
+                j = z
+            else:
+                while j < z and values[j] == values[i]:
+                    j += 1
+            f = QTextCharFormat(); f.setProperty(prop, int(value if values is None else values[i]))
+            cur.setPosition(i); cur.setPosition(j, QTextCursor.KeepAnchor); cur.mergeCharFormat(f)
+            i = j
+
+    def _range(self) -> tuple[int, int]:
+        c = self.edit.textCursor()
+        return (c.selectionStart(), c.selectionEnd()) if c.hasSelection() else (0, len(self.text()))
+
+    def _effective(self) -> list:
+        """(หนา, เอียง, เส้นใต้) ที่เห็นจริงของทุกตัว (รวมรูปแบบเดิมในไฟล์)."""
+        text, marks = self.text(), self._marks()
+        if len(marks) != len(text):
+            return []
+        st = self.ed.char_styles(text) if text else []
+        return [(bool(k and k[1]) if b is None else b, bool(k and k[2]) if i is None else i, u)
+                for k, (b, i, u) in zip(st, marks)]
+
+    def _sync_style(self):
+        """แผงขวาแสดงรูปแบบของคำที่คลุม (ไม่คลุม = ทั้งย่อหน้า): ติ๊ก = ทุกตัวในช่วงนั้นเป็นแบบนั้น."""
+        if self._busy or self.closed or not hasattr(self, "style_row"):
+            return
+        a, z = self._range()
+        text = self.text()
+        eff = [e for n, e in enumerate(self._effective()[a:z], a) if text[n].strip()]
+        if eff:
+            us = {e[2] for e in eff}
+            self.style_row.set(all(e[0] for e in eff), all(e[1] for e in eff), us.pop() if len(us) == 1 else 0)
+
+    def _on_style(self, what: str):
+        a, z = self._range()
+        if a >= z:
+            return
+        r = self.style_row
+        prop, val = {"bold": (_P_BOLD, 1 if r.bold.isChecked() else 2), "italic": (_P_ITALIC, 1 if r.italic.isChecked() else 2),
+                     "under": (_P_UNDER, r.under.currentIndex())}[what]
+        self._busy = True
+        self._set_prop(prop, val, a, z)
+        self._busy = False
+        self.restyled = True
+        self._restyle()
+        self._apply_line_height()
+        self._place(self.result.lines if self.result else len(self.para.lines))
+        self.edit.setFocus()
+        self.timer.start(10)
+
+    def _paint_under(self):
+        marks = self._marks()
+        if any(m[2] for m in marks):
+            from .textbox_ui import paint_underlines
+            doc = self.edit.document()
+
+            def color(p):
+                c = QTextCursor(doc); c.setPosition(p + 1)
+                return c.charFormat().foreground().color()
+            paint_underlines(self.edit, lambda p: marks[p][2] if p < len(marks) else 0, self.size * self.uk * self.zoom, color)
 
     # ---------------------------------------------------------------- layout
     def _char_format(self, key, sf, dpi) -> QTextCharFormat | None:
@@ -168,12 +278,11 @@ class InlineTextEditor(QObject):
             return None
         info = sf.fonts[key]
         fam = _qt_family(info[0], self.edit.font().family())
-        if self.ed.override:
-            fam = self.edit.font().family()
+        made = fontstyle.is_synth(info[0])        # ฟอนต์ที่สร้างให้หนา/เอียงแล้ว: ห้ามให้ Qt เอน/หนาซ้ำ
         k = info[5] if len(info) > 5 and info[5] else 1.0    # ฟอนต์แทนที่ถูกปรับขนาดให้กว้างเท่าเดิม
         f = QFont(fam); f.setHintingPreference(QFont.PreferNoHinting)
         f.setPointSizeF(max(1.0, key[3] * k * self.uk * self.zoom * 72 / dpi))
-        f.setBold(bool(key[1])); f.setItalic(bool(key[2]))
+        f.setBold(bool(key[1]) and not made); f.setItalic(bool(key[2]) and not made)
         sp = getattr(self, "_spacing", 1.0)
         if abs(sp - 1) > 1e-3:
             f.setLetterSpacing(QFont.PercentageSpacing, sp * 100)
@@ -214,10 +323,14 @@ class InlineTextEditor(QObject):
         text = self.edit.toPlainText()
         if not text:
             return
+        marks = self._marks()
+        self.ed.set_marks(text, marks)
         try:
             sf = self.ed.fonts_for(text)
         except Exception:
             return
+        if len(marks) != len(text):
+            marks = [(None, None, 0)] * len(text)
         dpi = self.pw.logicalDpiY() or 96
         if not hasattr(self, "_spacing"):
             self._spacing = 1.0
@@ -230,10 +343,14 @@ class InlineTextEditor(QObject):
         i = 0
         while i < len(text):
             j = i
-            while j < len(text) and styles[j] == styles[i]:
+            while j < len(text) and styles[j] == styles[i] and marks[j] == marks[i]:
                 j += 1
             fmt = fmts.get(styles[i])
             if fmt is not None:
+                fmt = QTextCharFormat(fmt)
+                for prop, v in ((_P_BOLD, {True: 1, False: 2}.get(marks[i][0], 0)),
+                                (_P_ITALIC, {True: 1, False: 2}.get(marks[i][1], 0)), (_P_UNDER, marks[i][2])):
+                    fmt.setProperty(prop, v)
                 cur.setPosition(i); cur.setPosition(j, QTextCursor.KeepAnchor); cur.setCharFormat(fmt)
             i = j
         if self.indent:
@@ -329,6 +446,7 @@ class InlineTextEditor(QObject):
         if self.closed:
             return
         try:
+            self.ed.set_marks(self.text(), self._marks())
             dpr = max(1.0, float(self.pw.devicePixelRatioF()))   # สเกลจอ Windows: พรีวิวคมเท่าหน้าปกติ
             pix, res = self.ed.preview(self.text(), self.opts, self.zoom * dpr)
         except Exception as e:  # พรีวิวพลาดไม่ควรทำให้แก้ไม่ได้
@@ -353,9 +471,9 @@ class InlineTextEditor(QObject):
         else:
             self._set_status(f"[พอดี] {res.lines} บรรทัด")
         warn = "[ฟอนต์แทน] " if res.font_kind in ("fallback", "substitute") else ""
-        self.font_label.setText(f"{warn}ฟอนต์: {res.font_label}")
+        self.font_label.setText(f"{warn}ฟอนต์: {_label(res.font_label)}")
         if res.scale < 0.999:   # ย่อให้พอดี: บอกขนาดจริงที่ได้
-            self.font_label.setText(f"{warn}ฟอนต์: {res.font_label} • ย่อเหลือ {self.size * self.uk * res.scale:.1f} pt")
+            self.font_label.setText(f"{warn}ฟอนต์: {_label(res.font_label)} • ย่อเหลือ {self.size * self.uk * res.scale:.1f} pt")
         self.font_label.setToolTip(self.font_label.text())
 
     def _delete(self):
@@ -366,8 +484,9 @@ class InlineTextEditor(QObject):
         if self.closed:
             return
         text = self.text()
+        self.ed.set_marks(text, self._marks())
         self.close()
-        same_style = abs(self.uk - 1) < 1e-3 and self.font_box.currentIndex() == 0
+        same_style = abs(self.uk - 1) < 1e-3 and self.font_box.currentIndex() == 0 and not self.restyled
         if text.strip() == self.original.strip() and same_style:
             self.cancelled.emit()
         else:
