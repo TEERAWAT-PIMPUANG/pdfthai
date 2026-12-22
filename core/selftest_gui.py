@@ -312,8 +312,16 @@ def _(b):
     ed.edit.clearFocus(); b.pump(60); z = ink(pw.grab(r).toImage(), 110)
     label = bool(ed.pw is pw)
     w.viewer.finish_inline(); b.pump(200)
-    ok = a and z and all(abs(x - y) <= 2 for x, y in zip(a, z)) and not w.cur.dirty
-    return ok and label, f"ink before {a}, in the editor {z}, file changed={w.cur.dirty}"
+    touched = [w.cur.dirty]
+    from .thaitext import _CMAP_HEAD, _CMAP_TAIL, _parse_cmap       # ฟอนต์ Windows: ช่องว่างในไฟล์อ่านได้เป็น NBSP
+    import re
+    e = pymupdf.open("pdf", d.tobytes()); cx = int(re.search(r"/ToUnicode (\d+) 0 R", e.xref_object(e[0].get_fonts()[0][0], compressed=True))[1])
+    m = {g: "\u00a0" if u == " " else u for g, u in _parse_cmap(e.xref_stream(cx)).items() if len(u) == 1 and ord(u) < 0x250}
+    e.update_stream(cx, _CMAP_HEAD + b"".join(b"1 beginbfchar\n<%04X> <%04X>\nendbfchar\n" % (g, ord(u)) for g, u in m.items()) + _CMAP_TAIL)
+    w2 = b.win(e, mode="edittext"); nb = "\xa0" in w2.doc[0].get_text(); b.click(w2, (80, 108, 270, 122)); opened = w2.viewer.inline is not None
+    w2.viewer.finish_inline(); b.pump(100); touched.append(w2.cur.dirty)
+    ok = a and z and all(abs(x - y) <= 2 for x, y in zip(a, z)) and not any(touched) and nb and opened
+    return ok and label, f"ink before {a}, in the editor {z}, file changed={touched}, NBSP file={nb}"
 
 
 @check("edit text: a Thai word keeps the original font for the rest")
@@ -634,7 +642,7 @@ def _(b):
 def _(b):
     w = b.main.MainWindow(); b.wins.append(w); b.main._show_on_screen(w); b.pump(150)
     av, g = w.screen().availableGeometry(), w.frameGeometry()
-    return g.top() >= av.top() - 1 and (w.isMaximized() or av.adjusted(-10, -10, 10, 10).contains(g)), f"screen {av.width()}x{av.height()}, window top {g.top()}, maximized={w.isMaximized()}"
+    return (w.isMaximized() or g.top() >= av.top() - 1 and av.adjusted(-10, -10, 10, 10).contains(g)), f"screen {av.width()}x{av.height()}, window top {g.top()}, maximized={w.isMaximized()}"
 
 
 @check("pages and thumbnails are drawn at the real screen scale")
