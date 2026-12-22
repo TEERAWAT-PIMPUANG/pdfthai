@@ -1682,6 +1682,7 @@ class ThumbList(QListWidget):
     """แถบหน้า: ลากภาพย่อเพื่อเรียงหน้า, ลากไฟล์ PDF/รูปมาวางเพื่อรวม (แทรกตรงจุดที่วาง), ปุ่มหมุนบนภาพย่อ."""
     reordered = Signal(list)
     files_dropped = Signal(list, int)      # ไฟล์, ตำแหน่งที่แทรก (index ของหน้าใหม่หน้าแรก)
+    pages_dropped = Signal(object, int)    # แถบหน้าของอีกหน้าต่างที่ลากหน้ามา, ตำแหน่งที่แทรก
     rotate_page = Signal(int, int)         # หน้า, องศา
     key_page = Signal(int)                 # เลื่อนด้วยคีย์บอร์ด (ลูกศร/PgUp/PgDn/Home/End) -> ไปหน้านั้น
     copy_pressed = Signal()                # กด Ctrl+C บนแถบหน้า -> คัดลอกหน้าที่เลือก
@@ -1803,15 +1804,28 @@ class ThumbList(QListWidget):
     def _internal(md) -> bool:
         return md.hasFormat("application/x-qabstractitemmodeldatalist")
 
+    def _drag_source(self, e):
+        """แถบหน้าที่ภาพย่อถูกลากมา (อาจเป็นของอีกหน้าต่าง)."""
+        return e.source()
+
+    def _foreign(self, e):
+        """ลากหน้ามาจากแถบหน้าอื่น (คนละไฟล์) -> แถบนั้น, ไม่ใช่ = None."""
+        src = self._drag_source(e) if self._internal(e.mimeData()) else None
+        return src if isinstance(src, ThumbList) and src is not self else None
+
     def dragEnterEvent(self, e):
+        if self._foreign(e) and self._doc is None:      # ยังไม่มีไฟล์ให้แทรก
+            e.ignore(); return
         if self._files(e.mimeData()) or self._internal(e.mimeData()):
             e.acceptProposedAction(); return
         super().dragEnterEvent(e)
 
     def dragMoveEvent(self, e):
         md = e.mimeData()
+        if self._foreign(e) and self._doc is None:
+            e.ignore(); return
         if self._files(md) or self._internal(md):
-            self._drop_kind = "files" if self._files(md) else "move"
+            self._drop_kind = "files" if self._files(md) or self._foreign(e) else "move"
             self._drop_at = self._insert_index(e.position().toPoint())
             self._autoscroll(e.position().toPoint())
             self.viewport().update()
@@ -1851,6 +1865,12 @@ class ThumbList(QListWidget):
             e.ignore(); return
         at = self._insert_index(e.position().toPoint())
         self._drop_at = None; self.viewport().update()
+        src = self._foreign(e)
+        if src is not None:              # มาจากอีกไฟล์ = คัดลอกหน้ามาแทรก (ต้นทางไม่เปลี่ยน)
+            e.setDropAction(Qt.CopyAction); e.accept()
+            if self._doc is not None and src.selected_pages():
+                QTimer.singleShot(0, lambda: self.pages_dropped.emit(src, at))
+            return
         rows = sorted(self.row(it) for it in self.selectedItems())
         e.setDropAction(Qt.CopyAction)   # จัดการเอง: ไม่ให้ Qt ลบรายการต้นทาง
         e.accept()
@@ -2135,6 +2155,18 @@ def _reopen_files() -> list[str]:
 # ---------------------------------------------------------------- main window
 PAGES_MIME = "application/x-pdfthai-pages"  # คลิปบอร์ด: หน้าที่คัดลอกจากแถบหน้า (ไฟล์ PDF ย่อยทั้งก้อน)
 TB_MIME = "application/x-pdfthai-textbox"   # คลิปบอร์ด: กล่องข้อความคอมเมนต์ (ข้อความ + รูปแบบ + ขนาด)
+
+
+def release_clipboard():
+    """ก่อนปิดโปรแกรม: คืนคลิปบอร์ดที่เป็นข้อมูลเฉพาะของเรา (หน้า/กล่องข้อความ) — ปล่อยไว้ Qt จะทำลายหลัง Python ปิดแล้ว = โปรแกรมล้มตอนปิด.
+    ข้อความธรรมดาที่ติดมาด้วยยังวางในโปรแกรมอื่นได้."""
+    cb = QApplication.clipboard()
+    md = cb.mimeData()
+    if md is not None and (md.hasFormat(PAGES_MIME) or md.hasFormat(TB_MIME)):
+        text = md.text() if md.hasText() else ""
+        cb.setText(text) if text else cb.clear()
+
+
 _WINDOWS: list = []   # ทุกหน้าต่างหลักในโปรแกรม (ลากแท็บออก = หน้าต่างใหม่ในโปรแกรมเดียวกัน)
 
 
@@ -2291,6 +2323,7 @@ class MainWindow(QMainWindow):
         th.copy_pressed.connect(self.copy_pages)
         th.reordered.connect(self.reorder_pages)
         th.files_dropped.connect(lambda files, at: self._merge(files, at=at))
+        th.pages_dropped.connect(self._pages_dropped)
         th.rotate_page.connect(self._rotate_from_thumb)
         th.customContextMenuRequested.connect(self._thumb_menu)
         self.thumb_stack.addWidget(th)
@@ -4377,10 +4410,26 @@ class MainWindow(QMainWindow):
             n = src.page_count
         except Exception as e:
             return self.log(TAG_ERR, f"วางหน้าไม่สำเร็จ: {e}")
+        self._insert_copied(src, clip["name"], at)
+
+    def _pages_dropped(self, source, at: int):
+        """ลากภาพย่อจากอีกหน้าต่างมาวาง = คัดลอกหน้านั้นมาแทรก."""
+        win = source.window()
+        self.viewer.finish_inline()
+        if isinstance(win, MainWindow) and win.doc:
+            win.viewer.finish_inline()
+        out = pymupdf.open()
+        for i in source.selected_pages():
+            insert_pages(out, source._doc, from_page=i, to_page=i)
+        name = win.path.name if isinstance(win, MainWindow) and win.path else tr("ไม่มีชื่อ")
+        self._insert_copied(pymupdf.open("pdf", out.tobytes()), name, at)
+
+    def _insert_copied(self, src, name: str, at: int):
+        n = src.page_count
         self._snapshot()
         fix_tree(self.doc)
         insert_pages(self.doc, src, start_at=at)
-        self._changed(f"วาง {n} หน้าจาก {clip['name']} เป็นหน้า {self._fmt(list(range(at, at + n)))}")
+        self._changed(f"วาง {n} หน้าจาก {name} เป็นหน้า {self._fmt(list(range(at, at + n)))}")
         th = self.thumbs
         th.clearSelection()
         for i in range(at, min(at + n, th.count())):
@@ -5884,7 +5933,9 @@ def main():
         pass
     for a in files:
         w.load(a)
-    sys.exit(app.exec())
+    code = app.exec()
+    release_clipboard()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

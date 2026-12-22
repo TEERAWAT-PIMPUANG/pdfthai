@@ -212,6 +212,139 @@ def _(b):
     return a == (7, 5, True, 0, True) and z == (8, 5, True) and hint.startswith("["), f"delete {a}, undo {z}, Delete on the page: {hint[:40]!r}"
 
 
+def coded(ids, bad_tree=False) -> pymupdf.Document:
+    """แต่ละหน้ามีลายแถบดำไม่ซ้ำกัน (เห็นชัดแม้ย่อเล็ก) -> รู้ว่าภาพย่อเป็นของหน้าไหน."""
+    d = pymupdf.open()
+    for n in ids:
+        p = d.new_page(); p.insert_text((40, 40), f"id{n}", fontsize=20)
+        for k in range(8):
+            if n >> k & 1:
+                p.draw_rect(pymupdf.Rect(60, 80 + k * 90, 540, 140 + k * 90), fill=(0, 0, 0))
+    if bad_tree:                    # ผังหน้าซ้อนชั้นที่ /Parent ผิด (ไฟล์จากโปรแกรมรวม PDF บางตัว)
+        from .selftest import _bad_tree
+        return pymupdf.open("pdf", _bad_tree(len(ids), "id"))
+    return d
+
+
+def _bars(col, k) -> list[int]:
+    """ตำแหน่งกึ่งกลางของแถบดำในหนึ่งคอลัมน์ (หน่วยพิกเซลบนจอ)."""
+    out, start = [], None
+    for y, v in enumerate([*col, 255]):
+        if v < 110 and start is None:
+            start = y
+        elif v >= 110 and start is not None:
+            if (y - start) * k >= 4:
+                out.append(round((start + y) / 2 * k))
+            start = None
+    return out
+
+
+def panel_wrong(b, w) -> str:
+    """แถบหน้าต้องตรงกับไฟล์ทุกช่อง: จำนวน ป้าย 'หน้า N' ภาพย่อ และสิ่งที่วาดบนจอจริง. คืน '' ถ้าถูก."""
+    b.pump(120); th = w.thumbs; fresh = pymupdf.open("pdf", w.doc.tobytes()); n = fresh.page_count
+    if not th.count() == len(w.viewer.pages) == w.doc.page_count == n:
+        return f"counts: thumbnails {th.count()}, pages on screen {len(w.viewer.pages)}, file {n}"
+    for i in range(n):
+        it = th.item(i)
+        if str(i + 1) not in it.text().split() or it.data(b.role) != i:
+            return f"label {it.text()!r} at row {i + 1}"
+        th.scrollToItem(it); b.qa.processEvents(); icon = it.icon().pixmap(it.icon().availableSizes()[0]).toImage()
+        h = th._icon_rect(it).height(); shot = th.viewport().grab(th.visualItemRect(it)).toImage()
+        pix = fresh[i].get_pixmap(matrix=pymupdf.Matrix(0.4, 0.4)); H = pix.height
+        want = _bars([pix.pixel(int(pix.width * 0.3), y)[0] for y in range(H)], h / H)
+        for what, img, tall in (("icon", icon, icon.height()), ("drawn", shot, int((h + 8) * shot.devicePixelRatio()))):
+            got = _bars([img.pixelColor(int(img.width() * 0.3), y).lightness() for y in range(min(tall, img.height()))], h / icon.height() if what == "icon" else 1 / shot.devicePixelRatio())
+            shift = got[0] - want[0] if got and want else 0             # ขอบว่างเหนือภาพ
+            if len(got) != len(want) or abs(shift) > 12 or any(abs(a - z - shift) > 3 for a, z in zip(got, want)):
+                return f"{what} of row {i + 1} shows another page: bars at {got}, expected {want}"
+    th.scrollToBottom(); b.qa.processEvents(); last = th.visualItemRect(th.item(n - 1)).bottom() + 8       # ใต้หน้าสุดท้ายต้องว่าง
+    if last < th.viewport().height() - 4:
+        img = th.viewport().grab().toImage()
+        if any(img.pixelColor(img.width() // 4, y).lightness() < 128 for y in range(last, th.viewport().height() - 2, 2)):
+            return "something is still drawn below the last page"
+    return ""
+
+
+@check("delete pages: thumbnails disappear at once, whatever the page came from")
+def _(b):
+    from PySide6.QtCore import QMimeData, QPoint, Qt, QTimer, QUrl
+    from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
+    b.role = Qt.UserRole; bad, done = [], []
+    ids = lambda w: [int(p.get_text().split()[0][2:]) if p.get_text().startswith("id") else 0 for p in w.doc]
+
+    def delete(w, rows):
+        th = w.thumbs; th.setFocus()
+        for k, r in enumerate(rows):
+            th.scrollToItem(th.item(r)); b.pump(20)
+            QTest.mouseClick(th.viewport(), Qt.LeftButton, Qt.ControlModifier if k else Qt.NoModifier, th.visualItemRect(th.item(r)).center())
+        n, t = [0], QTimer()
+
+        def answer():                    # หน้าต่างยืนยัน: กด Delete อีกครั้ง (รอให้หน้าต่างพร้อมก่อน)
+            box = b.qa.activeModalWidget(); n[0] += 1
+            if box is not None and b.qa.activeWindow() is box:
+                QTest.keyClick(box, Qt.Key_Delete)
+            elif box is not None and n[0] > 40:
+                bad.append(f"confirm window never became active ({type(b.qa.activeWindow()).__name__})"); box.reject()
+        t.timeout.connect(answer); t.start(60); QTest.keyClick(th, Qt.Key_Delete); t.stop(); b.pump(60)
+
+    def case(name, make, rows, want):
+        w = make(); e = panel_wrong(b, w); delete(w, rows); e = e and "before: " + e or panel_wrong(b, w)
+        if ids(w) != want:
+            e = f"pages {ids(w)}, expected {want}. {e}"
+        if not e:
+            w.undo(); e = panel_wrong(b, w); e = e and "undo: " + e
+        if not e:
+            w.redo(); e = panel_wrong(b, w) or ("" if ids(w) == want else "redo: wrong pages"); w._write(str(b.dir / "saved.pdf")); e = e or panel_wrong(b, w)
+        if not e and [p.get_text().split()[:1] for p in pymupdf.open(str(b.dir / "saved.pdf"))] != [p.get_text().split()[:1] for p in w.doc]:
+            e = "saved file differs"
+        done.append(name); e and bad.append(f"{name}: {e}"); b.close()
+    size = (1100, 900)
+    orig = lambda n=4: b.win(coded(range(1, n + 1)), size)
+
+    def dropped(files, row):
+        w = orig(3); th = w.thumbs; md = QMimeData(); md.setUrls([QUrl.fromLocalFile(f) for f in files])
+        r = th.visualItemRect(th.item(row)); _drop(b, th.viewport(), md, QPoint(r.center().x(), r.bottom() - 4)); return w
+
+    def pasted(rows, at, same=False):
+        w = orig(3)
+        if not same:
+            w.load(b.file(coded([5, 6, 7])))
+        b.pump(120); w.thumbs.clearSelection()
+        for r in rows:
+            w.thumbs.item(r).setSelected(True)
+        QTest.keyClick(w.thumbs, Qt.Key_C, Qt.ControlModifier); w.tabs.setCurrentIndex(0); b.pump(120); w.paste_pages(at); return w
+
+    def dragged(rows, row):          # ลากภาพย่อจากอีกหน้าต่างมาวาง
+        w, src = orig(3), b.win(coded([5, 6, 7]), size); b.main._WINDOWS and None
+        for r in rows:
+            src.thumbs.item(r).setSelected(True)
+        T = type(w.thumbs); old = T._drag_source; T._drag_source = lambda self, e: src.thumbs
+        try:
+            md = src.thumbs.model().mimeData([src.thumbs.indexFromItem(i) for i in src.thumbs.selectedItems()])
+            r = w.thumbs.visualItemRect(w.thumbs.item(row)); _drop(b, w.thumbs.viewport(), md, QPoint(r.center().x(), r.bottom() - 4))
+        finally:
+            T._drag_source = old
+        if src.doc.page_count != 3 or src.thumbs.count() != 3:
+            bad.append("drag from another window changed the source file")
+        return w
+
+    def step(w, f):
+        f(w); b.pump(120); return w
+    five = b.file(coded([5, 6])); broken = b.file(coded([1, 2], bad_tree=True)); im = QImage(300, 400, QImage.Format_RGB32); im.fill(0xFFFFFF); png = str(b.dir / "p.png"); im.save(png)
+    case("original, first", orig, [0], [2, 3, 4]); case("original, last", orig, [3], [1, 2, 3]); case("original, several", orig, [0, 2], [2, 4])
+    case("dropped file, delete the new page", lambda: dropped([five], 0), [1], [1, 6, 2, 3])
+    case("dropped file, delete an old page", lambda: dropped([five], 2), [0], [2, 3, 5, 6])
+    case("dropped file with a broken page tree", lambda: dropped([broken], 0), [1], [1, 2, 2, 3])
+    case("dropped picture", lambda: dropped([png], 1), [2], [1, 2, 3])
+    case("pasted from another tab", lambda: pasted([0, 2], 1), [1], [1, 7, 2, 3])
+    case("pasted copy of the same file", lambda: pasted([0], 1, True), [1], [1, 2, 3])
+    case("dragged from another window", lambda: dragged([1, 2], 0), [2], [1, 6, 2, 3])
+    case("after moving pages", lambda: step(orig(), lambda w: w.reorder_pages([3, 0, 1, 2])), [0], [1, 2, 3])
+    case("after saving", lambda: step(dropped([five], 0), lambda w: w._write(str(w.path))), [1, 2], [1, 2, 3])
+    return not bad, f"{len(done)} cases (each also undo, redo, save): {'; '.join(bad) or 'all correct'}"
+
+
 @check("rotate one page: the others stay, pages never overlap")
 def _(b):
     w = b.win(pages_doc(4)); th = w.thumbs
@@ -707,6 +840,10 @@ def run_all() -> list[tuple[str, bool, str]]:
                 except Exception:
                     ok, diag = False, f"{diag} | close: {traceback.format_exc()}"
                 out.append((name, bool(ok), f"{diag} ({time.monotonic() - t:.1f}s)"))
+            app_mime = main.QMimeData(); app_mime.setData(main.PAGES_MIME, b"{}\n"); app_mime.setText("kept")
+            cb = qa.clipboard(); cb.setMimeData(app_mime); main.release_clipboard()      # ปล่อยไว้ = โปรแกรมล้มตอนปิด
+            left = cb.mimeData(); ok = not left.hasFormat(main.PAGES_MIME) and left.text() == "kept"
+            out.append(("closing after copying pages: clipboard is released, plain text stays", ok, f"text {left.text()!r}"))
         finally:
             if keep is None:
                 os.environ.pop("APPDATA", None)
