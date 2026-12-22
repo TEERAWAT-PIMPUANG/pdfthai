@@ -574,7 +574,7 @@ def run() -> int:
         from PySide6.QtGui import QAction
         from . import chrome
         ic = chrome.icon("draw"); css = chrome.qss()
-        at = chrome.AllTools(None, [("ทดสอบ", [QAction("แก้ข้อความ", _app)])])
+        at = chrome.AllTools(None, [[("ทดสอบ", [QAction("แก้ข้อความ", _app)])]])
         ok = (not ic.isNull() and not ic.pixmap(22, 22).isNull() and "toolGroup" in css and len(at.chips) == 1)
         fails += not ok
         lines.append(f"[{'PASS' if ok else 'FAIL'}] ui chrome: icon={not ic.isNull()} chips={len(at.chips)}")

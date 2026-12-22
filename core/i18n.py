@@ -242,7 +242,7 @@ EN: dict[str, str] = {
     "วางลายเซ็นหรือตรายางจากคลัง": "Place a signature or stamp from your library",
     "รหัสผ่าน/สิทธิ์…": "Password / permissions…",
     "ตั้งรหัสเปิดไฟล์ / จำกัดการพิมพ์-คัดลอก-แก้ไข": "Set an open password / restrict printing, copying, editing",
-    "ลายน้ำ…": "Watermark…", "หัว-ท้ายกระดาษ / เลขหน้า…": "Header and footer / page numbers…",
+    "ลายน้ำ…": "Watermark…", "หัว-ท้ายกระดาษ / เลขหน้า…": "Header, footer, page no.…",
     "หัว-ท้ายกระดาษ, เลขหน้า, เลข Bates": "Header and footer, page numbers, Bates numbers",
     "สร้าง PDF จากรูปภาพ…": "Create PDF from images…", "ล้างค่าในฟอร์ม": "Clear form", "รวมไฟล์": "Combine files",
     "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้": "Append PDFs to the end of this document",
@@ -767,6 +767,8 @@ EN: dict[str, str] = {
         "1. The Settings page will open\n2. Click .pdf and choose PDFThai\n\n"
         "Afterwards every PDF file shows the PDFThai icon and double-click opens it as a tab here\n"
         "(If your company locks the PDF app, this cannot be changed — use right-click → Open with → PDFThai instead)",
+    "Esc = ปิด • Alt = แถบเมนูแบบเดิม": "Esc = close • Alt = classic menu bar", "คอมเมนต์และวาด": "Comment and draw",
+    "สแกนและส่งออก": "Scan and export", "ลงนามและปกป้อง": "Sign and protect", "แสดง": "Show", "ภาษา": "Language", "ไม่พบเครื่องมือที่ค้นหา": "No matching tool",
     # ---- เปรียบเทียบไฟล์
     "เปรียบเทียบไฟล์…": "Compare files…", "เปรียบเทียบไฟล์": "Compare files", "เปรียบเทียบ": "Compare",
     "เทียบ 2 ไฟล์วางคู่กัน บอกคำ/ตัวเลข/ภาพที่ต่างกันทุกจุด": "Compare 2 files side by side: every changed word, number and picture",
