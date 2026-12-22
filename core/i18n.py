@@ -770,6 +770,7 @@ EN: dict[str, str] = {
     "Esc = ปิด • Alt = แถบเมนูแบบเดิม": "Esc = close • Alt = classic menu bar", "คอมเมนต์และวาด": "Comment and draw",
     "สแกนและส่งออก": "Scan and export", "ลงนามและปกป้อง": "Sign and protect", "แสดง": "Show", "ภาษา": "Language", "ไม่พบเครื่องมือที่ค้นหา": "No matching tool",
     # ---- ไฟล์ล่าสุด / กู้คืน / ล้างข้อมูลแฝง (v0.6.71)
+    "เปิดอยู่": "Open now", "เปิดล่าสุด": "Recently opened", "ไฟล์ที่เปิดอยู่ และไฟล์ที่เปิดล่าสุด  (Ctrl+Shift+O)": "Open files and recently opened files  (Ctrl+Shift+O)",
     "ไฟล์ล่าสุด": "Recent files", "ไฟล์ล่าสุด…": "Recent files…", "เลือกจากไฟล์ที่เพิ่งเปิด": "Choose from files you opened recently", "ล้างรายการ": "Clear list",
     "ลบแค่รายชื่อ ไม่ได้ลบไฟล์": "Clears the names only; no file is deleted", "เปิดไฟล์อื่น…": "Open another file…", "เอาออกจากรายการ": "Remove from list", "เก็บไว้": "Keep",
     "ยังไม่มีไฟล์ที่เคยเปิด": "No files opened yet", "วันนี้ {}": "Today {}", "เมื่อวาน {}": "Yesterday {}",

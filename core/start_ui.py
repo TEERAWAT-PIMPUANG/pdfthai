@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QToolButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidgetAction
 
 from . import chrome, recent
 from .i18n import tr
@@ -69,16 +69,27 @@ class RecentPanel(QFrame):
         m.exec(row.mapToGlobal(pos))
 
 
+def add_recent(menu: QMenu, open_file, rows, numbered: bool = True) -> None:
+    """เพิ่มไฟล์ล่าสุดลงเมนู: ชื่อ + เวลาที่เปิดชิดขวา (ที่อยู่เต็มใน tooltip)."""
+    fm = QFontMetrics(menu.font())
+    for n, (path, when) in enumerate(rows, 1):
+        base = fm.elidedText(path.replace("\\", "/").rsplit("/", 1)[-1], Qt.ElideMiddle, 380).replace("&", "&&")
+        a = menu.addAction((f"&{n}. " if n < 10 else f"{n}. ") * numbered + ("      " if not numbered else "") + base + "\t" + tr(recent.ago(when)))
+        a.setToolTip(path); a.triggered.connect(lambda _=False, p=path: open_file(p))
+    menu.setToolTipsVisible(True)
+
+
+def add_title(menu: QMenu, text: str) -> None:
+    """หัวข้อกลุ่มในเมนู (กดไม่ได้)."""
+    lab = QLabel(tr(text)); lab.setObjectName("grpTitle"); lab.setContentsMargins(14, 6, 14, 3)
+    a = QWidgetAction(menu); a.setDefaultWidget(lab); a.setText(tr(text)); a.setEnabled(False); menu.addAction(a)
+
+
 def fill_menu(menu: QMenu, open_file, cleared) -> None:
     """เติมเมนู 'ไฟล์ล่าสุด'."""
     menu.clear()
     rows = recent.items()
-    for n, (path, when) in enumerate(rows, 1):
-        base = path.replace("\\", "/").rsplit("/", 1)[-1].replace("&", "&&")
-        fm = QFontMetrics(menu.font())
-        a = menu.addAction((f"&{n}. " if n < 10 else f"{n}. ") + fm.elidedText(base, Qt.ElideMiddle, 380) + "\t" + tr(recent.ago(when)))
-        a.setToolTip(path); a.triggered.connect(lambda _=False, p=path: open_file(p))
-    menu.setToolTipsVisible(True)
+    add_recent(menu, open_file, rows)
     if not rows:
         menu.addAction(tr("ยังไม่มีไฟล์ที่เคยเปิด")).setEnabled(False)
     else:
