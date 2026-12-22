@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea,
     QSpinBox, QStackedWidget, QStyle, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
     QAbstractSpinBox, QTextEdit,
+    QTableWidget, QTableWidgetItem, QHeaderView,
 )
 
 from core.ocr import ocr_document
@@ -108,23 +109,39 @@ def glyph_icon(ch: str, size: int = 28) -> QIcon:
 
 # ---------------------------------------------------------------- OCR worker
 class OcrWorker(QThread):
-    progressed = Signal(int, int, str)
-    finished_ok = Signal(object, str, list)
+    """OCR ทั้งไฟล์ หนึ่งหรือหลายไฟล์ (ทุกแท็บ) — ทำบนสำเนา ผลนำไปวางในเธรดหลักเมื่อเสร็จ."""
+    progressed = Signal(int, int, int, float)      # หน้าที่เสร็จ, ทั้งหมด, ไฟล์ที่กำลังอ่าน, สัดส่วนงาน 0-1
+    finished_ok = Signal(list)                     # ต่อไฟล์: dict(reads, text, done) | dict(out, text, log) | dict(error)
     failed = Signal(str)
 
-    def __init__(self, pdf_bytes, tessdata, exe):
+    def __init__(self, datas, tessdata, exe):
         super().__init__()
-        self.pdf_bytes, self.tessdata, self.exe = pdf_bytes, tessdata, exe
+        self.datas, self.tessdata, self.exe = datas, tessdata, exe
         self.cancel = False
+        from core.ocr import OcrJob
+        self.job = OcrJob()
+
+    def stop(self):
+        self.cancel = True
+        self.job.stop()
 
     def run(self):
+        from core.ocr import read_pages, reads_text
         try:
-            def cb(i, total, msg):
-                self.progressed.emit(i, total, msg)
-                return not self.cancel
-            src = pymupdf.open("pdf", self.pdf_bytes)
-            out, text, log = ocr_document(src, self.tessdata, self.exe, progress=cb)
-            self.finished_ok.emit(out, text, log)
+            docs = [pymupdf.open("pdf", b) for b in self.datas]
+            if self.exe:
+                cb = lambda *a: (self.progressed.emit(*a), not self.cancel)[1]
+                res = read_pages(docs, self.tessdata, self.exe, progress=cb, job=self.job)
+                self.finished_ok.emit([{"reads": r, "text": reads_text(d, r), "done": len(r) == d.page_count}
+                                       for d, r in zip(docs, res)])
+                return
+            total, base, out = sum(d.page_count for d in docs), 0, []     # สำรอง: ไม่มี tesseract.exe
+            for k, d in enumerate(docs):
+                cb = lambda i, n, m, k=k, b=base: (self.progressed.emit(b + i, total, k, (b + i) / total), not self.cancel)[1]
+                o, text, log = ocr_document(d, self.tessdata, None, progress=cb)
+                out.append({"out": o, "text": text, "log": log, "done": o.page_count == d.page_count})
+                base += d.page_count
+            self.finished_ok.emit(out)
         except Exception as e:
             self.failed.emit(str(e))
 
@@ -2363,6 +2380,8 @@ class MainWindow(QMainWindow):
         self.a_delete = self._act("ลบหน้า", self.delete_pages, None, "✕", "ลบหน้าที่เลือกในแถบหน้า (หรือหน้าปัจจุบัน)")
         self.a_blank = self._act("แทรกหน้าว่าง", self.insert_blank, None, "▭")
         self.a_ocr = self._act("OCR ภาษาไทย", self.run_ocr, "Ctrl+R", "◎", "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้")
+        self.a_ocr_all = self._act("OCR ทุกแท็บที่เปิดอยู่", self.run_ocr_all, "Ctrl+Shift+R", None,
+                                   "อ่านทุกไฟล์ที่เปิดอยู่ในหน้าต่างนี้ในครั้งเดียว — หน้าที่มีข้อความแล้วข้าม")
         self.a_compress = self._act("ลดขนาดไฟล์", self.compress, None, "⇲")
         self.a_repair = self._act("ซ่อมและบันทึก", self.save_as, None, "✚", "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง")
         self.a_txt = self._act("ส่งออกข้อความ…", self.export_text, "Ctrl+E", "≡")
@@ -2502,7 +2521,7 @@ class MainWindow(QMainWindow):
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("เครื่องมือ")
-        for a in (self.a_ocr, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
+        for a in (self.a_ocr, self.a_ocr_all, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("ช่วยเหลือ")
         self.a_check_upd = self._act("ตรวจสอบอัปเดต…", lambda: self.check_update(manual=True))
@@ -2595,7 +2614,10 @@ class MainWindow(QMainWindow):
         self.a_pages.setToolTip("หมุน แทรก แยก รวม ลบหน้า")
         self.pages_btn = tool(self.a_pages)
         self.pages_btn.setPopupMode(QToolButton.InstantPopup); self.pages_btn.setMenu(self.page_menu)
-        tool(self.a_ocr)
+        self.ocr_menu = QMenu("OCR", self)
+        self.ocr_menu.addAction("OCR ไฟล์นี้ (ทุกหน้า)", self.run_ocr)
+        self.ocr_menu.addAction(self.a_ocr_all)
+        self.ocr_btn = tool(self.a_ocr, self.ocr_menu)
         sep()
         self.a_all = QAction(chrome.icon("more"), "ทั้งหมด", self)
         self.a_all.setShortcut(QKeySequence("Ctrl+K")); self.a_all.setToolTip(tr("เครื่องมือทั้งหมด") + "  (Ctrl+K)")
@@ -2693,7 +2715,7 @@ class MainWindow(QMainWindow):
             ("ลายเซ็นและฟอร์ม", [self.a_stamp, self.a_clearform]),
             ("ปกป้องข้อมูล", [self.a_security, ma["redact"]]),
             ("หน้ากระดาษ", [self.a_watermark, self.a_hf]),
-            ("สแกนและ OCR", [self.a_ocr]),
+            ("สแกนและ OCR", [self.a_ocr, self.a_ocr_all]),
             ("ปรับแต่งและส่งออก", [self.a_compress, self.a_repair, self.a_txt, self.a_img]),
             ("โปรแกรม", [*self.theme_actions, *self.lang_actions, self.dock_thumbs.toggleViewAction(),
                          self.dock_log.toggleViewAction(), self.a_panel, self.a_fold, self.a_default_pdf, self.a_check_upd, self.a_about]),
@@ -2823,6 +2845,7 @@ class MainWindow(QMainWindow):
         if has and i >= 0:
             self.tabs.setTabText(i, f"{'* ' if self.dirty else ''}{self.path.name if self.path else 'ไม่มีชื่อ'}")
             self.tabs.setTabToolTip(i, str(self.path) if self.path else "ยังไม่ได้บันทึก")
+        self.a_ocr_all.setEnabled(self.tabs.count() > 1)
         self.a_next_tab.setEnabled(self.tabs.count() > 1); self.a_prev_tab.setEnabled(self.tabs.count() > 1)
         self.a_draw.setEnabled(has); self.a_pages.setEnabled(has); self.save_btn.setEnabled(has)
         self.a_draw.setChecked(self.mode in DRAW_MODES)
@@ -2922,7 +2945,8 @@ class MainWindow(QMainWindow):
         from core.ocr import is_scanned_page, page_scan_png
         st = self.cur
         if (self.mode != "edittext" or not st or not st.doc or not self.tessdata or not self.tess_exe
-                or getattr(self, "_auto_ocr_worker", None) is not None or getattr(self, "_quiet_ocr", False)):
+                or getattr(self, "_auto_ocr_worker", None) is not None or getattr(self, "_quiet_ocr", False)
+                or (self.busy_active() and self.busy.modal)):
             return
         i = st.viewer._current
         if not (0 <= i < st.doc.page_count) or i in st.auto_ocr_tried:
@@ -3850,12 +3874,12 @@ class MainWindow(QMainWindow):
         if self.tabs.count():
             self.close_tab(self.tabs.currentIndex())
 
-    def _write(self, target: str):
-        tmp = target + ".tmp"
-        if self.security:
-            save_clean(self.doc, tmp, encryption=pymupdf.PDF_ENCRYPT_AES_256, **self.security)
+    def _write(self, target: str, st: DocTab | None = None):
+        st, tmp = st or self.cur, target + ".tmp"
+        if st.security:
+            save_clean(st.doc, tmp, encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security)
         else:
-            save_clean(self.doc, tmp)
+            save_clean(st.doc, tmp)
         os.replace(tmp, target)  # เขียนไฟล์ชั่วคราวก่อน แล้วค่อยแทน — ไฟล์ไม่พังถ้าไฟดับกลางทาง
 
     def save(self):
@@ -5179,57 +5203,190 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ tools
     def run_ocr(self):
+        """OCR ทุกหน้าของไฟล์ที่ดูอยู่."""
+        if self.cur and self.doc:
+            self._start_ocr([self.cur], many=False)
+
+    def run_ocr_all(self):
+        """OCR ทุกแท็บที่เปิดอยู่ในหน้าต่างนี้ — หน้าที่มีข้อความแล้วข้าม ไฟล์ที่ไม่มีอะไรต้องอ่านไม่ถูกแก้."""
+        sts = [st for st in self._states() if st.doc]
+        if sts:
+            self._start_ocr(sts, many=True)
+
+    def _start_ocr(self, sts, many):
         if not self.tessdata:
             QMessageBox.warning(self, APP_NAME, "ไม่พบโมเดลภาษาไทย\nวางไฟล์ tha.traineddata ในโฟลเดอร์ tessdata ข้างโปรแกรม")
             return
+        if self.busy_active() and self.busy.modal:
+            return
         import time
-        self._ocr_state = self.cur
-        self.worker = OcrWorker(self.doc.tobytes(), self.tessdata, self.tess_exe)
-        total = self.doc.page_count
-        mps = [OcrEta.page_mp(p) for p in self.doc]
-        prog = {"i": 0, "t": time.monotonic(), "t00": time.monotonic()}
+        from core.ocr import ocr_workers
+        for st in sts:
+            st.viewer.finish_inline()
+        w0 = getattr(self, "_auto_ocr_worker", None)
+        if w0 is not None and not w0.cancelled:      # OCR อัตโนมัติอ่านหน้าเดียวกันอยู่: หยุดก่อน ไม่ให้ข้อความซ้อน 2 ชุด
+            self._cancel_auto_ocr(w0)
+        names = [st.path.name if st.path else tr("ไม่มีชื่อ") for st in sts]
+        total = sum(st.doc.page_count for st in sts)
+        self.worker = wk = OcrWorker([st.doc.tobytes() for st in sts], self.tessdata, self.tess_exe)
+        self._ocr_run = (sts, names, many)
+        t0 = time.monotonic()
+        per = OcrEta.expect(max(OcrEta.page_mp(p) for st in sts for p in st.doc)) if total <= 50 else OcrEta.expect(8.7)
+        prog = {"n": 0, "k": 0, "f": 0.0, "shown": 0.0, "t": t0}
 
         def cancel():
-            self.worker.cancel = True
+            wk.stop()
             self.busy.cancel_btn.setEnabled(False)
-            self.busy.detail.setText(tr("กำลังยกเลิก… (รอหน้าที่อ่านอยู่ให้เสร็จก่อน)"))
+            self.busy.detail.setText(tr("กำลังยกเลิก…"))
 
-        def page(i, t, m):
-            prog["i"], prog["t"] = i, time.monotonic()
+        def page(n, _total, k, f):
+            prog.update(n=n, k=k, f=f, t=time.monotonic())
+
+        def detail():
+            pg = f"{min(prog['n'] + 1, total)}/{total}"
+            el = f"{time.monotonic() - t0:.0f}"
+            if many:
+                return tr(f"ไฟล์ {prog['k'] + 1}/{len(sts)}: {names[prog['k']]} • หน้า {pg} • {el} วินาที")
+            return tr(f"หน้า {pg} • {el} วินาที")
 
         def tick():
-            i = prog["i"]
-            if i >= total:
+            if wk.cancel:
                 return
-            el = time.monotonic() - prog["t"]
-            f = OcrEta.frac(el, OcrEta.expect(mps[i]))
-            if not self.worker.cancel:
-                self.busy.set_progress((i + f) / total * 100,
-                                       tr(f"หน้า {i + 1}/{total} • {time.monotonic() - prog['t00']:.0f} วินาที"), estimated=True)
-        self._busy_start(tr("อ่าน OCR"), tr(f"หน้า 1/{total}"), modal=True, cancel=cancel)
+            f, el = prog["f"], time.monotonic() - t0
+            # งานที่เหลือ: จากความเร็วจริงของหน้าที่เสร็จแล้ว (ยังไม่มี = เวลาที่จำไว้จากครั้งก่อน)
+            whole = (prog["t"] - t0) / f if f > 0 else per * max(1.0, total / ocr_workers(total)[0])
+            step = (ocr_workers(total)[0] + 1) / total      # เดาล่วงหน้าได้ไม่เกินหน้าที่กำลังอ่านพร้อมกัน
+            est = min(max(f, OcrEta.frac(el, whole)), f + step, 0.99)
+            prog["shown"] = max(prog["shown"], est)
+            self.busy.set_progress(prog["shown"] * 100, detail(), estimated=True)
+        self._busy_start(tr("อ่าน OCR ทุกแท็บ") if many else tr("อ่าน OCR"), detail(), modal=True, cancel=cancel)
         self._busy_fn = tick
-        self.worker.progressed.connect(page)
-        self.worker.finished_ok.connect(self._ocr_done)
-        self.worker.failed.connect(self._ocr_failed)
+        wk.progressed.connect(page)
+        wk.finished_ok.connect(self._ocr_done)
+        wk.failed.connect(self._ocr_failed)
         self.a_ocr.setEnabled(False)
-        self.worker.start()
+        wk.start()
 
-    def _ocr_done(self, out, text, log):
+    def _ocr_done(self, results):
+        self.worker.wait(2000)
         self._busy_stop()
-        for line in log:
-            self.log(TAG_INFO, line)
-        if any("ยกเลิก" in l for l in log):
-            self.log(TAG_WARN, "OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
-        elif self._ocr_state not in self._states():
-            self.log(TAG_WARN, "OCR เสร็จ แต่แท็บของไฟล์นั้นถูกปิดไปแล้ว — ไม่ได้ใช้ผล")
-        else:
-            st = self._ocr_state
-            self._snapshot(st)
-            st.doc, st.ocr_text = out, text
-            st.viewer.hits = []
-            self._changed("OCR เสร็จ — ค้นหา/คัดลอกข้อความได้แล้ว", st=st)
-            self.log(TAG_WARN, "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด")
+        sts, names, many = self._ocr_run
+        cancelled, report = self.worker.cancel, []
+        for st, name, r in zip(sts, names, results):
+            try:
+                state, n = self._apply_ocr(st, r, cancelled)
+            except Exception as e:
+                self.log(TAG_ERR, f"วางข้อความ OCR ไม่สำเร็จ {name}: {e}")
+                state, n = "fail", 0
+            report.append((st, name, state, n))
+        if not many:
+            state, n = report[0][2:]
+            if state == "cancel":
+                self.log(TAG_WARN, "OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
+                self.state_label.setText("[ยกเลิก] OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
+            elif state == "none":
+                self.log(TAG_INFO, "ไม่มีหน้าที่ต้องอ่าน — ทุกหน้ามีข้อความอยู่แล้ว ไฟล์ไม่ถูกแก้")
+                self.state_label.setText("[ไม่ต้องอ่าน] ทุกหน้ามีข้อความอยู่แล้ว — ค้นหา/คัดลอกได้เลย")
+            elif state == "fail":
+                QMessageBox.critical(self, APP_NAME, "OCR ล้มเหลว — ดูรายละเอียดใน 'บันทึกการทำงาน'")
         self._update_ui()
+        if many:
+            self._ocr_report(report)
+
+    def _apply_ocr(self, st, r, cancelled) -> tuple[str, int]:
+        """วางผลลงแท็บนั้น. คืน (สถานะ, จำนวนหน้าที่อ่านได้): ok / part / none / cancel / fail / closed."""
+        from core.ocr import apply_reads, read_log
+        if st not in self._states() or not st.doc:
+            return "closed", 0
+        if not r["done"]:
+            return "cancel" if cancelled else "fail", 0
+        name = st.path.name if st.path else tr("ไม่มีชื่อ")
+        if "out" in r:         # ตัวสำรองใน MuPDF: ได้เอกสารใหม่ทั้งไฟล์
+            for line in r["log"]:
+                self.log(TAG_INFO, line)
+            n = sum("OCR แล้ว" in line for line in r["log"])
+            if not n:
+                return "none", 0
+            self._snapshot(st)
+            st.doc, st.ocr_text = r["out"], r["text"]
+            st.viewer.hits = []
+            self._changed(f"OCR เสร็จ {name}: อ่านได้ {n} หน้า — ค้นหา/คัดลอกข้อความได้แล้ว", st=st)
+            return "ok", n
+        reads = r["reads"]
+        bad = [x for x in reads if x.kind == "error"]
+        for line in read_log([x for x in reads if x.kind != "skip"]):
+            self.log(TAG_INFO, f"{name} — {line}")
+        if not any(x.lines for x in reads):
+            return ("fail" if bad else "none"), 0
+        self._snapshot(st)
+        pages = apply_reads(st.doc, reads)
+        st.ocr_text = r["text"]
+        st.viewer.hits = []
+        self._changed(f"OCR เสร็จ {name}: อ่านได้ {len(pages)} หน้า — ค้นหา/คัดลอกข้อความได้แล้ว", st=st)
+        for x in reads:        # คำที่อ่านไม่ชัด: ป้าย [ตรวจ] ในโหมดแก้ข้อความ
+            rv = [pymupdf.Rect(b) * (72 / 300) for ln in x.lines for b in ln.get("review", [])]
+            if rv:
+                st.viewer.ocr_review[x.page] = rv
+        st.auto_ocr_tried.update(x.page for x in reads if x.kind != "error")
+        self.log(TAG_WARN, "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด")
+        return ("part" if bad else "ok"), len(pages)
+
+    def _ocr_report(self, report):
+        """สรุปผลทีละไฟล์เป็นข้อความ + ปุ่มบันทึกทุกไฟล์ที่อ่านแล้ว (ไม่บันทึกทับให้เองโดยไม่ถาม)."""
+        text = {"ok": "[สำเร็จ] อ่านได้ {} หน้า", "part": "[ควรตรวจ] อ่านได้ {} หน้า บางหน้าล้มเหลว",
+                "none": "[ข้าม] มีข้อความอยู่แล้ว ไฟล์ไม่ถูกแก้", "cancel": "[ยกเลิก] ยังไม่ได้อ่านให้ครบ ไฟล์ไม่ถูกแก้",
+                "fail": "[ล้มเหลว] อ่านไม่ได้ ไฟล์ไม่ถูกแก้", "closed": "[ข้าม] แท็บถูกปิดไปแล้ว"}
+        done = [x for x in report if x[2] in ("ok", "part")]
+        savable = [x[0] for x in done if x[0].path]
+        d = QDialog(self); d.setWindowTitle(tr("ผล OCR ทุกแท็บ")); d.resize(720, 420)
+        v = QVBoxLayout(d)
+        v.addWidget(QLabel(tr(f"อ่านแล้ว {len(done)} จาก {len(report)} ไฟล์ — ยังไม่ได้บันทึกลงไฟล์")))
+        tb = QTableWidget(len(report), 2, d); tb.setHorizontalHeaderLabels([tr("ไฟล์"), tr("ผล")])
+        tb.verticalHeader().hide(); tb.setEditTriggers(QTableWidget.NoEditTriggers)
+        tb.setSelectionBehavior(QTableWidget.SelectRows)
+        for k, (st, name, state, n) in enumerate(report):
+            msg = tr(text[state].format(n))
+            if state in ("ok", "part") and not st.path:
+                msg += tr(" — ยังไม่มีชื่อไฟล์ ต้องกดบันทึกเอง")
+            for c, t in enumerate((name, msg)):
+                it = QTableWidgetItem(t); it.setToolTip(t); tb.setItem(k, c, it)
+        tb.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        tb.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        tb.cellDoubleClicked.connect(lambda r, _c: report[r][0] in self._states()
+                                     and self.tabs.setCurrentIndex(self._states().index(report[r][0])))
+        v.addWidget(tb, 1)
+        note = QLabel(tr("OCR ยังอ่านผิดได้ โดยเฉพาะตัวเลขและชื่อเฉพาะ — ตรวจก่อนนำไปใช้ • ดับเบิลคลิก = ไปที่แท็บนั้น"))
+        note.setWordWrap(True); v.addWidget(note)
+        h = QHBoxLayout(); h.addStretch(1)
+        later = QPushButton(tr("ปิด (บันทึกเองทีหลัง)")); later.clicked.connect(d.reject); h.addWidget(later)
+        save = QPushButton(tr(f"บันทึกทับไฟล์เดิม {len(savable)} ไฟล์")); save.setEnabled(bool(savable)); h.addWidget(save)
+        save.setToolTip(tr("บันทึกเฉพาะไฟล์ที่อ่าน OCR ได้ — รวมการแก้ไขอื่นที่ค้างอยู่ในไฟล์นั้นด้วย"))
+        save.clicked.connect(lambda: (d.accept(), self._save_states(savable)))
+        later.setDefault(True)
+        v.addLayout(h)
+        d.setAttribute(Qt.WA_DeleteOnClose)
+        self._ocr_dlg = d
+        d.open()
+
+    def _save_states(self, sts):
+        ok, bad = 0, []
+        for st in sts:
+            if st not in self._states() or not st.path:
+                continue
+            try:
+                self._write(str(st.path), st)
+                st.dirty = False; ok += 1
+                self.log(TAG_OK, f"บันทึกแล้ว: {st.path} ({os.path.getsize(st.path) / 1024:,.0f} KB)")
+                self.tabs.setTabText(self.tabs.indexOf(st.viewer), st.path.name)
+            except Exception as e:
+                bad.append(st.path.name)
+                self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {st.path.name}: {e} (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น)")
+        self._update_ui()
+        if bad:
+            self.state_label.setText(f"[เตือน] บันทึกได้ {ok} ไฟล์ ไม่สำเร็จ {len(bad)} ไฟล์")
+            QMessageBox.warning(self, APP_NAME, "บันทึกไม่สำเร็จ (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น):\n" + "\n".join(bad))
+        else:
+            self.state_label.setText(f"[บันทึกแล้ว] {ok} ไฟล์")
 
     def _ocr_failed(self, msg):
         self._busy_stop()

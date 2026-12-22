@@ -71,6 +71,28 @@ def run() -> int:
               and mp.get_text().count("Real body") == 1)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] ocr of images on a mixed page: {[g['text'] for g in got]} {at0} {at1}")
 
+        # OCR หลายไฟล์พร้อมกัน (ทุกแท็บ): ผลถูกไฟล์ถูกหน้า, บุ๊กมาร์กอยู่ครบ, ไฟล์ที่มีข้อความแล้วไม่ถูกแตะ
+        from .ocr import read_pages, apply_reads
+        many = []
+        for nums in (("1111", "2222"), ("3333",), None, ("4444",)):
+            od = pymupdf.open()
+            for num in nums or ("",):
+                sd = pymupdf.open(); sp = sd.new_page(width=400, height=200)
+                sp.insert_text((30, 60), f"Container number {num}", fontsize=18)
+                op = od.new_page(width=400, height=200)
+                if nums:
+                    op.insert_image(op.rect, stream=sp.get_pixmap(dpi=200).tobytes("png"))
+                else:
+                    op.insert_text((30, 60), "This page already has real text in it", fontsize=14)
+            od.set_toc([[1, "chapter", 1]])
+            many.append(od)
+        steps = []
+        res = read_pages(many, td, exe, progress=lambda *a: steps.append(a[3]) or True)
+        chg = [apply_reads(d2, r2) for d2, r2 in zip(many, res)]
+        ok = (chg == [[0, 1], [0], [], [0]] and all(d2.get_toc() for d2 in many) and steps == sorted(steps)
+              and all(many[a].load_page(b).search_for(t) for a, b, t in ((0, 0, "1111"), (0, 1, "2222"), (1, 0, "3333"), (3, 0, "4444"))))
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] ocr of several files at once: {chg} {[[x.error for x in r2 if x.error] for r2 in res]}")
+
         # แก้บรรทัดที่เป็นรูป: ตัวเอียง/ตัวหนา/สี ต้องเหมือนต้นฉบับ (อังกฤษ = Arial ของ Windows, ไทย = Sarabun ในโปรแกรม)
         from .textedit import _scan_font_files, BlockEditor as _BE, BlockOptions as _BO
         want, seen = [], []
