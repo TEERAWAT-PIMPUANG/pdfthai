@@ -71,6 +71,32 @@ def run() -> int:
               and mp.get_text().count("Real body") == 1)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] ocr of images on a mixed page: {[g['text'] for g in got]} {at0} {at1}")
 
+        # แก้บรรทัดที่เป็นรูป: ตัวเอียง/ตัวหนา/สี ต้องเหมือนต้นฉบับ (อังกฤษ = Arial ของ Windows, ไทย = Sarabun ในโปรแกรม)
+        from .textedit import _scan_font_files, BlockEditor as _BE, BlockOptions as _BO
+        want, seen = [], []
+        for txt, col in (("TAX ID NO. 0105545030181", (0.22, 0.25, 0.24)), ("บริษัท ขนส่งไทย จำกัด 99/1", (0.1, 0.2, 0.6))):
+            files = _scan_font_files("บ" in txt)
+            for b, it in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                sd = pymupdf.open(); sp = sd.new_page(width=400, height=60)
+                sp.insert_font(fontname="t", fontfile=files[b][it])
+                sp.insert_text((20, 35), txt, fontname="t", fontsize=8, color=col)
+                pg = pymupdf.open(); pp = pg.new_page(width=400, height=60)
+                pp.insert_image(pp.rect, stream=sp.get_pixmap(dpi=170).tobytes("jpeg", jpg_quality=75))
+                k = 300 / 72
+                wd = pymupdf.Font(fontfile=files[b][it]).text_length(txt, fontsize=8)
+                add_ocr_layer(pp, [{"text": txt, "bbox": (20 * k, 28.5 * k, (20 + wd) * k, 36.5 * k)}])
+                ed = _BE(pg, _pop(pp)[0]); f0 = ed.para.first
+                r1 = ed.commit(ed.para.text.replace("0", "8"), _BO())
+                sty = pg[0].get_text("dict")["blocks"]
+                got_font = next((x["font"] for bl in sty for l in bl.get("lines", []) for x in l["spans"]), "")
+                want.append((bool(b), bool(it))); seen.append((f0.bold, f0.italic))
+                ok = (r1.ok and seen[-1] == want[-1] and max(abs(x - y) for x, y in zip(f0.color, col)) < 0.15
+                      and abs(f0.size - 8) < 0.6 and ("Italic" in got_font) == bool(it))
+                if not ok:
+                    lines.append(f"  style mismatch: {txt} want {want[-1]} got {seen[-1]} color {f0.color} size {f0.size:.2f} font {got_font}")
+                    fails += 1
+        lines.append(f"[{'PASS' if want == seen else 'FAIL'}] edited image text keeps italic/bold/colour: {seen}")
+
         # แก้ข้อความเดิม (ไทย) แล้วบันทึก-เปิดใหม่ ต้องอ่าน/ค้นหาได้ถูกต้องและ baseline ไม่เลื่อน
         from .textedit import find_line, replace_line
         from .thaitext import search_page

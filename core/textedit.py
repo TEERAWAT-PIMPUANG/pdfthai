@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import statistics
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -832,29 +833,34 @@ class BlockEditor:
         self.override: str | None = None
 
     def _prepare_scan(self, page):
-        """ข้อความ OCR: อ่านสี/ขนาด/ตัวหนา/ตำแหน่งจากหมึกในภาพ -> ข้อความใหม่หน้าตาเหมือนต้นฉบับ."""
+        """ข้อความ OCR: อ่านสี/ขนาด/ตัวหนา/ตัวเอียง/ตำแหน่งจากหมึกในภาพ -> ข้อความใหม่หน้าตาเหมือนต้นฉบับ."""
         import dataclasses
         from . import scanstyle
-        reg, bold = _scan_font_files()
-        if not reg:
-            return
-        self.scan_fonts = (reg, bold or reg)
         para = self.para
+        files = _scan_font_files(any(_THAI.search(l.text) for l in para.lines))
+        if not files:
+            return
+        self.scan_fonts = files
         para.cover = []
-        for i, ln in enumerate(para.lines):
-            st = scanstyle.sample(page, ln.bbox)
-            if st is None:
+        seen = [scanstyle.sample(page, ln.bbox) for ln in para.lines]
+        got = []
+        for st, ln in zip(seen, para.lines):     # ย่อหน้ายาว: 3 บรรทัดแรกแบบเดียวกัน = บรรทัดที่เหลือแบบนั้นด้วย (คลิกแล้วไม่หน่วง)
+            known = {(m.bold, m.italic) for m in got if m}
+            style = known.pop() if len(known) == 1 and sum(m is not None for m in got) >= 3 else None
+            got.append(scanstyle.match(st, ln.text, files, style) if st else None)
+        if any(got):    # ทั้งย่อหน้าหมึกเดียวกัน: ค่าวัดต่อบรรทัดแกว่งเล็กน้อย -> ใช้ค่ากลาง (บรรทัดที่สีต่างจริงคงไว้)
+            mid = tuple(statistics.median(m.color[k] for m in got if m) for k in range(3))
+            for m in got:
+                if m and max(abs(a - b) for a, b in zip(m.color, mid)) < 0.16:
+                    m.color = mid
+        for i, (ln, st, m) in enumerate(zip(list(para.lines), seen, got)):
+            if m is None or not (2 <= m.size <= 200):
                 continue
-            b = scanstyle.is_bold(st)
-            fb = Path(self.scan_fonts[1] if b else self.scan_fonts[0]).read_bytes()
-            size, base = scanstyle.size_and_baseline(st, ln.text, fb)
-            if not (2 <= size <= 200):
-                continue
-            name = pymupdf.Font(fontbuffer=fb).name
-            key = (name, b, False, round(size, 2), st.color)
+            name = pymupdf.Font(fontfile=files[m.bold][m.italic]).name
+            key = (name, m.bold, m.italic, round(m.size, 2), m.color)
             para.lines[i] = dataclasses.replace(
-                ln, size=size, color=st.color, bold=b, font=name, origin=pymupdf.Point(st.ink.x0, base),
-                styles=[key] * (len(ln.lead) + len(ln.text)))
+                ln, size=m.size, color=m.color, bold=m.bold, italic=m.italic, font=name,
+                origin=pymupdf.Point(m.x, m.baseline), styles=[key] * (len(ln.lead) + len(ln.text)))
             pad = max(0.8, st.ink.height * 0.12)
             para.cover.append(((st.ink | ln.bbox) + (-pad, -pad, pad, pad), st.bg))
 
@@ -906,12 +912,13 @@ class BlockEditor:
         thai = {c for c in need if _THAI.match(c)}
         sb = app_dir() / "fonts" / ("Sarabun-Bold.ttf" if line.bold else "Sarabun-Regular.ttf")
         if self.scan_fonts and not self.override:   # ข้อความจากภาพสแกน: ฟอนต์ไม่มีเชิงแบบเอกสารพิมพ์
-            path = self.scan_fonts[1] if line.bold else self.scan_fonts[0]
+            path = self.scan_fonts[bool(line.bold)][bool(line.italic)]
             fb = Path(path).read_bytes()
             res = (fb, Path(path).suffix[1:], f"{pymupdf.Font(fontbuffer=fb).name} (เลียนแบบตัวพิมพ์ในภาพสแกน)",
                    "scan", None, 1.0)
             if thai and not _has_all(fb, thai):
-                res = (*res[:2], res[2] + " + Sarabun เฉพาะคำไทย", "scan", sb.read_bytes(), 1.0)
+                res = (*res[:2], res[2] + " + Sarabun เฉพาะคำไทย", "scan",
+                       Path(_sarabun(line.bold, line.italic)).read_bytes(), 1.0)
             self._fonts[ck] = res
             return res
         if self.override:
@@ -981,17 +988,31 @@ class BlockEditor:
 
 _SCAN_REG = ["arial", "liberationsans", "liberationsansregular", "helvetica", "dejavusans"]
 _SCAN_BOLD = ["arialbold", "arialbd", "liberationsansbold", "helveticabold", "dejavusansbold"]
+_SCAN_ITALIC = ["arialitalic", "ariali", "liberationsansitalic", "helveticaoblique", "dejavusansoblique"]
+_SCAN_BI = ["arialbolditalic", "arialbi", "liberationsansbolditalic", "helveticaboldoblique", "dejavusansboldoblique"]
 
 
-def _scan_font_files() -> tuple[str | None, str | None]:
-    """ฟอนต์สำหรับข้อความที่มาจากภาพสแกน: Arial (Windows) / Liberation Sans / DejaVu Sans."""
+def _sarabun(bold: bool, italic: bool) -> str:
+    name = {(0, 0): "Regular", (1, 0): "Bold", (0, 1): "Italic", (1, 1): "BoldItalic"}[(int(bool(bold)), int(bool(italic)))]
+    return str(app_dir() / "fonts" / f"Sarabun-{name}.ttf")
+
+
+def _scan_font_files(thai: bool = False):
+    """ฟอนต์สำหรับข้อความที่มาจากภาพสแกน: files[หนา][เอียง]. อังกฤษ = Arial (Windows) / Liberation Sans / DejaVu Sans,
+    ย่อหน้าที่มีภาษาไทย = Sarabun ทั้งหมด (Arial ไม่มีอักษรไทย — ใช้ฟอนต์เดียวขนาดจึงตรงกันทั้งบรรทัด)."""
+    if thai:
+        return [[_sarabun(b, i) for i in (0, 1)] for b in (0, 1)]
     try:
         from . import fontdb
         idx = fontdb.by_name()
     except Exception:
-        return None, None
+        return None
     pick = lambda names: next((idx[n] for n in names if n in idx and Path(idx[n]).exists()), None)
-    return pick(_SCAN_REG), pick(_SCAN_BOLD)
+    reg = pick(_SCAN_REG)
+    if not reg:
+        return None
+    bold, ital = pick(_SCAN_BOLD) or reg, pick(_SCAN_ITALIC) or reg
+    return [[reg, ital], [bold, pick(_SCAN_BI) or bold]]
 
 
 def block_geometry(page: pymupdf.Page, para: Paragraph) -> tuple[float, float, float]:
