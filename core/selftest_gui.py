@@ -815,6 +815,100 @@ def _(b):
     return pymupdf.open("pdf", f.read_bytes()).page_count == 2, "renamed and saved over"
 
 
+@check("compare files: engine finds exactly the changed words, numbers, rows, pages")
+def _(b):
+    from . import compare as C
+    rows = [("MSKU1234567", "120 CTNS", "12,500.00"), ("TCLU7654321", "98 CTNS", "9,870.50"), ("EITU5550001", "98 CTNS", "9,870.50")]
+
+    def bill(rows, thai="ส่งสินค้าไปยังคลังลาดกระบังวันที่ 15 มกราคม", stamp=False, back=False, down=0, name="SIAM EXPORT CO., LTD."):
+        d = pymupdf.open(); p = d.new_page(); p.insert_font("h", latin_font()); p.insert_font("s", str(Path(__file__).parent.parent / "fonts" / "Sarabun-Regular.ttf"))
+        T = [(50, 60, name, "h"), (50, 260 + down, thai, "s")] + [(50 + 150 * k, 120 + down + 20 * n, t, "h") for n, r in enumerate(rows) for k, t in enumerate(r)]
+        for x, y, t, f in T[::-1] if back else T:
+            p.insert_text((x, y), t, fontname=f, fontsize=10)
+        if stamp:
+            p.draw_circle((460, 700), 40, width=2)
+        return pymupdf.open("pdf", d.tobytes())
+
+    def book(pages):
+        d = pymupdf.open()
+        for t in pages:
+            p = d.new_page(); p.insert_font("h", latin_font()); p.insert_textbox((50, 50, 540, 800), t, fontname="h", fontsize=11)
+        return pymupdf.open("pdf", d.tobytes())
+    base, pg = bill(rows), [" ".join(f"w{(i * 7919 + k * 104729) % 9973}" for k in range(200)) for i in range(4)]
+    r2 = [("MSKU1234567", "120 CTNS", "12,560.00"), ("TCLU7654312", "98 CTNS", "9,870.50"), rows[2]]
+    cases = {
+        "same": (base, bill(rows), []),
+        "drawn in another order": (base, bill(rows, back=True), []),
+        "spacing and position": (base, bill(rows, down=25, name="SIAM EXPORT CO.,LTD."), []),
+        "numbers": (base, bill(r2), [("edit", "12,500.00", "12,560.00"), ("edit", "TCLU7654321", "TCLU7654312")]),
+        "row removed": (base, bill(rows[:1] + rows[2:]), [("del", "TCLU7654321 98 CTNS 9,870.50", "")]),
+        "row added": (base, bill([*rows, ("CAIU9998887", "10 CTNS", "500.00")]), [("add", "", "CAIU9998887 10 CTNS 500.00")]),
+        "thai": (base, bill(rows, thai="ส่งสินค้าไปยังคลังบางนาวันที่ 16 มกราคม"), [("edit", "ลาดกระบัง", "บางนา"), ("edit", "15", "16")]),
+        "stamp": (base, bill(rows, stamp=True), [("gfx", None, None)]),
+        "page removed": (book(pg), book(pg[:1] + pg[2:]), [("pagedel", None, None)]),
+        "page moved": (book(pg), book([pg[3], *pg[:3]]), [("pagemove", None, None)]),
+    }
+    bad = []
+    for n, (x, y, want) in cases.items():
+        got = [(c.kind, c.old if w[1] is not None else None, c.new if w[1] is not None else None) for c, w in zip(C.compare(x, y).changes, want + [("", "", "")] * 50)]
+        if got != want:
+            bad.append(f"{n}: {got}")
+    # หน้าใหม่เป็นภาพสแกน: ทุกจุดต้องติดธง OCR และคำที่หาไม่เจอต้องไม่บอกว่าถูกลบเฉยๆ
+    r = C.compare(base, bill(rows[:2]), ocr_b={0}); c = r.changes[0]
+    if not (len(r.changes) == 1 and c.kind == "del" and c.ocr and C.doubt(r, c) and any("[OCR]" in t for t in C.notes(r))):
+        bad.append(f"scan: {[(c.kind, c.old, c.ocr) for c in r.changes]}")
+    r = C.compare(base, bill(r2), ocr_b={0})
+    if any(C.doubt(r, c) for c in r.changes) or not all(c.ocr for c in r.changes):   # ตัวเลขที่ต่างกันจริงต้องซ่อนไม่ได้
+        bad.append("scan: a changed number can be hidden")
+    rep = C.report(base, bill(r2), "old.pdf", "new.pdf", C.compare(base, bill(r2)))
+    t = [p.get_text() for p in rep]
+    if not (rep.page_count == 2 and "[แก้]" in t[0] and "12,560.00" in t[0] and "1 แก้" in t[1] and "2 แก้" in t[1]):
+        bad.append(f"report: {rep.page_count} pages")
+    return not bad, f"{len(cases)} cases + scan + report {bad}"
+
+
+@check("compare window: result, labels, next/previous, zoom, errors, closing")
+def _(b):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from . import compare_ui as U
+
+    def doc(*lines):
+        d = pymupdf.open()
+        for n in range(3):
+            p = d.new_page()
+            for k, t in enumerate(lines):
+                p.insert_text((72, 100 + 160 * k), f"{t} page{n}", fontsize=12)
+        return d
+    w = b.win(doc("GROSS 12500", "SEAL 1234", "PORT BKK")); w.load(b.file(doc("GROSS 12560", "SEAL 1234", "PORT BKK EXTRA"), "final.pdf")); b.pump(80)
+    before = [st.dirty for st in w._states()]
+    c = w.compare_files(); done = b.until(lambda: c.result is not None); b.pump(120)
+    rows = [c.list.item(i).text() for i in range(c.list.count())]
+    ok = done and len(rows) == 6 and rows[0].startswith("1. [") and "12500  →  12560" in rows[0] and all("[" in r for r in rows) and c.summary.text().count("6")
+    fits = all(c.list.item(i).sizeHint().height() >= c.list.fontMetrics().boundingRect(0, 0, c.list.viewport().width() - 18, 9999, Qt.TextWordWrap, rows[i]).height() for i in range(len(rows)))
+    for _n in range(4):
+        QTest.keyClick(c, Qt.Key_F8); b.pump(20)
+    seen = lambda: [any(x is p.sel and p.viewport().rect().contains(r.center().toPoint()) for r, x in p.hot) for p in c.panes]
+    b.pump(60); at4 = c.list.currentRow() == 4 and all(seen())
+    c.set_zoom(2.2); b.pump(80); zoomed = all(seen()); c.fit(); b.pump(80)
+    r, ch = next((r, x) for r, x in c.panes[1].hot if x is not c.panes[1].sel)
+    QTest.mouseClick(c.panes[1].viewport(), Qt.LeftButton, Qt.NoModifier, r.center().toPoint()); clicked = c.panes[0].sel is ch
+    y = c.panes[0].verticalScrollBar(); y.setValue(y.maximum() // 2); b.pump(20); sync = c.panes[1].verticalScrollBar().value() == y.value() > 0
+    bad = b.dir / "broken.pdf"; bad.write_bytes(b"hello"); keep, msgs = U.QMessageBox.warning, []
+    U.QMessageBox.warning = staticmethod(lambda *a: msgs.append(a[2]))
+    try:
+        c.set_file(1, str(bad)); b.pump(50)
+    finally:
+        U.QMessageBox.warning = keep
+    cleared = len(msgs) == 1 and c.list.count() == 0 and c.result is None and not c.busy_now
+    c.set_file(1, b.file(doc("GROSS 12500", "SEAL 1234", "PORT BKK"), "same.pdf")); b.until(lambda: c.result is not None); same = c.list.count() == 0 and c.summary.text().startswith("[")
+    untouched = [st.dirty for st in w._states()] == before
+    c.swap()                                        # ปิดโปรแกรมระหว่างกำลังเทียบ: หน้าต่างเทียบต้องปิดตาม ไม่ค้าง
+    w.close(); b.pump(30); gone = not c.isVisible() and c not in b.main._COMPARE
+    d = dict(ok=bool(ok), fits=fits, at4=at4, zoomed=zoomed, clicked=clicked, sync=sync, cleared=cleared, same=same, untouched=untouched, gone=gone)
+    return all(d.values()), str(d if not all(d.values()) else "all parts")
+
+
 def run_all() -> list[tuple[str, bool, str]]:
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):

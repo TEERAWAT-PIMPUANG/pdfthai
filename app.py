@@ -2167,6 +2167,7 @@ def release_clipboard():
         cb.setText(text) if text else cb.clear()
 
 
+_COMPARE: list = []   # หน้าต่างเปรียบเทียบที่เปิดอยู่
 _WINDOWS: list = []   # ทุกหน้าต่างหลักในโปรแกรม (ลากแท็บออก = หน้าต่างใหม่ในโปรแกรมเดียวกัน)
 
 
@@ -2486,6 +2487,7 @@ class MainWindow(QMainWindow):
         self.a_img2pdf = self._act("สร้าง PDF จากรูปภาพ…", self.images_to_pdf, None, "▨")
         self.a_clearform = self._act("ล้างค่าในฟอร์ม", self.clear_form, None, "⌫")
         self.a_merge = self._act("รวมไฟล์", self.merge_files, None, "⧉", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้")
+        self.a_compare = self._act("เปรียบเทียบไฟล์…", lambda: self.compare_files(), "Ctrl+Shift+D", "⇆", "เทียบ 2 ไฟล์วางคู่กัน บอกคำ/ตัวเลข/ภาพที่ต่างกันทุกจุด")
         self.a_insert = self._act("แทรกหน้าจากไฟล์…", self.insert_from_file, None, "⤓")
         self.a_extract = self._act("แยกหน้าที่เลือก…", self.extract_pages, None, "⤴")
         self.a_rot_l = self._act("หมุนซ้าย", lambda: self.rotate(-90), "Ctrl+Shift+-", "↺")
@@ -2549,7 +2551,7 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
         m = mb.addMenu("ไฟล์")
         for a in (self.a_open, self.a_img2pdf, None, self.a_save, self.a_saveas, None, self.a_print, None,
-                  self.a_merge, None, self.a_security, None,
+                  self.a_merge, self.a_compare, None, self.a_security, None,
                   self.a_txt, self.a_img, None, self.a_props, self.a_folder, self.a_detach, None, self.a_close):
             m.addSeparator() if a is None else m.addAction(a)
         self.a_default_pdf = self._act("ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…", self.set_default_pdf, None, None,
@@ -2634,7 +2636,7 @@ class MainWindow(QMainWindow):
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("เครื่องมือ")
-        for a in (self.a_ocr, self.a_ocr_all, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
+        for a in (self.a_compare, None, self.a_ocr, self.a_ocr_all, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("ช่วยเหลือ")
         self.a_check_upd = self._act("ตรวจสอบอัปเดต…", lambda: self.check_update(manual=True))
@@ -2823,7 +2825,7 @@ class MainWindow(QMainWindow):
              + [self.a_insert_img, self.a_paste, self.a_undo, self.a_redo, self.a_history]),
             ("คอมเมนต์", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [self.a_comments]),
             ("วาด", [ma[k] for k in DRAW_MODES]),
-            ("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_merge, self.a_img2pdf, self.a_props, self.a_folder, self.a_detach, self.a_close]),
+            ("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_merge, self.a_compare, self.a_img2pdf, self.a_props, self.a_folder, self.a_detach, self.a_close]),
             ("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete]),
             ("ลายเซ็นและฟอร์ม", [self.a_stamp, self.a_clearform]),
             ("ปกป้องข้อมูล", [self.a_security, ma["redact"]]),
@@ -4134,6 +4136,9 @@ class MainWindow(QMainWindow):
             w.done.disconnect()
             w.job.stop()
             w.wait(8000)
+        if not others:
+            for c in list(_COMPARE):     # หน้าต่างหลักปิดหมด = ปิดโปรแกรม
+                c.close()
         if others:    # ยังมีหน้าต่างอื่นเปิดอยู่: ส่งต่อหน้าที่ (ติดตั้งอัปเดตตอนปิด) ให้หน้าต่างที่เหลือ
             if getattr(self, "_install_on_exit", False):
                 others[0]._install_on_exit = True; others[0].upd_rel = self.upd_rel
@@ -4192,6 +4197,22 @@ class MainWindow(QMainWindow):
         if target.isMinimized():
             target.showNormal()
         target.raise_(); target.activateWindow()
+
+    def compare_files(self):
+        """หน้าต่างเปรียบเทียบ 2 ไฟล์. เปิดอยู่ 2 แท็บพอดี = เทียบให้ทันที (แท็บซ้าย = เดิม, ขวา = ใหม่)."""
+        from core.compare_ui import CompareWindow
+        name = lambda st: st.path.name if st.path else tr("ไม่มีชื่อ")
+        w = CompareWindow(lambda: [(name(st), st) for m in _live_windows() for st in m._states() if st.doc], self.tessdata, self.tess_exe, self.windowIcon())
+        _COMPARE.append(w); w.closed.connect(lambda x: x in _COMPARE and _COMPARE.remove(x))
+        sts = [st for st in self._states() if st.doc]
+        if len(sts) == 2:
+            w.set_tab(0, sts[0], name(sts[0])); w.set_tab(1, sts[1], name(sts[1]))
+        elif self.cur and self.doc:
+            w.set_tab(1, self.cur, name(self.cur))
+        w.resize(self.size()); w.move(self.pos())
+        w.showMaximized() if self.isMaximized() else w.show()
+        QTimer.singleShot(0, w._stale)
+        return w
 
     def show_props(self):
         m = self.doc.metadata or {}
