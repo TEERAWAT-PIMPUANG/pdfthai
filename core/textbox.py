@@ -154,6 +154,13 @@ def _body(text: str) -> str:
     return "".join(f"<div>{html.escape(ln) or '&#160;'}</div>" for ln in text.split("\n"))
 
 
+def _raised(text: str, st: TBStyle) -> tuple[str, float]:
+    """(html, ระยะเผื่อเหนือบรรทัดแรก pt). MuPDF ตัดทุกอย่างที่สูงเกินขอบบนของกรอบ -> วรรณยุกต์ซ้อนสระ (นี้ ที่ เที่ยง)
+    ในบรรทัดแรกหายบางส่วน: เริ่มกรอบให้สูงขึ้นแล้วเว้นช่องว่างเท่ากันไว้ข้างบน ข้อความอยู่ที่เดิม."""
+    head = round(st.size * 0.6, 2)
+    return f'<div style="padding-top: {head}pt; line-height: 0; font-size: 0"></div>' + _body(text), head
+
+
 def inner(st: TBStyle) -> float:
     return (st.bw if has_border(st) else 0.0) + PAD
 
@@ -169,7 +176,8 @@ def _flow(tp, x0: float, y0: float, x1: float, text: str, st: TBStyle) -> float:
 
     def box(x, y, txt):
         # MuPDF วางตัวอักษรเยื้องขวา 1 pt จากขอบกรอบเสมอ -> ชดเชย ให้ตรงกับกล่องพิมพ์บนจอ
-        spare, _ = tp.insert_htmlbox(pymupdf.Rect(x - HTML_DX, y, max(x + 1, x1) - HTML_DX, y + big), _body(txt), css=css,
+        body, head = _raised(txt, st)
+        spare, _ = tp.insert_htmlbox(pymupdf.Rect(x - HTML_DX, y - head, max(x + 1, x1) - HTML_DX, y + big), body, css=css,
                                      archive=arch, scale_low=1)
         return big - spare if spare >= 0 else one
     if "\t" not in text:

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QPolygon, QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QIcon, QImage, QKeySequence, QPainter,
     QPen, QPixmap, QTextDocument,
@@ -30,7 +30,8 @@ from core import chrome
 from core.chrome import AllTools
 from core.inlineedit import InlineTextEditor
 from core import textbox as TB
-from core.textbox_ui import TextBoxEditor, TextBoxPanel
+from core import formfield as FF
+from core.textbox_ui import FieldCombo, FieldEditor, TextBoxEditor, TextBoxPanel
 from core.annots import add_freetext, annot_items, delete_group, free_spot, group_of, link_group, move_annot, set_freetext
 from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, range_sel, sel_text, word_sel
 from core.objects import (delete_object, effective_dpi, fit_rect, image_objects, object_at, paste_image, pixel_size,
@@ -315,9 +316,11 @@ class PageWidget(QLabel):
         mode = self.viewer.mode
         if e.button() == Qt.MiddleButton:   # กดล้อเมาส์ค้างแล้วลาก = มือจับเลื่อนหน้า
             self.viewer.pan_start(e.globalPosition(), self); e.accept(); return
+        field = self.viewer.inline_active() and getattr(self.viewer.inline, "kind", "") == "field"
         if self.viewer.finish_inline():  # คลิกที่อื่นระหว่างแก้ข้อความ = ตกลง
-            return
-        if e.button() == Qt.LeftButton and mode in ("select", "area", "pointer"):
+            if not (field and self.viewer.widget_at(self.index, self.to_pdf(e.position().toPoint())) is not None):
+                return                    # กรอกฟอร์ม: คลิกช่องอื่น = ไปช่องนั้นเลย ไม่ต้องคลิกซ้ำ
+        if e.button() == Qt.LeftButton and mode in ("select", "area", "pointer", "edittext"):
             pt = self.to_pdf(e.position().toPoint())
             if self.viewer.widget_at(self.index, pt) is not None:
                 self.viewer.request_action.emit("form", self.index, pymupdf.Rect(pt, pt))
@@ -475,6 +478,10 @@ class PageWidget(QLabel):
                     self.setCursor(Qt.CrossCursor)   # หน้าสแกน: ลากกรอบแทน
             if mode == "select":
                 return
+        if mode == "edittext" and not self.obj_drag and self.viewer.widget_at(self.index, pt) is not None:
+            self.viewer.edge_hover = None
+            self.setCursor(Qt.IBeamCursor)       # ช่องฟอร์มในโหมดแก้ไข: คลิก = แก้ข้อความในช่อง
+            return
         if self.viewer.mode == "edittext" and self.obj_drag:
             self._drag_obj(e.position(), bool(e.modifiers() & Qt.ShiftModifier))
             return
@@ -999,7 +1006,7 @@ class PageWidget(QLabel):
                 p.setPen(QPen(QColor(0, 0, 0), 1, Qt.DashLine)); p.setBrush(Qt.NoBrush); p.drawRect(r)
             for rr in self.viewer.sel_rects():
                 p.fillRect(self.disp_rect(rr), QColor(0, 110, 255, 80))
-        if self.viewer.mode in ("select", "area", "pointer"):  # ช่องฟอร์ม: กรอบน้ำเงินเส้นประ
+        if self.viewer.mode in ("select", "area", "pointer", "edittext"):  # ช่องฟอร์ม: กรอบน้ำเงินเส้นประ
             fields = self.viewer.widgets_on(self.index)
             if fields:
                 p.setPen(QPen(HIT_PEN, 1, Qt.DashLine))
@@ -1398,7 +1405,9 @@ class DocViewer(QScrollArea):
 
     def paras_on(self, index: int) -> list:
         if index not in self._lines:
-            self._lines[index] = paragraphs_on_page(self.doc[index])
+            fields = self.widgets_on(index)       # ข้อความในช่องฟอร์มแก้ที่ช่อง ไม่ใช่เนื้อหาหน้า
+            self._lines[index] = [pa for pa in paragraphs_on_page(self.doc[index])
+                                  if not any(r.contains((pymupdf.Rect(pa.bbox).tl + pymupdf.Rect(pa.bbox).br) / 2) for r in fields)]
         return self._lines[index]
 
     def objs_on(self, index: int) -> list:
@@ -1466,6 +1475,12 @@ class DocViewer(QScrollArea):
             self.ocr_review[index] = left
         else:
             self.ocr_review.pop(index, None)
+
+    def renumbered(self):
+        """บันทึกแล้วเลขวัตถุในไฟล์ถูกจัดใหม่: ทิ้งเลขที่จำไว้ (ไม่งั้นคลิกกล่อง/ช่องฟอร์มแล้วหาไม่เจอ)."""
+        if self.sel_ann:
+            self.select_ann(None)
+        self._annots.clear(); self._fields.clear(); self._objs.clear()
 
     def finish_inline(self) -> bool:
         """มีกล่องแก้ข้อความค้างอยู่ -> ตกลงก่อน. คืน True ถ้ามี."""
@@ -1614,6 +1629,7 @@ class ThumbList(QListWidget):
     files_dropped = Signal(list, int)      # ไฟล์, ตำแหน่งที่แทรก (index ของหน้าใหม่หน้าแรก)
     rotate_page = Signal(int, int)         # หน้า, องศา
     key_page = Signal(int)                 # เลื่อนด้วยคีย์บอร์ด (ลูกศร/PgUp/PgDn/Home/End) -> ไปหน้านั้น
+    copy_pressed = Signal()                # กด Ctrl+C บนแถบหน้า -> คัดลอกหน้าที่เลือก
     delete_pressed = Signal()              # กด Delete บนแถบหน้า -> ถามยืนยันลบหน้าที่เลือก
 
     def __init__(self):
@@ -1658,6 +1674,8 @@ class ThumbList(QListWidget):
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.selectedItems():
             self.delete_pressed.emit(); e.accept(); return
+        if e.key() == Qt.Key_C and e.modifiers() & Qt.ControlModifier:
+            self.copy_pressed.emit(); e.accept(); return
         before = self.currentRow()
         super().keyPressEvent(e)
         row = self.currentRow()
@@ -2055,6 +2073,7 @@ def _reopen_files() -> list[str]:
 
 
 # ---------------------------------------------------------------- main window
+PAGES_MIME = "application/x-pdfthai-pages"  # คลิปบอร์ด: หน้าที่คัดลอกจากแถบหน้า (ไฟล์ PDF ย่อยทั้งก้อน)
 TB_MIME = "application/x-pdfthai-textbox"   # คลิปบอร์ด: กล่องข้อความคอมเมนต์ (ข้อความ + รูปแบบ + ขนาด)
 _WINDOWS: list = []   # ทุกหน้าต่างหลักในโปรแกรม (ลากแท็บออก = หน้าต่างใหม่ในโปรแกรมเดียวกัน)
 
@@ -2209,6 +2228,7 @@ class MainWindow(QMainWindow):
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.key_page.connect(lambda row, v=v: v.goto(row))
         th.delete_pressed.connect(lambda v=v: v is self.viewer and self.delete_pages())
+        th.copy_pressed.connect(self.copy_pages)
         th.reordered.connect(self.reorder_pages)
         th.files_dropped.connect(lambda files, at: self._merge(files, at=at))
         th.rotate_page.connect(self._rotate_from_thumb)
@@ -2884,8 +2904,9 @@ class MainWindow(QMainWindow):
         self._viewing = (th, i)
 
     def set_mode(self, key):
-        if key != "edittext":
+        if key != "edittext" or self.mode != key:
             self.viewer.finish_inline()
+        if key != "edittext":
             self.viewer.select_obj(None)
             self.viewer.select_para(None)
             self.viewer.edge_hover = None
@@ -3347,6 +3368,8 @@ class MainWindow(QMainWindow):
         if not self.cur:
             return
         md = QApplication.clipboard().mimeData()
+        if index is None and md is not None and md.hasFormat(PAGES_MIME):
+            return self.paste_pages()
         if md is not None and md.hasFormat(TB_MIME):
             return self.paste_textbox(bytes(md.data(TB_MIME)), index, pt)
         exts = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".jfif"}
@@ -3876,10 +3899,12 @@ class MainWindow(QMainWindow):
 
     def _write(self, target: str, st: DocTab | None = None):
         st, tmp = st or self.cur, target + ".tmp"
+        st.viewer.finish_inline()        # พิมพ์ค้างอยู่แล้วกดบันทึก: เก็บข้อความนั้นก่อน
         if st.security:
             save_clean(st.doc, tmp, encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security)
         else:
             save_clean(st.doc, tmp)
+        st.viewer.renumbered()
         os.replace(tmp, target)  # เขียนไฟล์ชั่วคราวก่อน แล้วค่อยแทน — ไฟล์ไม่พังถ้าไฟดับกลางทาง
 
     def save(self):
@@ -4144,10 +4169,83 @@ class MainWindow(QMainWindow):
     def _thumb_menu(self, pos):
         if not self.doc:
             return
-        m = QMenu(self)
+        th, m = self.thumbs, QMenu(self)
+        it = th.itemAt(pos)
+        n = self.doc.page_count
+        pages = self._target_pages()
+        m.addAction(tr(f"คัดลอกหน้า {self._fmt(pages)} ({len(pages)} หน้า)") + "\tCtrl+C", self.copy_pages)
+        clip = self._pages_clip()
+        if clip:
+            row = th.row(it) if it else n - 1
+            what = f"วาง {clip['n']} หน้า"
+            for text, at in ((f"{what} ก่อนหน้า {row + 1}", row), (f"{what} หลังหน้า {row + 1}", row + 1)):
+                a = m.addAction(tr(text), lambda at=at: self.paste_pages(at))
+                a.setToolTip(clip["name"])
+                a.hovered.connect(lambda at=at: self._show_insert_mark(at))     # เส้นดำบอกตำแหน่งที่จะแทรก
+        else:
+            m.addAction(tr("วางหน้า (ยังไม่ได้คัดลอกหน้า)")).setEnabled(False)
+        m.addSeparator()
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_blank, self.a_insert, self.a_extract, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
-        m.exec(self.thumbs.mapToGlobal(pos))
+        m.setToolTipsVisible(True)
+        self._page_menu = m
+        m.exec(th.mapToGlobal(pos))
+        th._drop_at = None; th.viewport().update()
+
+    def _show_insert_mark(self, at: int):
+        th = self.thumbs
+        th._drop_kind, th._drop_at = "files", at
+        th.viewport().update()
+
+    def _pages_clip(self) -> dict | None:
+        """หน้าที่คัดลอกไว้ในคลิปบอร์ด: {n, name, pdf} หรือ None."""
+        md = QApplication.clipboard().mimeData()
+        if md is None or not md.hasFormat(PAGES_MIME):
+            return None
+        try:
+            head, pdf = bytes(md.data(PAGES_MIME)).split(b"\n", 1)
+            return {**json.loads(head), "pdf": pdf}
+        except Exception:
+            return None
+
+    def copy_pages(self):
+        """คัดลอกหน้าที่เลือกในแถบหน้า (เลือกหลายหน้าได้ด้วย Ctrl/Shift) ไว้วางในไฟล์อื่น แท็บอื่น หรือหน้าต่างอื่น."""
+        if not self.doc:
+            return
+        self.viewer.finish_inline()
+        pages = self._target_pages()
+        out = pymupdf.open()
+        for i in pages:
+            out.insert_pdf(self.doc, from_page=i, to_page=i)
+        head = {"n": len(pages), "name": self.path.name if self.path else tr("ไม่มีชื่อ")}
+        md = QMimeData()
+        md.setData(PAGES_MIME, json.dumps(head).encode() + b"\n" + out.tobytes(garbage=3, deflate=True))
+        QApplication.clipboard().setMimeData(md)
+        self.state_label.setText(f"[คัดลอกแล้ว] หน้า {self._fmt(pages)} ({len(pages)} หน้า) — ไปที่ไฟล์ปลายทาง คลิกขวาที่แถบหน้า → วาง (หรือ Ctrl+V)")
+
+    def paste_pages(self, at: int | None = None):
+        """แทรกหน้าที่คัดลอกไว้ก่อนตำแหน่ง at (ไม่บอก = หลังหน้าที่เลือก/หน้าที่ดูอยู่)."""
+        clip = self._pages_clip()
+        if not self.doc or not clip:
+            return
+        self.viewer.finish_inline()
+        if at is None:
+            at = self._target_pages()[-1] + 1
+        try:
+            src = pymupdf.open("pdf", clip["pdf"])
+            n = src.page_count
+        except Exception as e:
+            return self.log(TAG_ERR, f"วางหน้าไม่สำเร็จ: {e}")
+        self._snapshot()
+        self.doc.insert_pdf(src, start_at=at)
+        self._changed(f"วาง {n} หน้าจาก {clip['name']} เป็นหน้า {self._fmt(list(range(at, at + n)))}")
+        th = self.thumbs
+        th.clearSelection()
+        for i in range(at, min(at + n, th.count())):
+            th.item(i).setSelected(True)
+        if at < th.count():
+            th.scrollToItem(th.item(at))
+            self.viewer.goto(at)
 
     @staticmethod
     def _fmt(pages):
@@ -4479,11 +4577,14 @@ class MainWindow(QMainWindow):
 
     def _tb_sync(self) -> bool:
         """แสดงแผง 'กล่องข้อความ' เมื่ออยู่ในเครื่องมือคอมเมนต์ / กำลังพิมพ์ในกล่อง / เลือกกล่องอยู่. คืน True ถ้าแสดง."""
-        if not hasattr(self, "edit_bar") or self.mode == "edittext":
+        if not hasattr(self, "edit_bar"):
+            return False
+        field = self._ff()
+        if self.mode == "edittext" and field is None:
             return False
         editing = isinstance(self.viewer.inline, TextBoxEditor) and not self.viewer.inline.closed if self.cur else False
         sel = None if editing else self._tb_selected()
-        if not (self.mode in ("comment", "textbox") or editing or sel):
+        if not (self.mode in ("comment", "textbox") or editing or sel or field):
             if self.cur:
                 self._props_idle()
             return False
@@ -4492,7 +4593,13 @@ class MainWindow(QMainWindow):
             self.tb_panel._keep = True
             self.tb_panel.changed.connect(self._tb_changed)
             self.tb_panel.delete_clicked.connect(self._tb_delete)
+            self.tb_panel.auto_changed.connect(self._ff_auto)
+            self.tb_panel.all_clicked.connect(self._ff_all)
         p = self.tb_panel
+        if field is not None:
+            self._ff_panel(field, p)
+            self._set_inspector(p)
+            return True
         txt = (editing and self.viewer.inline.kind == "text") or (not editing and not sel and self.mode == "textbox")
         p.set_kind("text" if txt else "comment")
         if editing and txt:
@@ -4517,6 +4624,17 @@ class MainWindow(QMainWindow):
 
     def _tb_changed(self, st):
         v = self.viewer
+        fe = self._ff()
+        if fe is not None:
+            if abs(st.size - fe.st.size) > 0.01:
+                fe.auto = False               # ตั้งขนาดเอง = เลิกใช้ขนาดอัตโนมัติ
+            fe.apply_style(TB.plain(st))
+            fe._adapt()
+            if not self.tb_panel.font_box.lineEdit().hasFocus() and not self.tb_panel.size_box.hasFocus():
+                fe.setFocus()
+            return self._ff_panel(fe, self.tb_panel)
+        if self.tb_panel.kind == "field":
+            return
         ed = v.inline if isinstance(v.inline, TextBoxEditor) and not v.inline.closed else None
         if (ed is not None and ed.kind == "text") or (ed is None and self.tb_panel.kind == "text"):
             self.at_style = TB.plain(st)
@@ -4543,6 +4661,9 @@ class MainWindow(QMainWindow):
 
     def _tb_delete(self):
         v = self.viewer
+        if self._ff() is not None:            # ล้างช่องนี้
+            self._ff().set_text(""); self._ff().setFocus()
+            return self._tb_sync()
         if isinstance(v.inline, TextBoxEditor) and not v.inline.closed:
             ed = v.inline
             if ed.xref is None:
@@ -4764,26 +4885,20 @@ class MainWindow(QMainWindow):
         elif ft == T.PDF_WIDGET_TYPE_RADIOBUTTON:
             w.field_value = w.on_state()
             msg = f"เลือก '{name}' = {w.on_state()}"
-        elif ft in (T.PDF_WIDGET_TYPE_COMBOBOX, T.PDF_WIDGET_TYPE_LISTBOX):
+        elif ft in (T.PDF_WIDGET_TYPE_TEXT, T.PDF_WIDGET_TYPE_COMBOBOX):
+            x = w.xref
+            del w, page
+            return self._ff_open(index, x)
+        elif ft == T.PDF_WIDGET_TYPE_LISTBOX:
             opts = [o[1] if isinstance(o, (list, tuple)) else o for o in (w.choice_values or [])]
-            if not opts:
+            m = QMenu(self)
+            for o in opts:
+                a = m.addAction(o); a.setCheckable(True); a.setChecked(o == w.field_value)
+            pw = self.viewer.pages[index]
+            a = m.exec(pw.mapToGlobal(pw.disp_rect(pymupdf.Rect(w.rect)).bottomLeft().toPoint())) if opts else None
+            if a is None:
                 return
-            cur = opts.index(w.field_value) if w.field_value in opts else 0
-            val, ok = QInputDialog.getItem(self, "เลือก", f"{name}:", opts, cur, False)
-            if not ok:
-                return
-            w.field_value = val; msg = f"เลือก '{name}' = {val}"
-        elif ft == T.PDF_WIDGET_TYPE_TEXT:
-            multi = bool(w.field_flags & T.PDF_TX_FIELD_IS_MULTILINE)
-            if multi:
-                val, ok = QInputDialog.getMultiLineText(self, "กรอกข้อมูล", f"{name}:", w.field_value or "")
-            else:
-                val, ok = QInputDialog.getText(self, "กรอกข้อมูล", f"{name}:", text=w.field_value or "")
-            if not ok:
-                return
-            if w.text_maxlen and len(val) > w.text_maxlen:
-                QMessageBox.warning(self, APP_NAME, f"ช่องนี้รับได้ไม่เกิน {w.text_maxlen} ตัวอักษร"); return
-            w.field_value = val; msg = f"กรอก '{name}' = {val[:40]}"
+            w.field_value = a.text(); msg = f"เลือก '{name}' = {a.text()}"
         elif ft == T.PDF_WIDGET_TYPE_SIGNATURE:
             self.state_label.setText("ช่องลายเซ็นดิจิทัล — ใช้ 'ลายเซ็น/ตรายาง' วางรูปลายเซ็นแทน"); return
         else:
@@ -4792,20 +4907,113 @@ class MainWindow(QMainWindow):
         w.update()
         self._changed(msg, rebuild=False, pages=[index])
 
+    # ---------------------------------------------------------------- กรอกช่องฟอร์มบนหน้า + แผงฟอนต์/ขนาด/สีทางขวา
+    def _ff(self):
+        """ช่องฟอร์มที่กำลังกรอกอยู่ในแท็บนี้ (หรือ None)."""
+        ed = self.viewer.inline if self.cur else None
+        return ed if ed is not None and not ed.closed and getattr(ed, "kind", "") == "field" else None
+
+    def _ff_open(self, index: int, xref: int):
+        """คลิกช่อง = พิมพ์ในช่องได้เลย (ไม่มีหน้าต่างเด้ง) และแผงขวาปรับฟอนต์/ขนาด/สีของช่องนั้น."""
+        viewer, tab = self.viewer, self.cur
+        viewer.finish_inline()
+        page = self.doc[index]
+        w = FF.widget(page, xref)
+        if w is None:
+            return
+        f = FF.info(page, w)
+        st, auto, turn = FF.with_glyphs(FF.style_of(page, w, f), f.value), FF.is_auto(page, w), FF._turn(self.doc, xref)
+        del w, page
+        ed = (FieldCombo if f.kind == FF.COMBO else FieldEditor)(viewer.pages[index], f, st, auto, turn)
+        ed.before = (f.value, st, auto)
+        viewer.inline = ed
+        ed.done.connect(lambda t: self._ff_done(tab, index, ed, t))
+        ed.cancelled.connect(lambda: self._ff_done(tab, index, ed, None))
+        ed.adapted.connect(self._tb_sync)
+        c = ed.geometry().center()
+        viewer.ensureVisible(ed.pw.x() + c.x(), ed.pw.y() + c.y(), 60, 80)
+        self.state_label.setText("[กรอกช่อง] พิมพ์ได้เลย — ฟอนต์/ขนาด/สี ปรับที่แผงขวา • Tab = ช่องถัดไป • Esc = ยกเลิก")
+        self._tb_sync()
+        if f.kind == FF.COMBO and not f.value and f.choices:
+            QTimer.singleShot(0, lambda: None if ed.closed else ed.showPopup())
+        return ed
+
+    def _ff_done(self, tab, index, ed, text):
+        QTimer.singleShot(0, lambda: self.cur and not self.viewer.inline_active() and self._edit_bar_idle())
+        if tab is None or tab.doc is None:
+            return
+        name = ed.f.name or tr("ช่อง")
+        if text is None or (text, ed.st, ed.auto) == ed.before:
+            tab.viewer.rerender([index])
+            if text is None:
+                self.state_label.setText(f"[ยกเลิก] ช่อง '{name}' คงค่าเดิม")
+        else:
+            over = ed.overflow()
+            self._snapshot(tab)
+            try:
+                pages = FF.set_field(tab.doc, index, ed.xref, text, ed.st, ed.auto)
+            except Exception as ex:
+                tab.doc = pymupdf.open("pdf", tab.history.pop()["data"])
+                tab.viewer.set_doc(tab.doc, keep_page=index)
+                return self.log(TAG_ERR, f"กรอกช่องไม่สำเร็จ: {ex}")
+            one = text.replace("\n", " / ")
+            self._changed(f"กรอก '{name}' = {one[:40]}{'…' if len(one) > 40 else ''} ({ed.st.font_name} {ed.st.size:g} pt, "
+                          f"สี{TB.color_name(ed.st.color)})", rebuild=False, pages=pages, st=tab)
+            if over:
+                self.log(TAG_WARN, f"ช่อง '{name}': ข้อความยาวเกินช่อง ส่วนที่ล้นจะมองไม่เห็น")
+                self.state_label.setText(f"[ล้นช่อง] '{name}' ยาวเกินช่อง — คลิกช่องแล้วติ๊ก 'ขนาดอัตโนมัติ' หรือลดขนาด")
+        if ed.step and tab is self.cur:
+            nx = FF.neighbours(tab.doc, index, ed.xref, ed.step)
+            if nx:
+                self._ff_open(*nx)
+
+    def _ff_panel(self, ed, p):
+        p.set_kind("field")
+        p.set_style(ed.st); p.set_auto(ed.auto)
+        n = f" • {len(ed.text())}/{ed.f.maxlen} ตัวอักษร" if ed.f.maxlen else ""
+        p.set_state(f"{ed.f.name or 'ช่องฟอร์ม'} • หน้า {ed.f.page + 1}{n}",
+                    "[ล้นช่อง] ข้อความยาวเกินช่อง ส่วนที่ล้นจะมองไม่เห็น — ติ๊ก 'ขนาดอัตโนมัติ' หรือลดขนาด" if ed.overflow()
+                    else "[พอดีช่อง] เปลี่ยนฟอนต์/ขนาด/สีแล้วเห็นผลทันที", bool(ed.text()))
+
+    def _ff_auto(self, on: bool):
+        ed = self._ff()
+        if ed is not None:
+            ed.auto = on
+            ed._adapt()
+            ed.setFocus()
+            self._tb_sync()
+
+    def _ff_all(self):
+        """ใช้ฟอนต์/ขนาด/สีของช่องที่แก้อยู่กับทุกช่องข้อความในไฟล์ (ทำต่อในช่องเดิมได้เลย)."""
+        ed = self._ff()
+        if ed is None:
+            return
+        index, xref, st, auto = ed.f.page, ed.xref, ed.st, ed.auto
+        self.viewer.finish_inline()
+        self._snapshot()
+        n, pages, over = FF.style_all(self.doc, st, auto)
+        size = "ขนาดอัตโนมัติ" if auto else f"{st.size:g} pt"
+        self._changed(f"ตั้งรูปแบบ {n} ช่อง: {st.font_name} {size} สี{TB.color_name(st.color)}", rebuild=False, pages=pages)
+        self._ff_open(index, xref)
+        if over:
+            self.log(TAG_WARN, f"ใช้รูปแบบเดียวกันแล้ว มี {over} ช่องที่ข้อความล้น ส่วนที่ล้นจะมองไม่เห็น")
+        self.state_label.setText(f"[ล้นช่อง] ตั้งแล้ว {n} ช่อง แต่ {over} ช่องข้อความล้น — ติ๊ก 'ขนาดอัตโนมัติ' แล้วกดอีกครั้ง หรือ Ctrl+Z" if over
+                                 else f"[ตั้งแล้ว] ใช้รูปแบบนี้กับ {n} ช่อง — Ctrl+Z ย้อนได้")
+
     def clear_form(self):
-        ws = [(i, w) for i, p in enumerate(self.doc) for w in (p.widgets() or [])]
-        if not ws:
+        self.viewer.finish_inline()
+        n = sum(len(list(p.widgets() or [])) for p in self.doc)
+        if not n:
             QMessageBox.information(self, APP_NAME, "ไฟล์นี้ไม่มีฟอร์ม"); return
-        if QMessageBox.question(self, APP_NAME, f"ล้างค่าในฟอร์มทั้งหมด ({len(ws)} ช่อง)?") != QMessageBox.Yes:
+        if QMessageBox.question(self, APP_NAME, f"ล้างค่าในฟอร์มทั้งหมด ({n} ช่อง)?") != QMessageBox.Yes:
             return
         self._snapshot()
-        for _i, w in ws:
-            if w.field_type in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
-                w.field_value = "Off"
-            elif w.field_type != pymupdf.PDF_WIDGET_TYPE_SIGNATURE:
-                w.field_value = ""
-            w.update()
-        self._changed(f"ล้างค่าฟอร์ม {len(ws)} ช่อง", rebuild=False, pages=sorted({i for i, _ in ws}))
+        pages = []
+        for p in self.doc:
+            for w in list(p.widgets() or []):
+                FF.clear(p, w.xref)       # ฟอนต์/ขนาด/สีที่ตั้งไว้ยังอยู่ กรอกใหม่ได้เลย
+                pages.append(p.number)
+        self._changed(f"ล้างค่าฟอร์ม {n} ช่อง", rebuild=False, pages=sorted(set(pages)))
 
     def set_security(self):
         dlg = SecurityDialog(self, self.security)
@@ -5011,6 +5219,7 @@ class MainWindow(QMainWindow):
             f.status = QLabel(""); f.status.setWordWrap(True); f.status.setStyleSheet("font-weight:bold;")
             hint = QLabel("• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n"
                           "• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n"
+                          "• ช่องฟอร์ม → คลิกช่องแล้วพิมพ์ในช่องได้เลย ปรับฟอนต์/ขนาด/สีที่นี่\n"
                           "• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n"
                           "• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n"
                           "• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)")

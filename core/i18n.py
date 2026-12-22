@@ -100,6 +100,34 @@ EN: dict[str, str] = {
     "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
         "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
     "เพิ่มข้อความไม่สำเร็จ: {}": "Could not add text: {}", "ไม่ได้เพิ่มข้อความ (ว่าง)": "No text added (empty)",
+    # v0.6.58: กรอกฟอร์มในช่อง + คัดลอก/วางหน้า
+    "ช่องฟอร์ม": "Form field", "ล้างช่องนี้": "Clear this field", "ขนาดอัตโนมัติ (ย่อให้พอดีช่อง)": "Auto size (fit the field)",
+    "ใช้รูปแบบนี้กับทุกช่องในไฟล์": "Use this style for every field",
+    "ตั้งฟอนต์/ขนาด/สีนี้ให้ช่องข้อความทุกช่อง รวมช่องที่ยังไม่ได้กรอก (Ctrl+Z ย้อนได้)":
+        "Set this font/size/color on every text field, including empty ones (Ctrl+Z undoes it)",
+    "พิมพ์ในช่องได้เลย แล้วปรับฟอนต์/ขนาด/สีที่นี่ เห็นผลทันที • Tab = ช่องถัดไป • Shift+Tab = ช่องก่อนหน้า • Enter หรือคลิกที่อื่น = เสร็จ • Esc = ยกเลิก • กลับมาแก้ทีหลัง: คลิกช่องนั้นอีกครั้ง":
+        "Type in the field, then set font/size/color here and see it right away • Tab = next field • Shift+Tab = previous field • Enter or click elsewhere = done • Esc = cancel • To change it later: click the field again",
+    "{} • หน้า {}": "{} • page {}", "{} • หน้า {} • {}/{} ตัวอักษร": "{} • page {} • {}/{} characters",
+    "[ล้นช่อง] ข้อความยาวเกินช่อง ส่วนที่ล้นจะมองไม่เห็น — ติ๊ก 'ขนาดอัตโนมัติ' หรือลดขนาด":
+        "[Too long] The text does not fit, the rest will not be visible — tick 'Auto size' or use a smaller size",
+    "[พอดีช่อง] เปลี่ยนฟอนต์/ขนาด/สีแล้วเห็นผลทันที": "[Fits] Font/size/color changes show right away",
+    "[กรอกช่อง] พิมพ์ได้เลย — ฟอนต์/ขนาด/สี ปรับที่แผงขวา • Tab = ช่องถัดไป • Esc = ยกเลิก":
+        "[Fill in] Just type — font/size/color in the right panel • Tab = next field • Esc = cancel",
+    "[ยกเลิก] ช่อง '{}' คงค่าเดิม": "[Cancelled] Field '{}' keeps its value",
+    "กรอกช่องไม่สำเร็จ: {}": "Could not fill the field: {}", "กรอก '{}' = {} ({} {} pt, สี{})": "Filled '{}' = {} ({} {} pt, {})",
+    "ช่อง '{}': ข้อความยาวเกินช่อง ส่วนที่ล้นจะมองไม่เห็น": "Field '{}': the text does not fit, the rest is not visible",
+    "[ล้นช่อง] '{}' ยาวเกินช่อง — คลิกช่องแล้วติ๊ก 'ขนาดอัตโนมัติ' หรือลดขนาด":
+        "[Too long] '{}' does not fit — click the field and tick 'Auto size' or use a smaller size",
+    "ตั้งรูปแบบ {} ช่อง: {} {} สี{}": "Set the style of {} fields: {} {} {}", "ขนาดอัตโนมัติ": "auto size",
+    "ใช้รูปแบบเดียวกันแล้ว มี {} ช่องที่ข้อความล้น ส่วนที่ล้นจะมองไม่เห็น": "Style applied, but the text does not fit in {} fields",
+    "[ล้นช่อง] ตั้งแล้ว {} ช่อง แต่ {} ช่องข้อความล้น — ติ๊ก 'ขนาดอัตโนมัติ' แล้วกดอีกครั้ง หรือ Ctrl+Z":
+        "[Too long] {} fields set, but the text does not fit in {} — tick 'Auto size' and press again, or Ctrl+Z",
+    "[ตั้งแล้ว] ใช้รูปแบบนี้กับ {} ช่อง — Ctrl+Z ย้อนได้": "[Done] Style used for {} fields — Ctrl+Z undoes it",
+    "คัดลอกหน้า {} ({} หน้า)": "Copy page {} ({} pages)", "วาง {} หน้า ก่อนหน้า {}": "Paste {} pages before page {}",
+    "วาง {} หน้า หลังหน้า {}": "Paste {} pages after page {}", "วางหน้า (ยังไม่ได้คัดลอกหน้า)": "Paste pages (nothing copied yet)",
+    "[คัดลอกแล้ว] หน้า {} ({} หน้า) — ไปที่ไฟล์ปลายทาง คลิกขวาที่แถบหน้า → วาง (หรือ Ctrl+V)":
+        "[Copied] Page {} ({} pages) — go to the other file, right-click its page panel → Paste (or Ctrl+V)",
+    "วางหน้าไม่สำเร็จ: {}": "Could not paste the pages: {}", "วาง {} หน้าจาก {} เป็นหน้า {}": "Pasted {} pages from {} as page {}",
     # v0.6.56: OCR ทุกแท็บที่เปิดอยู่
     "OCR ทุกแท็บที่เปิดอยู่": "OCR all open tabs", "OCR ไฟล์นี้ (ทุกหน้า)": "OCR this file (all pages)",
     "อ่านทุกไฟล์ที่เปิดอยู่ในหน้าต่างนี้ในครั้งเดียว — หน้าที่มีข้อความแล้วข้าม":
@@ -597,8 +625,8 @@ EN: dict[str, str] = {
     "แผงคุณสมบัติด้านขวา": "Properties panel (right)", "คุณสมบัติ": "Properties",
     "ยังไม่ได้เลือกอะไร": "Nothing selected", "[ว่าง] ไม่มีค่าให้ปรับตอนนี้": "[Idle] Nothing to adjust right now",
     "เลือกอยู่: {} หน้า {}": "Selected: {}, page {}", "[เลือกอยู่] Delete = ลบ • คลิกขวา = เมนู": "[Selected] Delete = delete • right-click = menu",
-    "• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)":
-        "• Comment → click on the page to place a text box, then set font/size/border/background here\n• Edit → click a paragraph, then set font/size here\n• Click an existing text box → restyle it right away\n• Images: Ctrl+V pastes a copied image / Ctrl+Shift+I inserts from a file → set position/size/resolution here\n• Collapse this panel: the 'Collapse ▸' button above or Shift+F4 (expand: click the tab on the right edge)",
+    "• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n• ช่องฟอร์ม → คลิกช่องแล้วพิมพ์ในช่องได้เลย ปรับฟอนต์/ขนาด/สีที่นี่\n• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)":
+        "• Comment → click on the page to place a text box, then set font/size/border/background here\n• Edit → click a paragraph, then set font/size here\n• Form field → click it and type in place, set font/size/color here\n• Click an existing text box → restyle it right away\n• Images: Ctrl+V pastes a copied image / Ctrl+Shift+I inserts from a file → set position/size/resolution here\n• Collapse this panel: the 'Collapse ▸' button above or Shift+F4 (expand: click the tab on the right edge)",
     "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก": "Editing — click elsewhere / Ctrl+Enter = OK • Esc = cancel",
     # ---- v0.6.40: แทรก/วางรูป + แผงรูปภาพ
     "แทรกรูป…": "Insert image…", "วางรูป": "Paste image", "แทรกรูป": "Insert image",

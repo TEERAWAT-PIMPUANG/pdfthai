@@ -780,6 +780,8 @@ def _shift_down(page, y_from: float, y_to: float, dy: float) -> None:
         r = pymupdf.Rect(w.rect)
         if r.y0 >= y_from - 0.5 and r.y1 <= y_to + 0.5:
             w.rect = r + (0, dy, 0, dy); w.update()
+            from .formfield import repaint
+            repaint(page, w)       # คงฟอนต์/ขนาด/สีที่ตั้งไว้
     for lk in page.get_links():
         r = pymupdf.Rect(lk["from"])
         if r.y0 >= y_from - 0.5 and r.y1 <= y_to + 0.5:
