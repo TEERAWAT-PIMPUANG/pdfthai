@@ -116,6 +116,12 @@ EN: dict[str, str] = {
     "คลิก = ไปที่หน้า • ดับเบิลคลิก = แก้ข้อความ • Ctrl/Shift + คลิก = เลือกหลายรายการ • Ctrl+A = เลือกทั้งหมด • Delete = ลบที่เลือก":
         "Click = go to the page • double-click = edit text • Ctrl/Shift + click = select several • Ctrl+A = select all • Delete = delete the selected ones",
     "กด Delete อีกครั้ง = ลบ • Esc = ยกเลิก": "Press Delete again = delete • Esc = cancel",
+    "[ลบแล้ว] หน้า {} — เหลือ {} หน้า • กด Delete อีก = ลบหน้าที่กำลังดู • Ctrl+Z = เลิกทำ":
+        "[Deleted] page {} — {} pages left • press Delete again = delete the page you are viewing • Ctrl+Z = undo",
+    "[ลบแล้ว] เหลือ {}": "[Deleted] {} left",
+    "[ยังไม่ได้เลือกอะไร] ลบทั้งหน้า: คลิกหน้าในแถบซ้ายแล้วกด Delete • ลบข้อความ/รูป: คลิกขอบกรอบก่อน":
+        "[Nothing selected] Delete a page: click it in the left panel, then press Delete • Text/picture: click its frame first",
+    "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล": "The page being read by OCR was deleted — result not used",
     "ลบหน้าแบบปกติไม่ได้ ({}) — ใช้วิธีสำรอง": "Normal page delete failed ({}) — using the fallback",
     "ลบหน้าไม่สำเร็จ: {}": "Could not delete the pages: {}", "ลบหน้าไม่สำเร็จ:\n{}": "Could not delete the pages:\n{}",
     "คำสั่งทำงานไม่สำเร็จ: {}": "The command failed: {}",

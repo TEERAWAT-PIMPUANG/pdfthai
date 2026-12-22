@@ -26,6 +26,20 @@ def _bad_tree(n: int, name: str) -> bytes:
     return d.tobytes()
 
 
+def _source_rules() -> tuple[bool, str]:
+    """กฎใน docs/LESSONS.md: คำสั่ง PyMuPDF ที่เคยทำไฟล์เสีย ต้องเรียกผ่าน core/pagetree.py เท่านั้น."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    if not (root / "app.py").exists():
+        return True, "skipped (no source files)"
+    bad = re.compile(r"\.(insert_pdf|delete_pages?)\((?!\))|\bdoc\.select\(")
+    hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]
+            if f.name not in ("pagetree.py", "selftest.py")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if bad.search(line)]
+    return not hits, "use insert_pages / select_pages / remove_pages: " + ", ".join(hits) if hits else "ok"
+
+
 def _delete_pages_gui() -> tuple[bool, str]:
     """หน้าต่างจริง: วางไฟล์ลงแถบหน้า -> เลือกหน้า -> Delete -> ยืนยัน (ปุ่ม Delete / คลิกเมาส์) -> หน้าต้องหายจากไฟล์และแถบหน้า."""
     import sys
@@ -73,6 +87,12 @@ def _delete_pages_gui() -> tuple[bool, str]:
                 QTest.keyClick(th, Qt.Key_Delete); pump(200)
                 left = [w.doc[i].get_text().strip() for i in range(w.doc.page_count)]
                 got.append((how, at, n1, th.count(), left, popup))
+                if th.selectedItems() or w.focusWidget() is not th or "[" not in w.thumb_count.text():
+                    popup.append(f"after delete: focus {type(w.focusWidget()).__name__}, label {w.thumb_count.text()!r}")
+                QTimer.singleShot(300, answer)          # กด Delete ซ้ำทันทีโดยไม่คลิกหน้าใหม่ = ลบหน้าที่กำลังดู
+                QTest.keyClick(th, Qt.Key_Delete); pump(200)
+                if (th.count(), w.doc.page_count) != (1, 1):
+                    popup.append(f"second Delete did nothing: {th.count()} pages")
                 for st in w._states():
                     st.dirty = False
                 w.close(); pump(30)
@@ -655,6 +675,8 @@ def run() -> int:
         fails += not aok
         lines.append(f"[{'PASS' if aok else 'FAIL'}] add text to page: {ast.font_name}, USD at {[round(u_, 1) for u_ in aus]} pt, "
                      f"one box={len(aone) == 1}, delete box ok={aok}" + ("" if aok else adiag))
+        ok, diag = _source_rules()
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] source rules: {diag}")
         ok, diag = _text_over_field_gui()
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] click text typed over an empty form field: {diag}")
         ok, diag = _delete_pages_gui()
