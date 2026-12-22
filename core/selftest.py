@@ -71,6 +71,28 @@ def run() -> int:
               and mp.get_text().count("Real body") == 1)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] ocr of images on a mixed page: {[g['text'] for g in got]} {at0} {at1}")
 
+        # ช่องฟอร์ม: ฟอนต์/ขนาด/สีที่เลือก อยู่ครบหลังบันทึก, วรรณยุกต์ไม่โดนตัด, ล้างช่องได้, คัดลอกหน้าไปไฟล์อื่นแล้วยังครบ
+        from . import formfield as FF, textbox as TBX
+        from dataclasses import replace as _rep
+        fd = pymupdf.open(); fp = fd.new_page()
+        for k, nm in enumerate(("a", "b")):
+            fw = pymupdf.Widget(); fw.field_name, fw.field_type = nm, pymupdf.PDF_WIDGET_TYPE_TEXT
+            fw.rect = pymupdf.Rect(50, 50 + k * 40, 300, 75 + k * 40); fw.text_fontsize = 0; fp.add_widget(fw)
+        xs = [w.xref for w in fd[0].widgets()]
+        fst = _rep(TBX.plain(TBX.TBStyle(font_name="Sarabun", font_path=TBX.bundled_font())), size=11, color=(0.85, 0.1, 0.1))
+        FF.set_field(fd, 0, xs[0], "ที่นี่ เที่ยง 123", fst); FF.set_field(fd, 0, xs[1], "gone", fst); FF.clear(fd[0], xs[1])
+        got = []
+        dst = pymupdf.open(); dst.new_page(); dst.insert_pdf(pymupdf.open("pdf", fd.tobytes(garbage=3)), start_at=1)
+        for fdoc, pno in ((pymupdf.open("pdf", fd.tobytes(garbage=3)), 0), (dst, 1)):
+            fg = fdoc[pno]; fws = list(fg.widgets())
+            pm = fg.get_pixmap(dpi=144, clip=fws[0].rect + (0, -4, 0, 4))
+            red = [y for y in range(pm.height) if any(pm.pixel(x, y)[0] > 150 > 90 > pm.pixel(x, y)[1] for x in range(pm.width))]
+            s0 = FF.style_of(fg, fws[0])
+            got.append((fws[0].field_value, fws[1].field_value or "", round(fws[0].text_fontsize, 1), s0.size, "Sarabun" in s0.font_name,
+                        bool(red) and red[-1] - red[0] >= 25))
+        ok = all(g == ("ที่นี่ เที่ยง 123", "", 11.0, 11, True, True) for g in got)
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] form field font/size/colour: {got}")
+
         # OCR หลายไฟล์พร้อมกัน (ทุกแท็บ): ผลถูกไฟล์ถูกหน้า, บุ๊กมาร์กอยู่ครบ, ไฟล์ที่มีข้อความแล้วไม่ถูกแตะ
         from .ocr import read_pages, apply_reads
         many = []

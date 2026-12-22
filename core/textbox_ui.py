@@ -1,17 +1,22 @@
 """ส่วนหน้าจอของกล่องข้อความคอมเมนต์: กล่องพิมพ์บนหน้า (หน้าตาเหมือนผลจริง) + แผงรูปแบบทางขวา."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCursor
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPixmap, QTextBlockFormat, QTextCursor,
+                           QTextOption)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
                                QVBoxLayout)
 
 import pymupdf
 
+from . import formfield as FF
 from . import textbox as T
 from .i18n import tr
 
 _FAM: dict[str, str] = {}
+_WEIGHT: dict[str, tuple] = {}
 
 
 def qt_family(path: str) -> str:
@@ -20,6 +25,19 @@ def qt_family(path: str) -> str:
         fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
         _FAM[path] = fams[0] if fams else "Tahoma"
     return _FAM[path]
+
+
+def qt_font(path: str, px: float, dpi: float) -> QFont:
+    """ฟอนต์บนจอตรงกับไฟล์ที่เลือก (รวมตัวหนา/เอียง: ชื่อตระกูลอย่างเดียว Qt จะหยิบตัวปกติ)."""
+    f = QFont(qt_family(path))
+    if path not in _WEIGHT:
+        try:
+            m = pymupdf.Font(fontfile=path); _WEIGHT[path] = (bool(m.is_bold), bool(m.is_italic))
+        except Exception:
+            _WEIGHT[path] = (False, False)
+    f.setBold(_WEIGHT[path][0]); f.setItalic(_WEIGHT[path][1])
+    f.setPointSizeF(max(1.0, px * 72 / dpi)); f.setHintingPreference(QFont.PreferNoHinting)
+    return f
 
 
 def pymupdf_rect(r):
@@ -60,8 +78,7 @@ class TextBoxEditor(QTextEdit):
         self.st = st
         z = self.pw.viewer.zoom
         dpi = self.pw.logicalDpiY() or 96
-        f = QFont(qt_family(st.usable_font()))
-        f.setPointSizeF(max(1.0, st.size * z * 72 / dpi)); f.setHintingPreference(QFont.PreferNoHinting)
+        f = qt_font(st.usable_font(), st.size * z, dpi)
         self.setFont(f); self.document().setDefaultFont(f)
         bw = max(1, round(st.bw * z)) if T.has_border(st) else 0
         border = f"{bw}px solid {_css_rgb(st.border)}" if bw else "1px dashed #8e8e93"   # ไม่มีเส้น: เส้นประให้เห็นตอนพิมพ์
@@ -114,6 +131,170 @@ class TextBoxEditor(QTextEdit):
         self.cancelled.emit()
 
 
+class _FieldMixin:
+    """ส่วนที่ช่องพิมพ์กับช่องรายการใช้ร่วมกัน (กรอกฟอร์มในช่องบนหน้าเลย ไม่มีหน้าต่างเด้ง)."""
+
+    def _init_field(self, f: FF.Field, auto: bool, turn: int):
+        self.f, self.xref, self.auto, self.turn = f, f.xref, auto, turn
+        self.kind, self.closed, self.step, self.autowidth = "field", False, 0, False
+
+    def overflow(self) -> bool:
+        return not FF.fits(self.f, self.text(), self.st, self.turn)
+
+    def _adapt(self) -> bool:
+        """ปรับตามข้อความ: ขนาดอัตโนมัติ + เปลี่ยนฟอนต์ถ้าพิมพ์ไทยในฟอนต์ที่ไม่มีอักษรไทย. คืน True ถ้าเปลี่ยน."""
+        st = FF.with_glyphs(self.st, self.text())
+        if self.auto:
+            st = replace(st, size=FF.auto_size(self.f, self.text(), st, self.turn))
+        if st == self.st:
+            return False
+        self.apply_style(st)
+        return True
+
+    def _end(self, text):
+        if self.closed:
+            return
+        self.closed = True
+        self.hide(); self.deleteLater()
+        self.cancelled.emit() if text is None else self.done.emit(text)
+
+    def commit(self):
+        self._end(self.text())
+
+    def cancel(self):
+        self._end(None)
+
+    def _key(self, e) -> bool:
+        """คีย์ร่วม: Esc = ยกเลิก, Tab / Shift+Tab = ช่องถัดไป/ก่อนหน้า, Enter = เสร็จ (ช่องหลายบรรทัด: Ctrl+Enter)."""
+        k = e.key()
+        if k == Qt.Key_Escape:
+            self.cancel(); return True
+        if k in (Qt.Key_Tab, Qt.Key_Backtab):
+            self.step = -1 if k == Qt.Key_Backtab or e.modifiers() & Qt.ShiftModifier else 1
+            self.commit(); return True
+        if k in (Qt.Key_Return, Qt.Key_Enter) and (not self.f.multiline or e.modifiers() & Qt.ControlModifier):
+            self.commit(); return True
+        return False
+
+
+class FieldEditor(_FieldMixin, TextBoxEditor):
+    """พิมพ์ในช่องฟอร์ม: ขนาดกรอบคงที่ ข้อความอยู่ตำแหน่งเดียวกับที่จะบันทึก."""
+    adapted = Signal()          # ขนาด/ฟอนต์ถูกปรับตามข้อความ หรือความยาวเปลี่ยน -> แผงขวาอัปเดต
+
+    def __init__(self, pw, f: FF.Field, st: T.TBStyle, auto: bool, turn: int):
+        self._init_field(f, auto, turn)
+        self._busy = True
+        TextBoxEditor.__init__(self, pw, f.rect, st, f.value, kind="field")
+        self._init_field(f, auto, turn)
+        self.setPlaceholderText("")
+        self._busy = False
+        self.apply_style(st)
+        self.textChanged.connect(self._typed)
+
+    def apply_style(self, st: T.TBStyle):
+        self.st, f = st, self.f
+        z, was, self._busy = self.pw.viewer.zoom, self._busy, True
+        r = self.pw.disp_rect(self.rect_pt)
+        self.setGeometry(round(r.x()), round(r.y()), max(8, round(r.width())), max(8, round(r.height())))
+        font = qt_font(st.usable_font(), st.size * z, self.pw.logicalDpiY() or 96)
+        self.setFont(font); self.document().setDefaultFont(font); self.document().setDocumentMargin(0)
+        bg = _css_rgb(f.fill) if f.fill else "#ffffff"
+        self.setStyleSheet(f"QTextEdit{{background:{bg}; color:{_css_rgb(st.color)}; border:1px solid #0a64d6; padding:0;}}")
+        lh, text = FF.lead(self.toPlainText()), self.toPlainText()
+        opt = self.document().defaultTextOption()
+        opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere if f.multiline else QTextOption.NoWrap)
+        opt.setAlignment((Qt.AlignLeft, Qt.AlignHCenter, Qt.AlignRight)[f.align])
+        self.document().setDefaultTextOption(opt)
+        fm = QFontMetricsF(font)
+        side = max(0, round(FF._inner(f) * z) - 1)
+        if f.multiline:                                 # ระยะบรรทัดเท่าตอนวาดจริง
+            cur = QTextCursor(self.document()); cur.select(QTextCursor.Document)
+            bf = QTextBlockFormat(); bf.setLineHeight(st.size * lh * z, QTextBlockFormat.FixedHeight.value)
+            cur.mergeBlockFormat(bf)
+            top = FF.baseline(f, text, st, self.turn) * z - (st.size * lh * z - fm.descent())
+        else:
+            top = FF.baseline(f, text, st) * z - fm.ascent()
+        self.setViewportMargins(side, max(0, round(top) - 1), side, 0)
+        self._busy = was
+        self.verticalScrollBar().setValue(0)
+
+    def _fit(self):
+        pass                                             # กรอบตายตัวตามช่อง ไม่ขยายตามข้อความ
+
+    def _typed(self):
+        if self._busy:
+            return
+        self._busy = True
+        n = self.f.maxlen
+        if n and len(self.toPlainText()) > n:            # ช่องจำกัดจำนวนตัวอักษร
+            pos = self.textCursor().position()
+            self.setPlainText(self.toPlainText()[:n])
+            c = self.textCursor(); c.setPosition(min(pos, n)); self.setTextCursor(c)
+        self._busy = False
+        if not self._adapt():
+            self.apply_style(self.st)
+        self.adapted.emit()
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def set_text(self, t: str):
+        self.setPlainText(t); self.moveCursor(QTextCursor.End)
+
+    def insertFromMimeData(self, md):
+        t = md.text()
+        self.insertPlainText(t if self.f.multiline else " ".join(t.splitlines()))
+
+    def keyPressEvent(self, e):
+        if not self._key(e):
+            QTextEdit.keyPressEvent(self, e)
+
+
+class FieldCombo(_FieldMixin, QComboBox):
+    """ช่องรายการเลือกในฟอร์ม: เลือกจากรายการตรงช่องได้เลย ปรับฟอนต์/ขนาด/สีที่แผงขวาได้เหมือนกัน."""
+    done = Signal(str)
+    cancelled = Signal()
+    adapted = Signal()
+
+    def __init__(self, pw, f: FF.Field, st: T.TBStyle, auto: bool, turn: int):
+        QComboBox.__init__(self, pw)
+        self._init_field(f, auto, turn)
+        self.pw, self.rect_pt = pw, pymupdf_rect(f.rect)
+        self.setEditable(f.editable)
+        self.addItems(list(f.choices))
+        i = self.findText(f.value)
+        self.setCurrentIndex(i)
+        if i < 0 and f.editable:
+            self.setEditText(f.value)
+        self.apply_style(st)
+        self.currentTextChanged.connect(lambda _t: (self._adapt(), self.adapted.emit()))
+        self.show(); self.raise_(); self.setFocus()
+
+    def apply_style(self, st: T.TBStyle):
+        self.st = st
+        z, r = self.pw.viewer.zoom, self.pw.disp_rect(self.rect_pt)
+        self.setGeometry(round(r.x()), round(r.y()), max(24, round(r.width())), max(12, round(r.height())))
+        font = qt_font(st.usable_font(), st.size * z, self.pw.logicalDpiY() or 96)
+        self.setFont(font)
+        self.setStyleSheet(f"QComboBox{{color:{_css_rgb(st.color)}; background:{_css_rgb(self.f.fill) if self.f.fill else '#ffffff'};"
+                           "border:1px solid #0a64d6; border-radius:0; padding:0 2px; min-height:0;}")
+
+    def text(self) -> str:
+        return self.currentText()
+
+    def set_text(self, t: str):
+        self.setEditText(t) if self.isEditable() else self.setCurrentIndex(self.findText(t))
+
+    def event(self, e):
+        if e.type() == QEvent.KeyPress and e.key() in (Qt.Key_Tab, Qt.Key_Backtab) and self._key(e):
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if not self._key(e):
+            super().keyPressEvent(e)
+
+
 def _swatch(c, size=14) -> QIcon:
     pm = QPixmap(size, size); pm.fill(Qt.transparent)
     p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
@@ -144,6 +325,8 @@ class TextBoxPanel(QFrame):
     """แผงขวา 'กล่องข้อความ': ฟอนต์ ขนาด สีตัวอักษร เส้นกรอบ สีกรอบ พื้นหลัง."""
     changed = Signal(object)        # TBStyle ใหม่
     delete_clicked = Signal()
+    auto_changed = Signal(bool)     # ช่องฟอร์ม: ขนาดอัตโนมัติ (พอดีช่อง)
+    all_clicked = Signal()          # ช่องฟอร์ม: ใช้รูปแบบนี้กับทุกช่อง
 
     def __init__(self, st: T.TBStyle):
         super().__init__()
@@ -180,7 +363,13 @@ class TextBoxPanel(QFrame):
             for w in ws:
                 cl.addWidget(w)
             return c
-        v.addWidget(card(self.font_box, self.size_box, self.color_box))
+        self.auto_box = QCheckBox("ขนาดอัตโนมัติ (ย่อให้พอดีช่อง)")
+        self.auto_box.toggled.connect(lambda on: None if self._loading else self.auto_changed.emit(on))
+        self.auto_box.hide()
+        v.addWidget(card(self.font_box, self.size_box, self.auto_box, self.color_box))
+        self.b_all = QPushButton("ใช้รูปแบบนี้กับทุกช่องในไฟล์"); self.b_all.clicked.connect(self.all_clicked)
+        self.b_all.setToolTip("ตั้งฟอนต์/ขนาด/สีนี้ให้ช่องข้อความทุกช่อง รวมช่องที่ยังไม่ได้กรอก (Ctrl+Z ย้อนได้)")
+        self.b_all.hide(); v.addWidget(self.b_all)
         self.card2 = card(self.width_box, self.border_box, self.fill_box)
         v.addWidget(self.card2)
         self.status = QLabel(""); self.status.setWordWrap(True); self.status.setStyleSheet("font-weight:bold;")
@@ -193,7 +382,9 @@ class TextBoxPanel(QFrame):
         self._hints = {"comment": hint.text(), "text": (
             "คลิกตรงไหนก็ได้บนหน้า แล้วพิมพ์ได้เลย (ลากกรอบ = กำหนดความกว้าง) • ระหว่างพิมพ์: คลุมดำ / Space / Tab / "
             "เปลี่ยนฟอนต์-ขนาด-สี ได้ • คลิกที่อื่น = เสร็จ (ข้อความกลายเป็นเนื้อหาในหน้า) • "
-            "ย้าย/ลบทีหลัง: เครื่องมือ 'แก้ไข' → ลากขอบกรอบ = ย้าย, ชี้ขอบกรอบ + Delete = ลบ")}
+            "ย้าย/ลบทีหลัง: เครื่องมือ 'แก้ไข' → ลากขอบกรอบ = ย้าย, ชี้ขอบกรอบ + Delete = ลบ"), "field": (
+            "พิมพ์ในช่องได้เลย แล้วปรับฟอนต์/ขนาด/สีที่นี่ เห็นผลทันที • Tab = ช่องถัดไป • Shift+Tab = ช่องก่อนหน้า • "
+            "Enter หรือคลิกที่อื่น = เสร็จ • Esc = ยกเลิก • กลับมาแก้ทีหลัง: คลิกช่องนั้นอีกครั้ง")}
         v.addStretch(1)
         self.b_del = QPushButton("ลบกล่องนี้"); self.b_del.clicked.connect(self.delete_clicked)
         v.addWidget(self.b_del)
@@ -243,11 +434,16 @@ class TextBoxPanel(QFrame):
         if kind == self.kind:
             return
         self.kind = kind
-        txt = kind == "text"
-        self.title.setText(tr("เพิ่มข้อความ") if txt else tr("กล่องข้อความ"))
-        self.card2.setVisible(not txt)
+        self.title.setText(tr({"text": "เพิ่มข้อความ", "field": "ช่องฟอร์ม"}.get(kind, "กล่องข้อความ")))
+        self.card2.setVisible(kind == "comment")
+        self.auto_box.setVisible(kind == "field"); self.b_all.setVisible(kind == "field")
         self.hint.setText(tr(self._hints[kind]))
-        self.b_del.setText(tr("ทิ้งข้อความนี้") if txt else tr("ลบกล่องนี้"))
+        self.b_del.setText(tr({"text": "ทิ้งข้อความนี้", "field": "ล้างช่องนี้"}.get(kind, "ลบกล่องนี้")))
+
+    def set_auto(self, on: bool):
+        self._loading, was = True, self._loading
+        self.auto_box.setChecked(on)
+        self._loading = was
 
     def set_state(self, sub: str, status: str, can_delete: bool):
         self.sub.setText(sub); self.status.setText(status); self.b_del.setEnabled(can_delete)
