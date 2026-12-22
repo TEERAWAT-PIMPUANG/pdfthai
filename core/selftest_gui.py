@@ -1204,6 +1204,11 @@ def ship_doc(n=1, name="OCEAN STAR LTD", qty="1,250.00") -> pymupdf.Document:
     return d
 
 
+def plain(page) -> str:
+    """ข้อความของหน้า แบบเดียวกันทุกเครื่อง (Arial บน Windows: ช่องว่าง = NBSP, ขีด = U+00AD)."""
+    return page.get_text().replace("\xa0", " ").replace("\xad", "-")
+
+
 def rows(w) -> list[str]:
     return [w.finder.list.item(i).text() for i in range(w.finder.list.count())]
 
@@ -1287,6 +1292,18 @@ def _(b):
     w.cur.dirty = False; w.close_tab(1); b.until(lambda: not any("S C.pdf" in x for x in rows(w)))
     if any("S C.pdf" in x for x in rows(w)):
         bad.append("closed file is still listed")
+    from . import find as F
+    if any(F.match(t, "INV-700") != [(0, 7, "")] for t in ("INV-700", "INV\xad700", "INV\u2013700")):
+        bad.append("hyphen stored as another code is not found")
+    from . import compare as C
+    if "".join(c for c, _r in C._chars([(c, pymupdf.Rect()) for c in "INV\xad7\xa0A"])) != "INV-7 A":
+        bad.append("compare: hyphen stored as another code counts as a difference")
+    w._sel_action("copy", 0, {"rects": [], "text": "INV\xad7\xa0A", "area": None}); got = b.qa.clipboard().text()
+    if got != "INV-7 A":
+        bad.append(f"copied text {got!r}")
+    w.load(b.file(ship_doc(), "S D.pdf")); look(b, w, "INV-700"); r2 = rows(w)[0]; swap(b, w, "INV-700", "INV-2026-01")
+    if not r2.startswith("[พบ 1 แห่ง]") or "INV-2026-01" not in plain(w.doc[0]):
+        bad.append(f"number with hyphens: {r2} {w.finder.info.text()} {rows(w)}")
     return not bad, str(bad or a)
 
 
@@ -1299,7 +1316,7 @@ def _(b):
     TB.add_textbox(p, pymupdf.Rect(60, 400, 300, 430), "Box OCEAN STAR LTD", TB.load_default())
     g = pymupdf.Widget(); g.field_name, g.field_type, g.rect, g.field_value, g.text_fontsize = "f", pymupdf.PDF_WIDGET_TYPE_TEXT, pymupdf.Rect(60, 460, 300, 482), "OCEAN STAR LTD", 11; p.add_widget(g)
     w = b.win(d); was = {t: w.doc[0].search_for(t)[0] for t in ("INVOICE", "Consignee", "Bangkok", "9912504", "USD")}; h0 = len(w.cur.history)
-    s = swap(b, w, "OCEAN STAR LTD", "BLUE MOON CO"); t = [p.get_text() for p in w.doc]; bad = []
+    s = swap(b, w, "OCEAN STAR LTD", "BLUE MOON CO"); t = [plain(p) for p in w.doc]; bad = []
     if s[1:] != ("แทนที่ 7 แห่ง", True) or not w.finder.info.text().startswith("[แทนที่แล้ว 7 แห่ง]"):
         bad.append(f"{s} {w.finder.info.text()}")
     if any("OCEAN" in x for x in t) or [x.count("BLUE MOON CO") for x in t] != [5, 2] or field(w.doc, "f")[0] != "BLUE MOON CO":
@@ -1311,7 +1328,7 @@ def _(b):
     if len(w.cur.history) != h0 + 1:
         bad.append(f"{len(w.cur.history) - h0} undo steps")
     w.undo(); b.pump(60)
-    if [p.get_text().count("OCEAN STAR LTD") for p in w.doc] != [5, 2] or field(w.doc, "f")[0] != "OCEAN STAR LTD":
+    if [plain(p).count("OCEAN STAR LTD") for p in w.doc] != [5, 2] or field(w.doc, "f")[0] != "OCEAN STAR LTD":
         bad.append("undo did not bring everything back")
     return not bad, str(bad or "ok")
 
@@ -1320,16 +1337,16 @@ def _(b):
 def _(b):
     d = ship_doc(1); p = d[0]
     p.draw_rect((60, 300, 110, 316)); p.insert_text((62, 312), "OCEAN", fontname="arial", fontfile=latin_font(), fontsize=10); p.insert_text((400, 300), "OCEAN side", rotate=90)
-    w = b.win(d); s = swap(b, w, "1250", "3400"); t = w.doc[0].get_text(); bad = []
+    w = b.win(d); s = swap(b, w, "1250", "3400"); t = plain(w.doc[0]); bad = []
     if s[1] != "แทนที่ 1 แห่ง" or "Gross 3400 KG" not in t or "1,250.00" not in t or "9912504" not in t:
         bad.append(f"{s} {t!r}")
-    s = swap(b, w, "OCEAN", "OCEAN AND RIVER WITH A VERY LONG NAME"); t = w.doc[0].get_text(); r = rows(w)
+    s = swap(b, w, "OCEAN", "OCEAN AND RIVER WITH A VERY LONG NAME"); t = plain(w.doc[0]); r = rows(w)
     if not any("[แทนที่ไม่ได้: ข้อความเอียง" in x for x in s[0]) or not any("[แทนที่ไม่ได้: คำใหม่ยาวเกินที่ว่าง]" in x for x in r) or "[ข้าม 1 แห่ง]" not in w.finder.info.text():
         bad.append(f"{r} {w.finder.info.text()}")
     if w.finder.do_btn.isEnabled() or not any("[เป็นคำใหม่อยู่แล้ว]" in x for x in r) or "LONG NAME AND" in t.replace("\n", " "):
         bad.append(f"doubled or ticked again {r}")
     s = swap(b, w, "Consignee", "Buyer", {"Consignee": False}); n = len(w.cur.history)
-    if s[2] or "Consignee" not in w.doc[0].get_text():
+    if s[2] or "Consignee" not in plain(w.doc[0]):
         bad.append(f"unticked place was replaced {s}")
     w.doc[0].set_rotation(90); w.cur.dirty = True; w._update_ui(); s = swap(b, w, "Bangkok", "Phuket")
     if s[2] or not any("หน้านี้ถูกหมุน" in x for x in s[0]) or len(w.cur.history) != n:
@@ -1346,10 +1363,10 @@ def _(b):
     if not (w.tessdata and w.tess_exe):
         return False, "no tesseract"
     look(b, w, "OCEAN"); before = rows(w)[0]
-    w.set_mode("edittext"); b.until(lambda: "OCEAN" in w.doc[0].get_text(), 40); b.until(lambda: any(x.startswith("[พบ 1 แห่ง]") for x in rows(w))); mid = rows(w)[0]
+    w.set_mode("edittext"); b.until(lambda: "OCEAN" in plain(w.doc[0]), 40); b.until(lambda: any(x.startswith("[พบ 1 แห่ง]") for x in rows(w))); mid = rows(w)[0]
     line = w.doc[0].search_for("Second")[0]; pic = lambda c: w.doc[0].get_pixmap(clip=c, dpi=72).samples
     keep = pic(line); old = pic(w.doc[0].search_for("OCEAN")[0]); at = w.doc[0].search_for("OCEAN")[0]
-    sh = swap(b, w, "OCEAN", "RIVER"); t = w.doc[0].get_text()
+    sh = swap(b, w, "OCEAN", "RIVER"); t = plain(w.doc[0])
     seen = [sp["text"] for x in w.doc[0].get_text("dict")["blocks"] for ln in x.get("lines", []) for sp in ln["spans"] if "RIVER" in sp["text"] and sp.get("alpha", 255)]
     ok = before.startswith("[ค้นไม่ได้") and mid.startswith("[พบ 1 แห่ง]") and t.count("RIVER") == 1 and "OCEAN" not in t and pic(line) == keep and pic(at) != old and seen
     return ok, f"{before} | {mid} | {sh} {w.finder.info.text()} | {t!r} keep={pic(line) == keep}"
@@ -1365,11 +1382,11 @@ def _(b):
         ed.edit.insertPlainText("X9 ")
     else:
         bad.append("no inline editor")
-    s = swap(b, w, "Alpha", "Omega"); t = w.doc[0].get_text()
+    s = swap(b, w, "Alpha", "Omega"); t = plain(w.doc[0])
     if "X9" not in t or field(w.doc, "f0")[0] != "Omega":
         bad.append(f"typing lost or field not replaced {s} {t!r}")
     w.save(); b.pump(150); s = swap(b, w, "Beta", "Zeta"); swap(b, w, "OCEAN", "RIVER")
-    if field(w.doc, "f1")[0] != "Zeta" or any("OCEAN" in p.get_text() for p in w.doc):
+    if field(w.doc, "f1")[0] != "Zeta" or any("OCEAN" in plain(p) for p in w.doc):
         bad.append(f"after saving {s} {w.finder.info.text()}")
     was, n = texts(w.doc), len(w.cur.history)
     w.search.setText("RIVER"); w.a_replace.trigger(); w.finder.new.setText("LAKE"); b.until(lambda: w.finder.do_btn.isEnabled()); w.finder.do_btn.click(); w.busy.cancel_btn.click()

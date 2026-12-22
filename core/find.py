@@ -26,8 +26,10 @@ MIN_SCALE = 0.7                        # ย่อตัวอักษรเล
 _VOWEL = set("\u0e31\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a")
 _TONE = set("\u0e48\u0e49\u0e4a\u0e4b\u0e4c")
 _MARK = _VOWEL | _TONE | {"\u0e47", "\u0e4d", "\u0e4e", "\u0e33"}
-_SKIP = set("\u200b\u200c\u200d\u2060\ufeff\u00ad")
-_SAME = {**{c: "-" for c in "\u2010\u2011\u2012\u2013\u2212"}, **{c: "'" for c in "\u2018\u2019"}, **{c: '"' for c in "\u201c\u201d"},
+_SKIP = set("\u200b\u200c\u200d\u2060\ufeff")
+# ฟอนต์ Windows ใช้รูปเดียวกันกับหลายรหัส อ่านกลับจึงได้อีกรหัส (Arial: ขีด - อ่านได้เป็น U+00AD)
+_SAME = {"\u2219": "\u00b7", "\u2126": "\u03a9", "\u2206": "\u0394", "\u03bc": "\u00b5", "\u02c9": "\u00af", "\u2215": "/", "\u2044": "/",
+         **{c: "-" for c in "\u00ad\u2010\u2011\u2012\u2013\u2212"}, **{c: "'" for c in "\u2018\u2019"}, **{c: '"' for c in "\u201c\u201d"},
          "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st"}
 _NUM = re.compile(r"(?<![\d])(?<!\d[.,])\d[\d,]*(?:\.\d+)?")
 
