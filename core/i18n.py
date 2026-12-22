@@ -771,6 +771,10 @@ EN: dict[str, str] = {
     "สแกนและส่งออก": "Scan and export", "ลงนามและปกป้อง": "Sign and protect", "แสดง": "Show", "ภาษา": "Language", "ไม่พบเครื่องมือที่ค้นหา": "No matching tool",
     # ---- ไฟล์ล่าสุด / กู้คืน / ล้างข้อมูลแฝง (v0.6.71)
     "เปิดอยู่": "Open now", "เปิดล่าสุด": "Recently opened", "ไฟล์ที่เปิดอยู่ และไฟล์ที่เปิดล่าสุด  (Ctrl+Shift+O)": "Open files and recently opened files  (Ctrl+Shift+O)",
+    "เปิดไฟล์…": "Open file…", "หรือลากไฟล์ PDF มาวางตรงไหนก็ได้": "or drop a PDF anywhere here", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้ (ยังไม่เปิดไฟล์ = รวมเป็นไฟล์ใหม่)": "Add PDF files to the end of this document (no file open = combine into a new file)",
+    "เลือกไฟล์ที่จะรวมเป็นไฟล์เดียว (PDF หรือรูปภาพ)": "Choose files to combine into one (PDF or images)", "[ไม่ได้รวม {} ไฟล์] เปิดไม่ได้หรือรหัสผ่านไม่ถูกต้อง:": "[{} files not included] Could not be opened, or wrong password:",
+    "ข้ามไฟล์ {}: รหัสผ่านไม่ถูกต้อง": "Skipped {}: wrong password", "รวม {} ไฟล์ ได้ {} หน้า": "Combined {} files into {} pages", "รวม {} ไฟล์ ได้ {} หน้า — กด 'บันทึก' เพื่อตั้งชื่อไฟล์": "Combined {} files into {} pages — press 'Save' to name the file",
+    "[ใหม่] รวม {} ไฟล์ เรียงตามชื่อไฟล์ — ยังไม่ได้บันทึก (ลากหน้าในแถบซ้ายเพื่อสลับลำดับ)": "[New] Combined {} files in file-name order — not saved yet (drag pages in the left panel to reorder)",
     "ไฟล์ล่าสุด": "Recent files", "ไฟล์ล่าสุด…": "Recent files…", "เลือกจากไฟล์ที่เพิ่งเปิด": "Choose from files you opened recently", "ล้างรายการ": "Clear list",
     "ลบแค่รายชื่อ ไม่ได้ลบไฟล์": "Clears the names only; no file is deleted", "เปิดไฟล์อื่น…": "Open another file…", "เอาออกจากรายการ": "Remove from list", "เก็บไว้": "Keep",
     "ยังไม่มีไฟล์ที่เคยเปิด": "No files opened yet", "วันนี้ {}": "Today {}", "เมื่อวาน {}": "Yesterday {}",

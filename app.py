@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -2277,8 +2278,9 @@ class MainWindow(QMainWindow):
         self.mode = "pointer"           # เครื่องมือหลัก: ชี้ = เลือกข้อความ/พื้นที่/คอมเมนต์ได้ในตัวเดียว
 
         self.home = DocViewer()            # หน้าว่าง (ตอนไม่มีไฟล์เปิดอยู่)
-        self.recent_panel = start_ui.RecentPanel(); self.home.vbox.addWidget(self.recent_panel, 0, Qt.AlignHCenter)
-        self.recent_panel.opened.connect(self.open_recent); self.recent_panel.browse.connect(self.open_dialog)
+        self.recent_panel = start_ui.RecentPanel(VERSION, [("เปิดไฟล์…", self.open_dialog), ("รวมไฟล์", self.merge_files), ("สร้าง PDF จากรูปภาพ", self.images_to_pdf)])
+        self.home.placeholder.hide(); self.home.vbox.setAlignment(Qt.AlignCenter); self.home.vbox.addWidget(self.recent_panel, 0, Qt.AlignHCenter)
+        self.recent_panel.opened.connect(self.open_recent)
         self._backup_timer = QTimer(self); self._backup_timer.timeout.connect(self._backup_tick); self._backup_timer.start(BACKUP_MS)
         self.home_thumbs = ThumbList()
         self.home_thumbs.files_dropped.connect(lambda files, at: [self.load(f) for f in files])
@@ -2540,7 +2542,7 @@ class MainWindow(QMainWindow):
         self.a_hf = self._act("หัว-ท้ายกระดาษ / เลขหน้า…", self.add_header_footer, None, "#", "หัว-ท้ายกระดาษ, เลขหน้า, เลข Bates")
         self.a_img2pdf = self._act("สร้าง PDF จากรูปภาพ…", self.images_to_pdf, None, "▨")
         self.a_clearform = self._act("ล้างค่าในฟอร์ม", self.clear_form, None, "⌫")
-        self.a_merge = self._act("รวมไฟล์", self.merge_files, None, "⧉", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้")
+        self.a_merge = self._act("รวมไฟล์", self.merge_files, None, "⧉", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้ (ยังไม่เปิดไฟล์ = รวมเป็นไฟล์ใหม่)")
         self.a_compare = self._act("เปรียบเทียบไฟล์…", lambda: self.compare_files(), "Ctrl+Shift+D", "⇆", "เทียบ 2 ไฟล์วางคู่กัน บอกคำ/ตัวเลข/ภาพที่ต่างกันทุกจุด")
         self.a_insert = self._act("แทรกหน้าจากไฟล์…", self.insert_from_file, None, "⤓")
         self.a_extract = self._act("แยกหน้าที่เลือก…", self.extract_pages, None, "⤴")
@@ -2595,7 +2597,7 @@ class MainWindow(QMainWindow):
         self.mode_actions["pointer"].setChecked(True)
 
         self.doc_actions = [self.a_print, self.a_stamp, self.a_security, self.a_clean, self.a_watermark, self.a_hf,
-                            self.a_clearform, self.a_save, self.a_saveas, self.a_close, self.a_merge, self.a_insert,
+                            self.a_clearform, self.a_save, self.a_saveas, self.a_close, self.a_insert,
                             self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
                             self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
                             self.a_props, self.a_folder, self.a_detach, self.a_prev, self.a_next, self.a_zin, self.a_zout, self.a_fit, self.a_history,
@@ -2980,13 +2982,15 @@ class MainWindow(QMainWindow):
         sb = self.statusBar()
         self.state_label = QLabel(""); sb.addWidget(self.state_label, 1)
         self.mode_label = QLabel(""); sb.addWidget(self.mode_label)
-        sb.addPermanentWidget(QLabel("หน้า"))
+        lab = QLabel("หน้า"); sb.addPermanentWidget(lab)
         self.page_spin = QSpinBox(); self.page_spin.setMinimum(1)
         self.page_spin.editingFinished.connect(lambda: self.viewer.goto(self.page_spin.value() - 1))
         sb.addPermanentWidget(self.page_spin)
         self.page_total = QLabel("/ 0"); sb.addPermanentWidget(self.page_total)
         if hasattr(self, "_zoom_pill"):
             sb.addPermanentWidget(self._zoom_pill)
+        self._doc_status = [lab, self.page_spin, self.page_total, self.mode_label] + ([self._zoom_pill] if hasattr(self, "_zoom_pill") else [])
+        sb.setMinimumHeight(sb.sizeHint().height())        # ซ่อนแล้วแถบล่างไม่เตี้ยลง หน้าจอไม่ขยับ
 
     def _zoom_from_box(self, *_):
         t = self.zoom_box.currentText().strip().rstrip("%")
@@ -3041,6 +3045,8 @@ class MainWindow(QMainWindow):
             self.page_spin.setMaximum(self.doc.page_count)
             self.page_total.setText(f"/ {self.doc.page_count}")
             self.zoom_box.setEditText(tr("พอดีจอ") if self.viewer.fit_width else f"{round(self.viewer.zoom * 72 / 96 * 100)}%")
+        for w in self._doc_status:          # ไม่มีไฟล์เปิด: ไม่ค้างเลขหน้า/ซูม/วิธีใช้เครื่องมือของไฟล์ที่ปิดไปแล้ว
+            w.setVisible(has)
         self.mode_label.setText(f"โหมด: {MODES[self.mode]}")
         i = self.tabs.currentIndex()
         if has and i >= 0:
@@ -4560,35 +4566,67 @@ class MainWindow(QMainWindow):
         out.save(f, garbage=4, deflate=True)
         self.log(TAG_OK, f"แยกหน้า {self._fmt(pages)} ไปที่ {f}")
 
+    def _append_files(self, doc, files, at=None) -> int:
+        """ต่อไฟล์ PDF/รูปเข้า doc. คืนจำนวนหน้าที่เพิ่ม. ไฟล์ที่เข้าไม่ได้ต้องบอกบนจอ (เอกสารขาดไปโดยไม่รู้ตัวอันตรายกว่ารวมไม่ได้)."""
+        added, skipped = 0, []
+        for f in files:
+            name = Path(f).name
+            if Path(f).suffix.lower() in pagetools.IMAGE_EXT:
+                src, log = pagetools.images_to_pdf([f], "A4", 14)
+                if not src.page_count:
+                    self.log(TAG_ERR, log[0] if log else f"ข้ามไฟล์ {name}"); skipped.append(name); continue
+            else:
+                res = open_pdf(f); src = res.doc
+                if src is not None and src.needs_pass:
+                    QApplication.setOverrideCursor(Qt.ArrowCursor)
+                    pw, ok = QInputDialog.getText(self, tr("รหัสผ่าน"), f"{name}\n" + tr("ไฟล์นี้มีรหัสผ่าน:"), QLineEdit.Password)
+                    QApplication.restoreOverrideCursor()
+                    if not ok or not src.authenticate(pw):
+                        self.log(TAG_ERR, f"ข้ามไฟล์ {name}: รหัสผ่านไม่ถูกต้อง"); skipped.append(name); continue
+                if src is None or src.page_count == 0:
+                    self.log(TAG_ERR, f"ข้ามไฟล์ {name}: เปิดไม่ได้"); skipped.append(name); continue
+                if res.repaired:
+                    self.log(TAG_WARN, f"{name} เสีย — ซ่อมก่อนรวม")
+            insert_pages(doc, src, start_at=-1 if at is None else at + added)
+            added += src.page_count
+        if skipped:
+            QApplication.setOverrideCursor(Qt.ArrowCursor)
+            QMessageBox.warning(self, APP_NAME, tr(f"[ไม่ได้รวม {len(skipped)} ไฟล์] เปิดไม่ได้หรือรหัสผ่านไม่ถูกต้อง:") + "\n\n" + "\n".join(skipped))
+            QApplication.restoreOverrideCursor()
+        return added
+
     def _merge(self, files, at=None):
         self.viewer.finish_inline()
         self._snapshot()
         fix_tree(self.doc)
-        added = 0
-        for f in files:
-            if Path(f).suffix.lower() in pagetools.IMAGE_EXT:
-                img, log = pagetools.images_to_pdf([f], "A4", 14)
-                if img.page_count:
-                    insert_pages(self.doc, img, start_at=-1 if at is None else at + added)
-                    added += img.page_count
-                else:
-                    self.log(TAG_ERR, log[0] if log else f"ข้ามไฟล์ {Path(f).name}")
-                continue
-            res = open_pdf(f)
-            if res.doc is None or res.doc.page_count == 0:
-                self.log(TAG_ERR, f"ข้ามไฟล์ {Path(f).name}: เปิดไม่ได้"); continue
-            if res.repaired:
-                self.log(TAG_WARN, f"{Path(f).name} เสีย — ซ่อมก่อนรวม")
-            pos = -1 if at is None else at + added
-            insert_pages(self.doc, res.doc, start_at=pos)
-            added += res.doc.page_count
+        added = self._append_files(self.doc, files, at)
         self._changed(f"เพิ่ม {added} หน้าจาก {len(files)} ไฟล์")
 
     def merge_files(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "เลือกไฟล์ที่จะรวมต่อท้าย (PDF หรือรูปภาพ)", "",
+        files, _ = QFileDialog.getOpenFileNames(self, "เลือกไฟล์ที่จะรวมต่อท้าย (PDF หรือรูปภาพ)" if self.doc else "เลือกไฟล์ที่จะรวมเป็นไฟล์เดียว (PDF หรือรูปภาพ)", "",
                                                 f"PDF และรูปภาพ (*.pdf {IMAGE_FILTER.split('(')[1][:-1]})")
         if files:
-            self._merge(files)
+            self._merge(files) if self.doc else self.combine_new(files)
+
+    def combine_new(self, files):
+        """ยังไม่เปิดไฟล์: รวมหลายไฟล์เป็นเอกสารใหม่ (ยังไม่บันทึก) ต้นฉบับไม่ถูกแก้. ลำดับ = ชื่อไฟล์ (2 มาก่อน 10)."""
+        files = sorted(files, key=lambda f: [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"([0-9]+)", Path(f).name.lower()) if x])
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            doc = pymupdf.open(); n = self._append_files(doc, files)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not n:
+            return
+        self._new_tab("ไม่มีชื่อ")
+        self.doc, self.path, self.history, self.security, self.ocr_text = doc, None, [], None, ""
+        self.cur.base_msg = f"รวม {len(files)} ไฟล์ ได้ {n} หน้า"
+        self.viewer.hits = []
+        self.dirty = True
+        self.viewer.set_doc(self.doc); self.thumbs.load(self.doc)
+        self.log(TAG_OK, f"รวม {len(files)} ไฟล์ ได้ {n} หน้า — กด 'บันทึก' เพื่อตั้งชื่อไฟล์")
+        self.state_label.setText(f"[ใหม่] รวม {len(files)} ไฟล์ เรียงตามชื่อไฟล์ — ยังไม่ได้บันทึก (ลากหน้าในแถบซ้ายเพื่อสลับลำดับ)")
+        self._update_ui()
 
     def insert_from_file(self):
         f, _ = QFileDialog.getOpenFileName(self, "แทรกหน้าจากไฟล์", "", "PDF (*.pdf)")
