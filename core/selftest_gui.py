@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -956,6 +957,158 @@ def _(b):
     return all(d.values()), str(d if not all(d.values()) else "all parts")
 
 
+@check("unsaved work: backed up while editing, offered after a crash, removed after save or close")
+def _(b):
+    from . import recovery as R
+    from . import start_ui as U
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+
+    def files():
+        return sorted(p.suffix for p in R.root().rglob("*.pdf")) if R.root().exists() else []
+
+    def edit(w, t):
+        w._snapshot(); w.doc[0].insert_text((72, 300), t); w._changed("t", rebuild=False, pages=[0])
+
+    def settle(st, n):
+        w._backup_tick(); return b.until(lambda: len(files()) == n, 5)
+    bad = []
+    f = b.file(pages_doc(2), "work.pdf"); w = b.win(); w.load(f); st = w.cur
+    w._backup_tick(); b.pump(100)
+    if files():
+        bad.append("backup without any change")
+    edit(w, "UNSAVED1")
+    if not settle(st, 1) or R.orphans():                  # โปรแกรมยังเปิดอยู่ = ไม่ใช่งานค้าง
+        bad.append(f"backup {files()} orphans {len(R.orphans())}")
+    mine, R.STORE = R.STORE, R.Store()                    # มองจากโปรแกรมอีกตัว: งานของตัวที่ยังเปิดอยู่ห้ามเสนอให้กู้/ลบ
+    n = len(R.orphans()); R.STORE = mine
+    if n:
+        bad.append("another running program would take over this backup")
+    w.save()
+    if not b.until(lambda: not files(), 5):
+        bad.append("backup stays after saving")
+    edit(w, "UNSAVED2"); settle(st, 1)
+    # จำลองโปรแกรมล้ม: คัดลอกโฟลเดอร์สำรองออกมาเป็นของโปรเซสที่ตายแล้ว
+    src = R.STORE.dir; dead = src.with_name("dead"); shutil.copytree(src, dead, ignore=shutil.ignore_patterns("lock"))
+    keep, QMessageBox.question = QMessageBox.question, staticmethod(lambda *a, **k: QMessageBox.Discard)
+    try:
+        w.close_tab(0)
+    finally:
+        QMessageBox.question = keep
+    if not b.until(lambda: len(files()) == 1, 5):
+        bad.append(f"backup stays after closing the tab {files()}")
+    asked = []
+
+    def answer(button):
+        d = b.qa.activeModalWidget()
+        if isinstance(d, U.RecoveryDialog):
+            asked.append(d.list.item(0).text()); getattr(d, button).click()
+        elif len(asked) < 9:
+            QTimer.singleShot(50, lambda: answer(button))
+    QTimer.singleShot(50, lambda: answer("later_btn"))
+    if w.offer_recovery() != 0 or len(files()) != 1:
+        bad.append("'later' lost the file")
+    QTimer.singleShot(50, lambda: answer("ok_btn"))
+    n = w.offer_recovery(); st = w.cur
+    if n != 1 or "UNSAVED2" not in w.doc[0].get_text() or not w.dirty or Path(w.path) != Path(f) or dead.exists() or "work.pdf" not in asked[-1]:
+        bad.append(f"restore {n} dirty {w.dirty} {w.path}")
+    if len(files()) != 1:                                  # กู้แล้วแต่ยังไม่บันทึก: ถ้าล้มซ้ำต้องยังกู้ได้
+        bad.append("restored file has no backup of its own")
+    w.save(); b.until(lambda: not files(), 5)
+    if files() or "UNSAVED2" not in pymupdf.open("pdf", Path(f).read_bytes())[0].get_text():
+        bad.append("save after restore")
+    # ไฟล์เดิมถูกโปรแกรมอื่นแก้หลังจากนั้น: ห้ามทับ
+    o = R.Orphan(Path("x.pdf"), {"path": f, "disk": [1, 1], "time": 1})
+    if o.target().name != "work_recovered.pdf":
+        bad.append(f"would overwrite a newer file: {o.target()}")
+    # ไฟล์มีรหัสผ่าน: สำเนาต้องมีรหัสด้วย
+    w.security = {"user_pw": "pw", "owner_pw": "pw", "permissions": -1}; edit(w, "UNSAVED3"); settle(st, 1)
+    p = next(iter(R.root().rglob("*.pdf")), None)
+    if p is None or not pymupdf.open("pdf", p.read_bytes()).needs_pass:
+        bad.append("backup of a protected file is not protected")
+    st.dirty = False; b.until(lambda: not files(), 5)
+    return not bad, str(bad or "all parts")
+
+
+@check("recent files: start page, order, no duplicates, missing file, clear")
+def _(b):
+    from . import recent
+    from PySide6.QtWidgets import QMessageBox
+    recent.clear(); w = b.win(); P = w.recent_panel; bad = []
+    if P.isVisible():
+        bad.append("empty list is shown")
+    fs = [b.file(pages_doc(1), f"recent {k}.pdf") for k in range(3)]
+    for f in (*fs, fs[0]):
+        w.load(f)
+        while w.tabs.count():
+            w.close_tab(0)
+    b.pump(100); names = [Path(r.path).name for r in P.rows]
+    if names != ["recent 0.pdf", "recent 2.pdf", "recent 1.pdf"] or not P.isVisible() or not all(r.name.text() for r in P.rows):
+        bad.append(f"order {names} visible {P.isVisible()}")
+    P.rows[1].click(); b.pump(100)
+    if not w.path or w.path.name != "recent 2.pdf" or P.isVisible():
+        bad.append(f"click opened {w.path}")
+    w._fill_recent(); t = [a.text() for a in w.recent_menu.actions()]
+    if "recent 2.pdf" not in t[0] or len(t) != 5:
+        bad.append(f"menu {t}")
+    os.remove(fs[1]); keep, seen = QMessageBox.exec, []
+    QMessageBox.exec = lambda self: seen.append(self.text())
+    try:
+        w.open_recent(fs[1])
+    finally:
+        QMessageBox.exec = keep
+    if len(seen) != 1 or w.tabs.count() != 1:
+        bad.append("missing file: no message")
+    recent.clear(); P.refresh()
+    if recent.items() or P.rows or not Path(fs[0]).exists():
+        bad.append("clear")
+    return not bad, str(bad or "all parts")
+
+
+@check("remove hidden information: everything gone from the saved bytes, page looks the same, original untouched")
+def _(b):
+    from . import clean as C
+    d = pymupdf.open(); p = d.new_page(); p.insert_font("h", latin_font())
+    p.insert_text((50, 60), "INVOICE 12345", fontname="h", fontsize=14); p.insert_text((50, 90), "hiddenocr", render_mode=3)
+    p.insert_text((50, 120), "COVERED 999", fontname="h"); p.draw_rect((45, 108, 200, 125), color=(0, 0, 0), fill=(0, 0, 0))
+    p.draw_rect((45, 140, 200, 160), fill=(.9, .9, .9)); p.insert_text((50, 155), "on grey", fontname="h")
+    pm = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 60, 40)); pm.set_rect(pm.irect, (200, 90, 10)); j = pm.tobytes("jpg")
+    note = b"Exif\0\0CAMERANAME gps"; p.insert_image((300, 60, 400, 126), stream=j[:2] + b"\xff\xe1" + (len(note) + 2).to_bytes(2, "big") + note + j[2:])
+    a = p.add_freetext_annot((50, 200, 250, 230), "box stays", fontsize=12); a.set_info(title="AUTHORNAME"); a.update()
+    a = p.add_highlight_annot((50, 48, 150, 64)); a.set_info(title="AUTHORNAME", content="REMARK"); a.update()
+    p.add_text_annot((500, 500), "REMARK two"); p.add_file_annot((520, 600), b"x", "COSTFILE.xlsx"); d.embfile_add("COSTFILE2.xlsx", b"y")
+    for uri in ("https://example.com/ok", "file://SERVERNAME/share/x.pdf"):
+        p.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(50, 400, 100, 420), "uri": uri})
+    d.set_metadata({"author": "AUTHORNAME", "title": "TITLENAME"}); d.set_xml_metadata("<x>AUTHORNAME</x>")
+    d.xref_set_key(d.pdf_catalog(), "OpenAction", "<</S/JavaScript/JS(SCRIPTCODE)>>"); d.xref_set_key(p.xref, "PieceInfo", "<</P<</Private(PRIVATEDATA)>>>>")
+    d = pymupdf.open("pdf", d.tobytes()); before = d.tobytes(no_new_id=True); f = C.scan(d); keys = {k for k, v in C.ITEMS.items() if v[1]}; bad = []
+    if set(f.count) != keys | {"ocr"} or not f.covered or "COVERED" not in f.covered[0][1] or "grey" in f.covered[0][1]:
+        bad.append(f"found {f.count} covered {f.covered}")
+    o = C.clean(d, keys); raw = o.tobytes(expand=255)
+    left = [w for w in (b"AUTHORNAME", b"TITLENAME", b"REMARK", b"COSTFILE", b"SERVERNAME", b"SCRIPTCODE", b"PRIVATEDATA", b"CAMERANAME") if w in raw]
+    if left or set(C.scan(o).count) & keys or b"example.com" not in raw:
+        bad.append(f"left {left} {C.scan(o).count}")
+    clip = pymupdf.Rect(0, 0, 480, 480); x, y = (q[0].get_pixmap(clip=clip) for q in (d, o))      # โน้ตกับหมุดไฟล์แนบอยู่นอกกรอบนี้
+    n = sum(abs(s - t) > 40 for s, t in zip(x.samples, y.samples))
+    if n > 60 or "box stays" not in o[0].get_text() or "hiddenocr" not in o[0].get_text():
+        bad.append(f"page changed: {n} px, {o[0].get_text()!r}")
+    o2 = C.clean(d, {"ocr"})
+    if "hiddenocr" in o2[0].get_text() or "INVOICE" not in o2[0].get_text():
+        bad.append("OCR layer")
+    if d.tobytes(no_new_id=True).split(b"/ID")[0] != before.split(b"/ID")[0]:
+        bad.append("original changed")
+    big = pymupdf.open(); q = big.new_page(); sh = q.new_shape()       # ตารางจริงมีเป็นพันกรอบ: เคยใช้เวลาเกิน 100 วินาที
+    for k in range(1500):
+        sh.draw_rect((20 + k % 50 * 11, 20 + k // 50 * 25, 30 + k % 50 * 11, 42 + k // 50 * 25)); sh.finish(fill=(.9, .9, .9), color=None)
+    sh.commit()
+    for k in range(60):
+        q.insert_text((20, 30 + 12 * k), "0123456789 " * 5, fontsize=9)
+    t = time.monotonic(); C.scan(big); t = time.monotonic() - t
+    if t > 4:
+        bad.append(f"slow: {t:.1f}s")
+    return not bad, str(bad or "all parts")
+
+
 def run_all() -> list[tuple[str, bool, str]]:
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
@@ -965,7 +1118,7 @@ def run_all() -> list[tuple[str, bool, str]]:
     from . import chrome
     qa = QApplication.instance() or QApplication([])
     qa.setStyle("Fusion"); chrome.apply_palette(qa)
-    out, keep = [], os.environ.get("APPDATA")
+    out, keep, keep_local = [], os.environ.get("APPDATA"), os.environ.pop("LOCALAPPDATA", None)      # งานค้างของผู้ใช้จริงต้องไม่ถูกแตะ
     main.MainWindow.startup_checked = True
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         os.environ["APPDATA"] = str(Path(td) / "settings")        # ไม่แตะค่าที่ผู้ใช้ตั้งไว้ในเครื่อง
@@ -986,6 +1139,8 @@ def run_all() -> list[tuple[str, bool, str]]:
             left = cb.mimeData(); ok = not left.hasFormat(main.PAGES_MIME) and left.text() == "kept"
             out.append(("closing after copying pages: clipboard is released, plain text stays", ok, f"text {left.text()!r}"))
         finally:
+            if keep_local is not None:
+                os.environ["LOCALAPPDATA"] = keep_local
             if keep is None:
                 os.environ.pop("APPDATA", None)
             else:

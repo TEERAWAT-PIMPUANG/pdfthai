@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import uuid
 from pathlib import Path
 
 import pymupdf
@@ -38,6 +40,7 @@ from core.objects import (delete_object, effective_dpi, fit_rect, image_objects,
                           place_object, render_object, resample_object)
 from core.image_ui import ImagePanel
 from core import i18n
+from core import recent, recovery, start_ui
 from core.i18n import tr
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, search_page
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
@@ -1239,7 +1242,7 @@ class DocViewer(QScrollArea):
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self.placeholder = QLabel("ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)")
         self.placeholder.setStyleSheet(f"color:{chrome.P['sub']}; font-size:18px; padding:80px;")
-        self.vbox.addWidget(self.placeholder)
+        self.placeholder.setAlignment(Qt.AlignCenter); self.vbox.addWidget(self.placeholder, 0, Qt.AlignHCenter)
         self.sel: dict | None = None     # {"page", "idx": ตัวอักษรที่เลือก, "area": กรอบพื้นที่ หรือ None}
         self._ptext: dict = {}
         self._annots: dict = {}
@@ -1990,11 +1993,51 @@ class DocTab:
         self.history: list[dict] = []   # [{"data": ไฟล์ก่อนแก้, "msg": สิ่งที่แก้}] — ใช้เลิกทำ/แผงประวัติ
         self.redo: list[dict] = []      # ขั้นที่ย้อนไปแล้ว (ทำซ้ำได้)
         self.base_msg = "เปิดไฟล์"
-        self.dirty = False
+        self._dirty = False
+        self.rev = 0                    # เพิ่มทุกครั้งที่แก้ (สำรองอัตโนมัติดูว่ามีอะไรใหม่ไหม)
+        self.rec_key, self.rec_saved, self.rec_cost, self.rec_time = uuid.uuid4().hex, None, 0.0, 0.0
+        self.disk: tuple | None = None  # ลายนิ้วมือไฟล์บนดิสก์ตอนเปิด/บันทึกล่าสุด
         self.security: dict | None = None
         self.ocr_text = ""
         self.ocr_worker = None          # OCR อัตโนมัติที่กำลังอ่านหน้าของแท็บนี้
         self.auto_ocr_tried: set = set()   # หน้าที่ลอง OCR อัตโนมัติแล้ว (ไม่ทำซ้ำ)
+
+    @property
+    def dirty(self) -> bool:
+        return self._dirty
+
+    @dirty.setter
+    def dirty(self, on: bool):
+        self._dirty = bool(on)
+        if on:
+            self.rev += 1
+        else:
+            self.drop_backup()          # บันทึกแล้ว/ย้อนกลับแล้ว: ไม่ต้องเก็บสำเนา
+
+    # ---- สำรองงานที่ยังไม่บันทึก (core/recovery.py)
+    def backup(self, force: bool = False):
+        """เก็บสำเนาถ้ามีอะไรใหม่. คืน Future หรือ None (ไม่มีอะไรต้องทำ). เรียกในเธรดหลักเท่านั้น."""
+        ie = self.viewer.inline if self.doc is not None and self.viewer.inline_active() else None
+        typing = ie.text() if isinstance(ie, InlineTextEditor) else ""
+        if typing and typing == ie.original:
+            typing = ""
+        state = (self.rev, typing)
+        if self.doc is None or not (self._dirty or typing) or state == self.rec_saved:
+            return None
+        t = time.monotonic()
+        if not force and t - self.rec_time < 30 * self.rec_cost:      # ไฟล์ใหญ่มาก: เว้นระยะ ไม่ให้หน้าจอหน่วงบ่อย
+            return None
+        kw = dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, **self.security) if self.security else dict(encryption=pymupdf.PDF_ENCRYPT_NONE)
+        data = self.doc.tobytes(**kw)
+        self.rec_saved, self.rec_time, self.rec_cost = state, time.monotonic(), time.monotonic() - t
+        meta = {"name": self.path.name if self.path else tr("ไม่มีชื่อ") + ".pdf", "path": str(self.path) if self.path else None, "disk": self.disk,
+                "time": time.time(), "pages": self.doc.page_count, "typing": "" if self.security else typing, "version": VERSION}
+        return recovery.STORE.save(self.rec_key, data, meta)
+
+    def drop_backup(self):
+        if self.rec_saved is not None:
+            self.rec_saved = None
+            return recovery.STORE.drop(self.rec_key)
 
 
 def _tab_attr(name, default):
@@ -2167,6 +2210,7 @@ def release_clipboard():
         cb.setText(text) if text else cb.clear()
 
 
+BACKUP_MS = 8000       # สำรองงานที่ยังไม่บันทึกทุกกี่มิลลิวินาที (ทำเฉพาะเมื่อมีการแก้ใหม่)
 _COMPARE: list = []   # หน้าต่างเปรียบเทียบที่เปิดอยู่
 _WINDOWS: list = []   # ทุกหน้าต่างหลักในโปรแกรม (ลากแท็บออก = หน้าต่างใหม่ในโปรแกรมเดียวกัน)
 
@@ -2233,6 +2277,9 @@ class MainWindow(QMainWindow):
         self.mode = "pointer"           # เครื่องมือหลัก: ชี้ = เลือกข้อความ/พื้นที่/คอมเมนต์ได้ในตัวเดียว
 
         self.home = DocViewer()            # หน้าว่าง (ตอนไม่มีไฟล์เปิดอยู่)
+        self.recent_panel = start_ui.RecentPanel(); self.home.vbox.addWidget(self.recent_panel, 0, Qt.AlignHCenter)
+        self.recent_panel.opened.connect(self.open_recent); self.recent_panel.browse.connect(self.open_dialog)
+        self._backup_timer = QTimer(self); self._backup_timer.timeout.connect(self._backup_tick); self._backup_timer.start(BACKUP_MS)
         self.home_thumbs = ThumbList()
         self.home_thumbs.files_dropped.connect(lambda files, at: [self.load(f) for f in files])
         self.tabs = QTabWidget()
@@ -2365,6 +2412,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             return False
         st = w.state
+        st.drop_backup()
         self.tabs.removeTab(self.tabs.indexOf(w))
         self.thumb_stack.removeWidget(st.thumbs)
         st.thumbs.deleteLater(); w.deleteLater()
@@ -2439,6 +2487,8 @@ class MainWindow(QMainWindow):
         t = self._new_tab(title or (src.path.name if src.path else "ไม่มีชื่อ"))
         for k in ("doc", "path", "history", "redo", "base_msg", "dirty", "security", "ocr_text", "auto_ocr_tried"):
             setattr(t, k, getattr(src, k))
+        t.disk, t.rec_key, t.rec_saved = src.disk, src.rec_key, src.rec_saved      # สำเนาสำรองย้ายตามไปด้วย
+        src.rec_key, src.rec_saved = uuid.uuid4().hex, None
         src.doc = None; src.history = []; src.redo = []
         t.viewer.set_doc(t.doc)
         t.thumbs.load(t.doc)
@@ -2476,6 +2526,10 @@ class MainWindow(QMainWindow):
         self.a_open = self._act("เปิด", self.open_dialog, "Ctrl+O", S.SP_DialogOpenButton)
         self.a_save = self._act("บันทึก", self.save, "Ctrl+S", S.SP_DialogSaveButton)
         self.a_saveas = self._act("บันทึกเป็น…", self.save_as, "Ctrl+Shift+S")
+        self.a_recent = self._act("ไฟล์ล่าสุด…", lambda: self.show_recent(), "Ctrl+Shift+O", None, "เลือกจากไฟล์ที่เพิ่งเปิด")
+        self.recent_menu = QMenu("ไฟล์ล่าสุด", self); self.recent_menu.aboutToShow.connect(self._fill_recent)
+        self.a_clean = self._act("ล้างข้อมูลแฝงก่อนส่ง…", lambda: self.clean_hidden(), None, None,
+                                 "หาและลบชื่อผู้สร้าง คอมเมนต์ ไฟล์แนบ ฯลฯ แล้วบันทึกเป็นไฟล์ใหม่")
         self.a_close = self._act("ปิดแท็บนี้", self.close_doc, "Ctrl+W")
         self.a_next_tab = self._act("แท็บถัดไป", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % max(self.tabs.count(), 1)), "Ctrl+Tab")
         self.a_prev_tab = self._act("แท็บก่อนหน้า", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() - 1) % max(self.tabs.count(), 1)), "Ctrl+Shift+Tab")
@@ -2540,7 +2594,7 @@ class MainWindow(QMainWindow):
             self.mode_actions[key] = a
         self.mode_actions["pointer"].setChecked(True)
 
-        self.doc_actions = [self.a_print, self.a_stamp, self.a_security, self.a_watermark, self.a_hf,
+        self.doc_actions = [self.a_print, self.a_stamp, self.a_security, self.a_clean, self.a_watermark, self.a_hf,
                             self.a_clearform, self.a_save, self.a_saveas, self.a_close, self.a_merge, self.a_insert,
                             self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
                             self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
@@ -2550,8 +2604,8 @@ class MainWindow(QMainWindow):
     def _build_menus(self):
         mb = self.menuBar()
         m = mb.addMenu("ไฟล์")
-        for a in (self.a_open, self.a_img2pdf, None, self.a_save, self.a_saveas, None, self.a_print, None,
-                  self.a_merge, self.a_compare, None, self.a_security, None,
+        for a in (self.a_open, self.a_recent, self.a_img2pdf, None, self.a_save, self.a_saveas, None, self.a_print, None,
+                  self.a_merge, self.a_compare, None, self.a_security, self.a_clean, None,
                   self.a_txt, self.a_img, None, self.a_props, self.a_folder, self.a_detach, None, self.a_close):
             m.addSeparator() if a is None else m.addAction(a)
         self.a_default_pdf = self._act("ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…", self.set_default_pdf, None, None,
@@ -2756,7 +2810,8 @@ class MainWindow(QMainWindow):
         self.search_info = QLabel(""); self.search_info.setObjectName("docSub")
         tb.addWidget(self.search_info)
         self.a_open.setIcon(chrome.icon("open", 20, tint=True))
-        self._io_acts = [tb.addWidget(flat(self.a_open)), tb.addWidget(flat(self.a_print))]
+        self.open_btn = flat(self.a_open); self.open_btn.setPopupMode(QToolButton.MenuButtonPopup); self.open_btn.setMenu(self.recent_menu)
+        self._io_acts = [tb.addWidget(self.open_btn), tb.addWidget(flat(self.a_print))]
         self.save_btn = QPushButton("บันทึก"); self.save_btn.setObjectName("pill")
         self.save_btn.setToolTip(self.a_save.toolTip()); self.save_btn.clicked.connect(self.a_save.trigger)
         self.a_save.changed.connect(lambda: self.save_btn.setEnabled(self.a_save.isEnabled()))
@@ -2825,7 +2880,7 @@ class MainWindow(QMainWindow):
                         (ma["rect"], "rect"), (ma["ellipse"], "ellipse"), (ma["pen"], "pen"), (ma["redact"], "redact"),
                         (self.a_insert_img, "image"), (self.a_paste, "paste"), (self.a_history, "history"), (self.a_comments, "list"),
                         (self.a_save, "save"), (self.a_saveas, "saveas"), (self.a_merge, "merge"), (self.a_compare, "compare"), (self.a_img2pdf, "img2pdf"),
-                        (self.a_props, "props"), (self.a_folder, "folder"), (self.a_detach, "newwin"), (self.a_close, "close"),
+                        (self.a_recent, "history"), (self.a_clean, "broom"), (self.a_props, "props"), (self.a_folder, "folder"), (self.a_detach, "newwin"), (self.a_close, "close"),
                         (self.a_rot_l, "rotl"), (self.a_rot_r, "rotr"), (self.a_insert, "insert"), (self.a_blank, "blank"), (self.a_extract, "extract"),
                         (self.a_delete, "trash"), (self.a_watermark, "drop"), (self.a_hf, "hf"), (self.a_clearform, "clear"), (self.a_security, "lock"),
                         (self.a_ocr_all, "ocrall"), (self.a_compress, "shrink"), (self.a_repair, "repair"), (self.a_txt, "txt"), (self.a_img, "imgout")):
@@ -2840,10 +2895,10 @@ class MainWindow(QMainWindow):
             [("คอมเมนต์และวาด", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [ma[k] for k in DRAW_MODES] + [self.a_comments])],
             [("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete,
                              self.a_merge, self.a_img2pdf, self.a_watermark, self.a_hf])],
-            [("ไฟล์", [self.a_open, self.a_save, self.a_saveas, self.a_print, self.a_compare, self.a_repair, self.a_props,
+            [("ไฟล์", [self.a_open, self.a_recent, self.a_save, self.a_saveas, self.a_print, self.a_compare, self.a_repair, self.a_props,
                       self.a_folder, self.a_detach, self.a_close])],
             [("สแกนและส่งออก", [self.a_ocr, self.a_ocr_all, self.a_txt, self.a_img, self.a_compress]),
-             ("ลงนามและปกป้อง", [self.a_stamp, self.a_clearform, self.a_security, ma["redact"]])],
+             ("ลงนามและปกป้อง", [self.a_stamp, self.a_clearform, self.a_security, self.a_clean, ma["redact"]])],
         ]
         footer = [
             [("แสดง", [self.dock_thumbs.toggleViewAction(), self.dock_log.toggleViewAction(), self.a_panel, self.a_fold])],
@@ -4029,14 +4084,11 @@ class MainWindow(QMainWindow):
             return
         self._new_tab(Path(path).name)
         self.doc, self.path, self.ocr_text, self.history = res.doc, Path(path), "", []
-        self.cur.base_msg = f"เปิดไฟล์ {Path(path).name}"
+        self.cur.base_msg = f"เปิดไฟล์ {Path(path).name}"; self.cur.disk = recovery.stamp(path)
+        self._remember(path)
         self.security = None
         if res.doc.is_encrypted or getattr(res, "pdf_password", None):
-            pw = getattr(res, "pdf_password", "") or ""
-            perms = res.doc.permissions
-            import secrets
-            self.security = {"user_pw": pw, "owner_pw": pw or secrets.token_hex(16),
-                             "permissions": perms if perms != -1 else -1}
+            self.security = self._security_of(res.doc, getattr(res, "pdf_password", "") or "")
             self.log(TAG_INFO, "ไฟล์นี้มีรหัสผ่าน — ตอนบันทึกจะคงการป้องกันไว้ (เปลี่ยน/ลบได้ที่ 'รหัสผ่าน/สิทธิ์')")
         nfields = sum(len(list(p.widgets() or [])) for p in res.doc)
         if nfields:
@@ -4055,6 +4107,163 @@ class MainWindow(QMainWindow):
         self.viewer.set_doc(self.doc)
         self.thumbs.load(self.doc)
         self._update_ui()
+
+    # ------------------------------------------------------------ ไฟล์ล่าสุด
+    def _remember(self, path):
+        recent.add(path)
+        for w in _live_windows():
+            w.recent_panel.refresh()
+
+    def open_recent(self, path: str):
+        try:
+            ok = Path(path).exists()
+        except OSError:
+            ok = False
+        if ok:
+            self.load(path); return
+        m = QMessageBox(QMessageBox.Warning, APP_NAME, f"[ไม่พบไฟล์] {Path(path).name}\n{recent.folder(path)}\n\n" + tr("ไฟล์ถูกย้าย ลบ เปลี่ยนชื่อ หรือไดรฟ์ยังไม่ได้ต่อ"), parent=self)
+        rm = m.addButton("เอาออกจากรายการ", QMessageBox.AcceptRole); keep = m.addButton("เก็บไว้", QMessageBox.RejectRole)
+        m.setDefaultButton(keep); m.exec()
+        if m.clickedButton() is rm:
+            recent.remove(path)
+            for w in _live_windows():
+                w.recent_panel.refresh()
+
+    def _fill_recent(self, menu=None):
+        start_ui.fill_menu(menu or self.recent_menu, self.open_recent, lambda: [w.recent_panel.refresh() for w in _live_windows()])
+
+    def show_recent(self):
+        b = next((x for x in (self.open_btn, self.all_btn) if x.isVisible()), self)
+        self.recent_menu.popup(b.mapToGlobal(QPoint(0, b.height())))
+
+    # ------------------------------------------------------------ สำรอง / กู้คืนงานที่ยังไม่บันทึก
+    def _backup_tick(self):
+        if QApplication.mouseButtons() != Qt.NoButton:      # กำลังลากอยู่: รอบหน้าค่อยเก็บ
+            return
+        for st in self._states():
+            last = getattr(self, "_backup_job", None)
+            if last is not None and last.done() and last.exception() is not None:
+                if not getattr(self, "_backup_warned", False):
+                    self._backup_warned = True
+                    self.log(TAG_WARN, f"สำรองงานอัตโนมัติไม่สำเร็จ: {last.exception()}")
+                    self.state_label.setText("[เตือน] สำรองงานอัตโนมัติไม่ได้ — กดบันทึกบ่อยๆ ไว้ก่อน")
+                st.rec_saved = None; self._backup_job = None
+            try:
+                self._backup_job = st.backup() or getattr(self, "_backup_job", None)
+            except Exception as e:
+                self.log(TAG_WARN, f"สำรองงานอัตโนมัติไม่สำเร็จ: {e}")
+
+    def offer_recovery(self) -> int:
+        """มีงานค้างจากครั้งก่อน: ถามว่าจะกู้ไหม. คืนจำนวนไฟล์ที่กู้."""
+        items = recovery.orphans()
+        if not items:
+            return 0
+        d = start_ui.RecoveryDialog(self, items)
+        d.exec(); picked = d.picked()
+        if d.choice == "delete":
+            r = QMessageBox.question(self, APP_NAME, f"ลบงานค้าง {len(picked)} ไฟล์ทิ้ง? กู้คืนอีกไม่ได้", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r == QMessageBox.Yes:
+                for o in picked:
+                    o.remove()
+            return 0
+        return sum(self._restore(o) for o in picked) if d.choice == "restore" else 0
+
+    def _restore(self, o) -> bool:
+        try:
+            doc = pymupdf.open("pdf", o.pdf.read_bytes()); pw = ""
+            while doc.needs_pass:
+                pw, ok = QInputDialog.getText(self, tr("รหัสผ่าน"), f"{o.name}\n" + tr("ไฟล์นี้มีรหัสผ่าน:"), QLineEdit.Password)
+                if not ok:
+                    return False                    # สำเนายังอยู่ ถามใหม่ครั้งหน้า
+                if doc.authenticate(pw):
+                    break
+            if not doc.page_count:
+                raise ValueError(tr("เปิดไฟล์ไม่ได้"))
+        except Exception as e:
+            self.log(TAG_ERR, f"กู้คืนไม่สำเร็จ: {o.name}: {e}")
+            QMessageBox.warning(self, APP_NAME, f"กู้คืนไม่สำเร็จ: {o.name}\n{e}"); return False
+        path = o.target()
+        self._new_tab(path.name if path else "ไม่มีชื่อ")
+        self.doc, self.path, self.ocr_text, self.history, self.security = doc, path, "", [], None
+        if doc.is_encrypted or pw:
+            self.security = self._security_of(doc, pw)
+        self.cur.base_msg = f"กู้คืนงานค้าง {o.name}"
+        self.cur.disk = recovery.stamp(path) if path else None
+        self.viewer.hits = []
+        self.dirty = True
+        self.viewer.set_doc(self.doc); self.thumbs.load(self.doc)
+        try:
+            self.cur.backup(force=True).result(60)       # มีสำเนาใหม่แล้วเท่านั้น ถึงลบของเก่า
+            o.remove()
+        except Exception as e:
+            self.log(TAG_WARN, f"สำรองงานอัตโนมัติไม่สำเร็จ: {e}")
+        self.log(TAG_OK, f"กู้คืนแล้ว: {o.name}")
+        self._update_ui()
+        self.state_label.setText(f"[กู้คืนแล้ว ยังไม่บันทึก] {o.name} — ตรวจดูแล้วกดบันทึก")
+        if o.meta.get("typing"):
+            m = QMessageBox(QMessageBox.Information, APP_NAME, tr("ข้อความที่กำลังพิมพ์ค้างอยู่ตอนโปรแกรมปิด ยังไม่ได้ลงในหน้า") + f":\n\n{o.meta['typing'][:600]}", parent=self)
+            cp = m.addButton("คัดลอกข้อความ", QMessageBox.AcceptRole); m.addButton("ปิด", QMessageBox.RejectRole); m.exec()
+            if m.clickedButton() is cp:
+                QApplication.clipboard().setText(o.meta["typing"])
+        return True
+
+    @staticmethod
+    def _security_of(doc, pw: str) -> dict:
+        """ค่าป้องกันเดิมของไฟล์ (ตอนบันทึกจะคงไว้)."""
+        import secrets
+        perms = doc.permissions
+        return {"user_pw": pw, "owner_pw": pw or secrets.token_hex(16), "permissions": perms if perms != -1 else -1}
+
+    # ------------------------------------------------------------ ล้างข้อมูลแฝง
+    def clean_hidden(self):
+        """ลบข้อมูลที่มองไม่เห็นออกจากสำเนา แล้วบันทึกเป็นไฟล์ใหม่ให้ส่งออก."""
+        from core import clean
+        from core.clean_ui import CleanDialog
+        if not self.doc:
+            return
+        self.viewer.finish_inline()
+        st = self.cur; name = st.path.name if st.path else tr("ไม่มีชื่อ") + ".pdf"
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            src = pymupdf.open("pdf", st.doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE)); found = clean.scan(src)
+        except Exception as e:
+            self.log(TAG_ERR, f"ตรวจข้อมูลแฝงไม่สำเร็จ: {e}"); found = None
+        finally:
+            QApplication.restoreOverrideCursor()
+        if found is None:
+            QMessageBox.warning(self, APP_NAME, "ตรวจข้อมูลแฝงไม่สำเร็จ — ดูรายละเอียดในบันทึกการทำงาน"); return
+        dlg = CleanDialog(self, found, name)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        keys = dlg.keys()
+        default = str(st.path.with_name(st.path.stem + "_clean.pdf")) if st.path else "clean.pdf"
+        f, _ = QFileDialog.getSaveFileName(self, "บันทึกไฟล์ที่ล้างแล้ว", default, "PDF (*.pdf)")
+        if not f:
+            return
+        if any(s.path and os.path.normcase(os.path.abspath(s.path)) == os.path.normcase(os.path.abspath(f)) for m in _live_windows() for s in m._states()):
+            QMessageBox.warning(self, APP_NAME, "ไฟล์นี้เปิดอยู่ในโปรแกรม — ตั้งชื่อใหม่ เพื่อไม่ให้ทับต้นฉบับ"); return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            out = clean.clean(src, keys)
+            left = [k for k in clean.scan(out).count if k in keys]       # ตรวจซ้ำจากไฟล์ที่ล้างแล้วจริง
+            kw = dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security) if st.security else {}
+            tmp = f + ".tmp"; out.save(tmp, garbage=1, deflate=True, **kw); os.replace(tmp, f)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            self.log(TAG_ERR, f"ล้างข้อมูลแฝงไม่สำเร็จ: {e}")
+            QMessageBox.critical(self, APP_NAME, f"ล้างข้อมูลแฝงไม่สำเร็จ:\n{e}"); return
+        QApplication.restoreOverrideCursor()
+        done = ", ".join(tr(clean.ITEMS[k][0]) for k in clean.ITEMS if k in keys and k not in left)
+        warn = [tr("[เตือน] ยังเหลือ") + ": " + ", ".join(tr(clean.ITEMS[k][0]) for k in left)] if left else []
+        if found.covered:
+            warn.append(tr("[เตือน] ข้อความใต้กรอบทึบยังอยู่ ผู้รับคัดลอกได้"))
+        self.log(TAG_WARN if warn else TAG_OK, f"ล้างข้อมูลแฝงแล้ว: {f} ({done})")
+        self.state_label.setText(f"[ล้างแล้ว] {Path(f).name}")
+        m = QMessageBox(QMessageBox.Warning if warn else QMessageBox.Information, APP_NAME, "\n\n".join([
+            (tr("[ล้างแล้ว แต่ยังมีเรื่องต้องดู]") if warn else tr("[ล้างแล้ว ตรวจซ้ำแล้วไม่พบ]")) + f" {Path(f).name}", tr("ลบแล้ว") + ": " + done, *warn]), parent=self)
+        m.addButton("ปิด", QMessageBox.RejectRole); fo = m.addButton("เปิดโฟลเดอร์", QMessageBox.ActionRole); m.exec()
+        if m.clickedButton() is fo:
+            self.open_folder(Path(f))
 
     def close_doc(self):
         if self.tabs.count():
@@ -4099,6 +4308,7 @@ class MainWindow(QMainWindow):
 
     def _saved(self, f):
         self.dirty = False
+        self.cur.disk = recovery.stamp(f); self._remember(f)
         self.log(TAG_OK, f"บันทึกแล้ว: {f} ({os.path.getsize(f) / 1024:,.0f} KB)")
         self.state_label.setText(f"[บันทึกแล้ว] {Path(f).name}")
         self._update_ui()
@@ -4132,6 +4342,9 @@ class MainWindow(QMainWindow):
             self.viewer.finish_inline()
         if not self._confirm_all():
             e.ignore(); self._restart = False; return
+        for st in self._states():      # ถามบันทึกครบแล้ว: สำเนาสำรองหมดหน้าที่
+            st.drop_backup(); st.rec_saved = None
+        self._backup_timer.stop()
         others = _live_windows(exclude=self)
         restart = getattr(self, "_restart", False)
         files_all = []
@@ -5829,7 +6042,7 @@ class MainWindow(QMainWindow):
                 continue
             try:
                 self._write(str(st.path), st)
-                st.dirty = False; ok += 1
+                st.dirty = False; st.disk = recovery.stamp(st.path); ok += 1
                 self.log(TAG_OK, f"บันทึกแล้ว: {st.path} ({os.path.getsize(st.path) / 1024:,.0f} KB)")
                 self.tabs.setTabText(self.tabs.indexOf(st.viewer), st.path.name)
             except Exception as e:
@@ -5964,6 +6177,10 @@ def main():
             w.log(TAG_INFO, "ย้ายโฟลเดอร์โปรแกรมแล้ว — อัปเดตการเปิดไฟล์ PDF ให้ชี้ที่ใหม่")
     except Exception:
         pass
+    try:
+        w.offer_recovery()
+    except Exception as e:              # กู้ไม่ได้ ต้องไม่ทำให้เปิดโปรแกรมไม่ได้
+        w.log(TAG_ERR, f"กู้คืนไม่สำเร็จ: {e}")
     for a in files:
         w.load(a)
     code = app.exec()
