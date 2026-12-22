@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pymupdf
 
+from .pagetree import insert_pages
 from .paths import app_dir
 from .thaitext import html_escape, insert_text_box
 
@@ -156,7 +157,7 @@ def images_to_pdf(files: list[str], page_size: str = "image", margin: float = 0)
             pdf = pymupdf.open("pdf", img.convert_to_pdf(from_page=k, to_page=k))
             r = pdf[0].rect
             if page_size == "image":
-                out.insert_pdf(pdf)
+                insert_pages(out, pdf)
             else:
                 pw, ph = PAGE_SIZES[page_size]
                 if r.width > r.height:

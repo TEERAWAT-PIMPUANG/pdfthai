@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pymupdf
 
+from .pagetree import insert_pages
 from .textedit import Paragraph, _erase, lines_on_page
 
 
@@ -35,7 +36,7 @@ def _move_vector(doc, page, para: Paragraph, dx: float, dy: float) -> str:
     box = pymupdf.Rect(para.bbox) + (-1.5, -1.5, 1.5, 1.5)
     # สำเนาหน้าที่เหลือแต่ตัวอักษรของกลุ่มนี้ (ลบข้อความอื่น/รูป/เส้นที่ยื่นออกนอกกรอบ)
     tmp = pymupdf.open()
-    tmp.insert_pdf(doc, from_page=para.page_no, to_page=para.page_no, annots=False, widgets=False)
+    insert_pages(tmp, doc, from_page=para.page_no, to_page=para.page_no, annots=False, widgets=False)
     tp = tmp[0]
     for ln in lines_on_page(tp):
         if not any(_same(ln, m) for m in para.lines):

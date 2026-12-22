@@ -100,6 +100,8 @@ EN: dict[str, str] = {
     "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
         "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
     "เพิ่มข้อความไม่สำเร็จ: {}": "Could not add text: {}", "ไม่ได้เพิ่มข้อความ (ว่าง)": "No text added (empty)",
+    "[แก้ข้อความบนหน้า] ข้อความนี้พิมพ์ทับไว้ ไม่ได้อยู่ในช่อง '{}' — แก้ได้เลย, คลิกที่อื่น = ตกลง (ลบข้อความนี้ออกแล้วจึงกรอกลงช่องได้)":
+        "[Editing page text] This text was typed on the page, not in field '{}' — just edit it, click elsewhere = OK (delete it to fill in the field itself)",
     # v0.6.59: หนา/เอียง/ขีดเส้นใต้ + ลบคอมเมนต์หลายรายการ
     "ตัวเอียง": "Italic", "ไม่มี": "None", "1 เส้น": "1 line", "2 เส้น": "2 lines",
     "{} (ตัวหนา)": "{} (bold)", "{} (ตัวเอียง)": "{} (italic)", "{} (ตัวหนา เอียง)": "{} (bold italic)", "{} (ตัวปกติ)": "{} (regular)",

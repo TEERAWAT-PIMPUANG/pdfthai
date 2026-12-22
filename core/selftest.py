@@ -79,6 +79,52 @@ def _delete_pages_gui() -> tuple[bool, str]:
     return all(g[2:] == (3, 2, ["base1", "base2"], []) for g in got), str(got)
 
 
+def _text_over_field_gui() -> tuple[bool, str]:
+    """ข้อความพิมพ์ทับช่องฟอร์มที่ว่าง: คลิก = แก้ข้อความนั้น (ไม่ใช่ช่องเปล่ามาบัง); รายชื่อช่องในไฟล์ว่าง: คัดลอกหน้าแล้วช่องไม่หาย."""
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    main = sys.modules["__main__"]
+    if not hasattr(main, "MainWindow"):
+        return True, "skipped (not run from app.py)"
+    qa = QApplication.instance() or QApplication([])
+    d = pymupdf.open(); p = d.new_page()
+    for k in range(2):
+        w = pymupdf.Widget(); w.field_name, w.field_type = f"f{k}", pymupdf.PDF_WIDGET_TYPE_TEXT
+        w.rect = pymupdf.Rect(100, 100 + 60 * k, 300, 122 + 60 * k); p.add_widget(w)
+    p.insert_text((106, 116), "1 2345 67890", fontsize=12); p.insert_text((90, 176), "....................", fontsize=12)
+    x = d.get_new_xref(); d.update_object(x, "<</Fields[]/DA(/Helv 0 Tf 0 g)>>")      # แบบ Acrobat: /AcroForm เป็นวัตถุแยก
+    d.xref_set_key(d.pdf_catalog(), "AcroForm", f"{x} 0 R")
+    got = []
+    with tempfile.TemporaryDirectory() as td:
+        f = Path(td) / "over.pdf"; f.write_bytes(d.tobytes())
+        main.MainWindow.startup_checked = True
+        w = main.MainWindow(); w.resize(1200, 760); w.show(); w.load(str(f)); w.set_mode("edittext")
+        for k in range(2):
+            end = time.monotonic() + 0.3
+            while time.monotonic() < end:
+                qa.processEvents(); time.sleep(0.005)
+            pw = w.viewer.pages[0]
+            QTest.mouseClick(pw, Qt.LeftButton, pos=pw.disp_rect(pymupdf.Rect(100, 100 + 60 * k, 300, 122 + 60 * k)).center().toPoint())
+            ed = w.viewer.inline
+            got.append((type(ed).__name__, ed.text() if ed else None))
+            if ed:
+                ed.cancel()
+        from .pagetree import insert_pages
+        for _ in range(2):          # คัดลอกซ้ำ: ต้นทางต้องไม่เสีย
+            c = pymupdf.open(); insert_pages(c, w.doc)
+            got.append(len(list(c[0].widgets())))
+        got.append(w.doc.xref_get_key(x, "Fields")[1].count(" R"))
+        for st in w._states():
+            st.dirty = False
+        w.close()
+    return got == [("InlineTextEditor", "1 2345 67890"), ("FieldEditor", ""), 2, 2, 2], str(got)
+
+
 def run() -> int:
     out = app_dir() / "selftest.txt"
     lines, fails = [], 0
@@ -609,6 +655,8 @@ def run() -> int:
         fails += not aok
         lines.append(f"[{'PASS' if aok else 'FAIL'}] add text to page: {ast.font_name}, USD at {[round(u_, 1) for u_ in aus]} pt, "
                      f"one box={len(aone) == 1}, delete box ok={aok}" + ("" if aok else adiag))
+        ok, diag = _text_over_field_gui()
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] click text typed over an empty form field: {diag}")
         ok, diag = _delete_pages_gui()
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] drop a PDF on the page list, then delete it (key / mouse): {diag}")
     except Exception as e:

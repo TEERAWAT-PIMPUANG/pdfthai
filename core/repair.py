@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import pikepdf
 import pymupdf
 
-from .pagetree import fix_tree
+from .pagetree import fix_fields, fix_tree
 
 
 @dataclass
@@ -64,6 +64,7 @@ def open_pdf(path: str) -> OpenResult:
             res.pages = doc.page_count
             res.repaired = bool(doc.is_repaired)
             try:
+                fix_fields(doc)        # ช่องฟอร์มไม่อยู่ในรายชื่อของไฟล์: ใส่คืน
                 fix_tree(doc)          # ผังหน้าผิด (ไฟล์จากโปรแกรมรวม PDF): ไม่งั้นลบ/แทรกหน้าแล้วจำนวนหน้าไม่ตรง
             except Exception as e:
                 res.log.append(f"page tree: {e}")
