@@ -440,7 +440,8 @@ class InlineTextEditor(QObject):
         self.timer.start(10)
 
     def text(self) -> str:
-        return self.edit.toPlainText()
+        t = self.edit.toPlainText()          # Qt คืนช่องว่าง NBSP เป็นช่องว่างธรรมดา (ฟอนต์ Windows ใช้ NBSP) -> ไม่ได้แก้ = คืนของเดิม
+        return self.original if t == self.original.replace("\u00a0", " ") else t
 
     def _preview(self):
         if self.closed:
