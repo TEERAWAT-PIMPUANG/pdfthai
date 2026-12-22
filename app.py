@@ -44,7 +44,7 @@ from core.image_ui import ImagePanel
 from core import i18n
 from core import recent, recovery, start_ui
 from core.i18n import tr
-from core.thaitext import FLAGS_TEXT, FLAGS_WORDS
+from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
@@ -4774,7 +4774,7 @@ class MainWindow(QMainWindow):
         if mode in TEXT_MARK_MODES and isinstance(rect, dict):   # ลากเลือกข้อความด้วยเครื่องมือไฮไลต์/ขีดฆ่า/คอมเมนต์
             return self._sel_action(mode, index, rect)
         if mode == "paracopy":
-            QApplication.clipboard().setText(rect[0].text)
+            QApplication.clipboard().setText(clip_text(rect[0].text))
             return self.log(TAG_OK, f"คัดลอกข้อความแล้ว ({len(rect[0].text)} ตัวอักษร)")
         if mode in ("objocr", "pageocr"):
             objs = [rect[0]] if mode == "objocr" else list(self.viewer.objs_on(index))
@@ -4874,7 +4874,7 @@ class MainWindow(QMainWindow):
         if kind == "copy":
             if not text:
                 return self._sel_action("copyimg", index, p)
-            QApplication.clipboard().setText(text)
+            QApplication.clipboard().setText(clip_text(text))
             self.state_label.setText(f"[คัดลอกแล้ว] {len(text)} ตัวอักษร — วางที่อื่นได้ด้วย Ctrl+V")
             return self.log(TAG_OK, f"คัดลอกข้อความ {len(text)} ตัวอักษร: '{short}'")
         if kind == "copyimg":

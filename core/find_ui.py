@@ -177,6 +177,7 @@ class FindPanel(QWidget):
             self.edit.setText(q)
         self.files = [FileHits(w, st) for w in sorted(self.windows(), key=lambda w: w is not self.win) for st in w._states()
                       if st.doc is not None and (others or st is self.win.cur)]
+        self.files.sort(key=lambda f: f.st is not self.win.cur)          # ไฟล์ที่ดูอยู่ขึ้นก่อน (ช่องติ๊กแทนที่อยู่ที่นี่)
         self.sig = self._sig()
         mine = self.file(self.win.cur)
         if mine is not None and now:

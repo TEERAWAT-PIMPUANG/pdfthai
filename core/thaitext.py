@@ -39,6 +39,11 @@ def normalize_thai(s: str) -> str:
     return _SWAPPED.sub(r"\2\1", s)
 
 
+def clip_text(s: str) -> str:
+    """ข้อความสำหรับคลิปบอร์ด: ฟอนต์ Windows อ่านขีดกลับเป็น U+00AD และช่องว่างเป็น NBSP วางใน Excel แล้วค้น/เทียบไม่ตรง."""
+    return s.replace("\u00ad", "-").replace("\u00a0", " ")
+
+
 def search_page(page: pymupdf.Page, query: str) -> list:
     """ค้นหาแบบรองรับสระอำที่ถูกแยกเป็น ํ+า."""
     hits = page.search_for(query, flags=FLAGS_SEARCH)
