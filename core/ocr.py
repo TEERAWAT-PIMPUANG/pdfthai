@@ -13,6 +13,9 @@ import re
 import subprocess
 import tempfile
 import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -42,25 +45,30 @@ _running = threading.local()
 class OcrJob:
     """ให้หยุด Tesseract ที่กำลังอ่านอยู่ในเธรดนั้นได้ทันที (กดยกเลิก / ปิดโปรแกรม) ไม่ต้องรอจบหน้า."""
     def __init__(self):
-        self.proc, self.stopped = None, False
+        self.procs, self.stopped = set(), False
 
     def begin(self):          # เรียกในเธรดที่จะอ่าน
         _running.job = self
 
     def stop(self):
         self.stopped = True
-        p = self.proc
-        if p is not None and p.poll() is None:
-            p.kill()
+        for p in list(self.procs):
+            if p.poll() is None:
+                p.kill()
 
 
-def _run_tesseract_tsv(pix, exe, tessdata, language, workdir, page_mode: bool = True) -> list[dict]:
-    """คืนรายการคำ: text, conf, bbox (พิกัดพิกเซล), key บรรทัด."""
+def _run_tesseract_tsv(pix, exe, tessdata, language, workdir, page_mode: bool = True, threads: int = 0) -> list[dict]:
+    """คืนรายการคำ: text, conf, bbox (พิกัดพิกเซล), key บรรทัด. pix = Pixmap หรือ bytes ของ PNG.
+    threads > 0 = รันหลายตัวพร้อมกัน: จำกัดคอร์ต่อตัว (ไม่งั้นแย่งกันจนช้าลงหลายเท่า) และลดความสำคัญ เครื่องไม่หน่วง."""
     img = Path(workdir) / "p.png"
     base = Path(workdir) / "out"
-    pix.save(str(img))
+    img.write_bytes(pix) if isinstance(pix, bytes) else pix.save(str(img))
     env = dict(os.environ, TESSDATA_PREFIX=tessdata)
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    if threads:
+        env["OMP_THREAD_LIMIT"] = str(threads)
+        if os.name == "nt":
+            flags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
     # psm 4 (คอลัมน์เดียว ขนาดอักษรต่างกันได้) + Sauvola (ปรับเกณฑ์ขาวดำทีละบริเวณ): วัดกับชุดทดสอบไทย
     # ข้อผิดพลาดลดจาก 5.4% -> 3.3% และไม่ทำให้ฟอร์ม 2 คอลัมน์แย่ลง (psm 6 พังกับฟอร์ม)
     # รูปเล็กที่ตัดมาทีละรูป (scan2text) ใช้ค่าเดิม: ค่าใหม่อ่าน 'W/H' ในรูปเล็กผิด
@@ -72,10 +80,12 @@ def _run_tesseract_tsv(pix, exe, tessdata, language, workdir, page_mode: bool = 
          *(["--psm", "4", "-c", "thresholding_method=2"] if page_mode else ["--psm", "3"]), "tsv"])
     with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags) as p:
         if job is not None:
-            job.proc = p
+            job.procs.add(p)
             if job.stopped:
                 p.kill()
         so, se = p.communicate()
+        if job is not None:
+            job.procs.discard(p)
     if p.returncode:
         raise subprocess.CalledProcessError(p.returncode, args, so, se)
     words = []
@@ -274,6 +284,10 @@ def ocr_image_lines(pix: pymupdf.Pixmap, rect: pymupdf.Rect, tessdata: str, exe:
     """OCR รูปเดียวในหน้าผสม -> บรรทัดในพิกัดของหน้า (พิกเซลที่ dpi) เหมือน ocr_png_lines. ไม่แตะเอกสาร — ใช้ในเธรดแยกได้."""
     with tempfile.TemporaryDirectory() as tmp:
         words = _run_tesseract_tsv(pix, exe, tessdata, language, tmp)
+    return _image_lines(words, rect, min_conf, dpi)
+
+
+def _image_lines(words: list[dict], rect: pymupdf.Rect, min_conf: float, dpi: int) -> list[dict]:
     if not readable_image(words):
         return []
     dx, dy = rect.x0 * dpi / 72, rect.y0 * dpi / 72
@@ -334,6 +348,134 @@ def _ocr_page_builtin(pix, tessdata, language) -> tuple[bytes, str]:
     return data, pymupdf.open("pdf", data)[0].get_text("text")
 
 
+@dataclass
+class PageRead:
+    """ผลอ่าน 1 หน้า (ยังไม่วางลงเอกสาร)."""
+    page: int
+    kind: str                 # "scan" ทั้งหน้า / "images" เฉพาะรูปในหน้าที่มีข้อความ / "skip" ไม่ต้องอ่าน / "error"
+    lines: list = field(default_factory=list)
+    error: str = ""
+
+
+def ocr_workers(tasks: int) -> tuple[int, int]:
+    """(จำนวน Tesseract ที่รันพร้อมกัน, คอร์ต่อตัว). ตัวหนึ่งใช้แรม ~300 MB จึงจำกัดไว้ 4 ตัว."""
+    cpu = os.cpu_count() or 2
+    n = max(1, min(4, cpu, tasks))
+    return n, max(1, cpu // n)
+
+
+def read_pages(docs: list, tessdata: str, exe: str, language: str = "tha+eng", dpi: int = 300, force: bool = False,
+               min_conf: float = 30.0, progress: Callable[[int, int, int, float], bool] | None = None,
+               job: OcrJob | None = None) -> list[list[PageRead]]:
+    """OCR ทุกหน้าของหลายเอกสาร (อ่านพร้อมกันหลายหน้า ข้ามไฟล์ได้). ไม่แก้เอกสาร — นำผลไปวางด้วย apply_reads.
+    progress(หน้าที่เสร็จ, ทั้งหมด, เอกสารที่กำลังอ่าน, สัดส่วนงานที่เสร็จ 0-1) คืน False = ยกเลิก.
+    ยกเลิก = คืนผลเท่าที่อ่านเสร็จ (เอกสารที่ยังไม่ครบ จะมีรายการน้อยกว่าจำนวนหน้า).
+    MuPDF ใช้ข้ามเธรดไม่ได้: เรนเดอร์ในเธรดที่เรียกเท่านั้น เธรดย่อยรันแต่ Tesseract."""
+    from .objects import render_object
+    job = job or OcrJob()
+    out: list[list[PageRead]] = [[] for _ in docs]
+    need = [(d, p, force or page_needs_ocr(docs[d][p])) for d in range(len(docs)) for p in range(docs[d].page_count)]
+    weight = [1.0 if n else 0.08 for _, _, n in need]      # หน้าที่มีข้อความแล้วใช้เวลาน้อยมาก
+    total, all_w, done_w = len(need), sum(weight) or 1.0, 0.0
+    workers, threads = ocr_workers(sum(n for *_, n in need) or 1)
+
+    def read(png):
+        job.begin()
+        with tempfile.TemporaryDirectory() as tmp:
+            return _run_tesseract_tsv(png, exe, tessdata, language, tmp, threads=threads if workers > 1 else 0)
+
+    def prepare(d, p, scan):
+        page = docs[d][p]
+        if scan:
+            pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+            pix.set_dpi(dpi, dpi)
+            return [] if pix.is_unicolor else [(None, pool.submit(read, pix.tobytes("png")))]
+        jobs = []
+        for ob in image_ocr_targets(page):
+            pix = render_object(page, ob, dpi, alpha=False); pix.set_origin(0, 0)
+            if not pix.is_unicolor:
+                jobs.append((pymupdf.Rect(ob.rect), pool.submit(read, pix.tobytes("png"))))
+        return jobs
+
+    def finish(k, jobs, err):
+        d, p, scan = need[k]
+        if not err:
+            try:
+                lines = []
+                for rect, fut in jobs:
+                    words = fut.result()
+                    lines += _group_lines(words, min_conf) if rect is None else _image_lines(words, rect, min_conf, dpi)
+                if not scan:
+                    lines = lines_clear_of_text(docs[d][p], lines, dpi)
+                return PageRead(p, "scan" if scan else "images" if lines else "skip", lines)
+            except Exception as e:
+                err = str(e)
+        return PageRead(p, "error", [], err)
+
+    waiting: deque = deque()
+    with ThreadPoolExecutor(workers) as pool:
+        def settle() -> bool:
+            """เก็บผลหน้าถัดไปตามลำดับ. False = ถูกยกเลิก."""
+            nonlocal done_w
+            k, jobs, err = waiting.popleft()
+            r = finish(k, jobs, err)
+            if job.stopped:
+                return False
+            out[need[k][0]].append(r)
+            done_w += weight[k]
+            nxt = need[min(k + 1, total - 1)][0]
+            return not progress or progress(k + 1, total, nxt, done_w / all_w) is not False
+        go = not progress or progress(0, total, 0, 0.0) is not False
+        for k, (d, p, scan) in enumerate(need):
+            if not go or job.stopped:
+                break
+            try:
+                waiting.append((k, prepare(d, p, scan), ""))
+            except Exception as e:
+                waiting.append((k, [], str(e) or "อ่านหน้าไม่ได้"))
+            # หน้าที่ไม่ต้องรอเก็บผลเลย; ที่เหลือค้างไว้ไม่เกินจำนวนที่รันพร้อมกัน + 1 (ไม่กินแรม)
+            while go and waiting and (len(waiting) > workers or all(f.done() for _, f in waiting[0][1])):
+                go = settle()
+        while go and waiting:
+            go = settle()
+        if not go:
+            job.stop()
+            pool.shutdown(wait=True, cancel_futures=True)
+    return out
+
+
+def apply_reads(doc: pymupdf.Document, reads: list[PageRead], dpi: int = 300) -> list[int]:
+    """วางผลจาก read_pages เป็นข้อความล่องหนลงเอกสารเดิม (บุ๊กมาร์ก ฟอร์ม ลิงก์ อยู่ครบ). คืนหน้าที่เปลี่ยน."""
+    changed = []
+    for r in reads:
+        if not r.lines:
+            continue
+        page = doc[r.page]
+        if page.rotation:            # สแกนที่หมุนไว้: ทำให้เป็น 0° (หน้าตาเดิม) พิกัดข้อความจึงตรงกับภาพ
+            page.remove_rotation()
+            page = doc[r.page]
+        _add_invisible_text(page, r.lines, 72 / dpi)
+        changed.append(r.page)
+    return changed
+
+
+def reads_text(doc: pymupdf.Document, reads: list[PageRead]) -> str:
+    """ข้อความทั้งเอกสารหลัง OCR (ก่อนเรียก apply_reads) — ใช้ตอนส่งออกเป็น .txt."""
+    texts = []
+    for r in reads:
+        rows, prev = [], None
+        for ln in r.lines:
+            if prev is not None and ln["block"] != prev and r.kind == "scan":
+                rows.append("")
+            rows.append(ln["text"]); prev = ln["block"]
+        own = doc[r.page].get_text("text") if r.kind != "scan" else ""
+        texts.append("\n".join(t for t in (own, "\n".join(rows)) if t))
+    return PAGE_SEP.join(texts)
+
+
+PAGE_SEP = "\n\n" + "=" * 20 + " หน้าถัดไป " + "=" * 20 + "\n\n"
+
+
 def ocr_document(
     doc: pymupdf.Document,
     tessdata: str,
@@ -345,63 +487,55 @@ def ocr_document(
     progress: Callable[[int, int, str], bool] | None = None,
 ) -> tuple[pymupdf.Document, str, list[str]]:
     """คืนค่า (เอกสารใหม่ที่ค้นหาได้, ข้อความทั้งหมด, log). progress คืน False เพื่อยกเลิก."""
-    out = pymupdf.open()
-    texts: list[str] = []
-    log: list[str] = [f"เครื่องยนต์ OCR: {'tesseract (portable)' if exe else 'ฝังใน MuPDF (สำรอง)'}"]
-    total = doc.page_count
-    with tempfile.TemporaryDirectory() as tmp:
-        for i, page in enumerate(doc):
-            if progress and progress(i, total, f"หน้า {i + 1}/{total}") is False:
-                log.append("ยกเลิกโดยผู้ใช้")
-                break
-            if not force and not page_needs_ocr(page):
-                out.insert_pdf(doc, from_page=i, to_page=i)
-                texts.append(page.get_text("text"))
-                got = []
-                if exe:      # หน้าผสม: อ่านเฉพาะรูปที่มีตัวหนังสือ (หัวจดหมาย ฯลฯ)
-                    from .objects import render_object
-                    try:
-                        for ob in image_ocr_targets(page):
-                            pix = render_object(page, ob, dpi, alpha=False); pix.set_origin(0, 0)
-                            if not pix.is_unicolor:
-                                got += ocr_image_lines(pix, ob.rect, tessdata, exe, language, min_conf, dpi)
-                        got = lines_clear_of_text(page, got, dpi)
-                        _add_invisible_text(out[-1], got, 72 / dpi)
-                    except Exception as e:
-                        got = []
-                        log.append(f"หน้า {i + 1}: อ่านรูปในหน้าไม่สำเร็จ ({e})")
-                if got:
-                    texts[-1] += "\n" + "\n".join(ln["text"] for ln in got)
-                    log.append(f"หน้า {i + 1}: มีข้อความอยู่แล้ว — อ่านเพิ่มจากรูป {len(got)} บรรทัด")
-                else:
-                    log.append(f"หน้า {i + 1}: มีข้อความอยู่แล้ว — ข้าม")
-                continue
-            pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
-            pix.set_dpi(dpi, dpi)
-            try:
-                if exe:
-                    words = _run_tesseract_tsv(pix, exe, tessdata, language, tmp)
-                    lines = _group_lines(words, min_conf)
-                    out.insert_pdf(doc, from_page=i, to_page=i)  # คงหน้าเดิม (คุณภาพเดิม)
-                    _add_invisible_text(out[-1], lines, 72 / dpi)
-                    page_text, prev = [], None
-                    for ln in lines:
-                        if prev is not None and ln["block"] != prev:
-                            page_text.append("")
-                        page_text.append(ln["text"]); prev = ln["block"]
-                    raw = "\n".join(page_text)
-                else:
-                    data, raw = _ocr_page_builtin(pix, tessdata, language)
-                    out.insert_pdf(pymupdf.open("pdf", data))
-                    raw = clean_thai(raw)
-            except Exception as e:
-                out.insert_pdf(doc, from_page=i, to_page=i)
-                texts.append("")
-                log.append(f"หน้า {i + 1}: OCR ล้มเหลว ({e}) — คงหน้าเดิมไว้")
-                continue
-            texts.append(raw)
-            log.append(f"หน้า {i + 1}: OCR แล้ว ({len(raw.strip())} ตัวอักษร)")
+    log = [f"เครื่องยนต์ OCR: {'tesseract (portable)' if exe else 'ฝังใน MuPDF (สำรอง)'}"]
+    if exe:
+        cb = (lambda k, n, d, f: progress(k, n, f"หน้า {min(k + 1, n)}/{n}")) if progress else None
+        reads = read_pages([doc], tessdata, exe, language, dpi, force, min_conf, cb)[0]
+        text = reads_text(doc, reads)
+        out = pymupdf.open("pdf", doc.tobytes())
+        apply_reads(out, reads, dpi)
+        log += read_log(reads)
+        if len(reads) < doc.page_count:
+            log.append("ยกเลิกโดยผู้ใช้")
+        return out, text, log
+    # สำรอง: ไม่มี tesseract.exe — ใช้ตัวที่ฝังใน MuPDF (สร้างหน้าใหม่ทีละหน้า)
+    out, texts, total = pymupdf.open(), [], doc.page_count
+    for i, page in enumerate(doc):
+        if progress and progress(i, total, f"หน้า {i + 1}/{total}") is False:
+            log.append("ยกเลิกโดยผู้ใช้")
+            break
+        if not force and not page_needs_ocr(page):
+            out.insert_pdf(doc, from_page=i, to_page=i)
+            texts.append(page.get_text("text"))
+            log.append(f"หน้า {i + 1}: มีข้อความอยู่แล้ว — ข้าม")
+            continue
+        pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+        pix.set_dpi(dpi, dpi)
+        try:
+            data, raw = _ocr_page_builtin(pix, tessdata, language)
+            out.insert_pdf(pymupdf.open("pdf", data))
+        except Exception as e:
+            out.insert_pdf(doc, from_page=i, to_page=i)
+            texts.append("")
+            log.append(f"หน้า {i + 1}: OCR ล้มเหลว ({e}) — คงหน้าเดิมไว้")
+            continue
+        texts.append(clean_thai(raw))
+        log.append(f"หน้า {i + 1}: OCR แล้ว ({len(raw.strip())} ตัวอักษร)")
     if progress:
         progress(total, total, "เสร็จ")
-    sep = "\n\n" + "=" * 20 + " หน้าถัดไป " + "=" * 20 + "\n\n"
-    return out, sep.join(texts), log
+    return out, PAGE_SEP.join(texts), log
+
+
+def read_log(reads: list[PageRead]) -> list[str]:
+    out = []
+    for r in reads:
+        n = f"หน้า {r.page + 1}: "
+        if r.kind == "scan":
+            out.append(n + f"OCR แล้ว ({sum(len(ln['text']) for ln in r.lines)} ตัวอักษร)")
+        elif r.kind == "images":
+            out.append(n + f"มีข้อความอยู่แล้ว — อ่านเพิ่มจากรูป {len(r.lines)} บรรทัด")
+        elif r.kind == "error":
+            out.append(n + f"OCR ล้มเหลว ({r.error}) — คงหน้าเดิมไว้")
+        else:
+            out.append(n + "มีข้อความอยู่แล้ว — ข้าม")
+    return out

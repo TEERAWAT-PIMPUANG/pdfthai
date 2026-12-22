@@ -100,6 +100,31 @@ EN: dict[str, str] = {
     "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
         "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
     "เพิ่มข้อความไม่สำเร็จ: {}": "Could not add text: {}", "ไม่ได้เพิ่มข้อความ (ว่าง)": "No text added (empty)",
+    # v0.6.56: OCR ทุกแท็บที่เปิดอยู่
+    "OCR ทุกแท็บที่เปิดอยู่": "OCR all open tabs", "OCR ไฟล์นี้ (ทุกหน้า)": "OCR this file (all pages)",
+    "อ่านทุกไฟล์ที่เปิดอยู่ในหน้าต่างนี้ในครั้งเดียว — หน้าที่มีข้อความแล้วข้าม":
+        "Read every file open in this window in one go — pages that already have text are skipped",
+    "อ่าน OCR ทุกแท็บ": "OCR all tabs", "กำลังยกเลิก…": "Cancelling…", "ผล OCR ทุกแท็บ": "OCR results, all tabs",
+    "ไฟล์ {}/{}: {} • หน้า {}/{} • {} วินาที": "File {}/{}: {} • page {}/{} • {} s",
+    "อ่านแล้ว {} จาก {} ไฟล์ — ยังไม่ได้บันทึกลงไฟล์": "Read {} of {} files — not saved to disk yet",
+    "ผล": "Result", "[สำเร็จ] อ่านได้ {} หน้า": "[Done] {} pages read",
+    "[ควรตรวจ] อ่านได้ {} หน้า บางหน้าล้มเหลว": "[Check] {} pages read, some pages failed",
+    "[ข้าม] มีข้อความอยู่แล้ว ไฟล์ไม่ถูกแก้": "[Skipped] already has text, file not changed",
+    "[ยกเลิก] ยังไม่ได้อ่านให้ครบ ไฟล์ไม่ถูกแก้": "[Cancelled] not fully read, file not changed",
+    "[ล้มเหลว] อ่านไม่ได้ ไฟล์ไม่ถูกแก้": "[Failed] could not be read, file not changed",
+    "[ข้าม] แท็บถูกปิดไปแล้ว": "[Skipped] tab was closed",
+    " — ยังไม่มีชื่อไฟล์ ต้องกดบันทึกเอง": " — no file name yet, save it yourself",
+    "OCR ยังอ่านผิดได้ โดยเฉพาะตัวเลขและชื่อเฉพาะ — ตรวจก่อนนำไปใช้ • ดับเบิลคลิก = ไปที่แท็บนั้น":
+        "OCR can still be wrong, especially numbers and names — check before using • double-click = go to that tab",
+    "ปิด (บันทึกเองทีหลัง)": "Close (save later)", "บันทึกทับไฟล์เดิม {} ไฟล์": "Save over {} original files",
+    "บันทึกเฉพาะไฟล์ที่อ่าน OCR ได้ — รวมการแก้ไขอื่นที่ค้างอยู่ในไฟล์นั้นด้วย":
+        "Saves only the files OCR read — including any other unsaved edits in them",
+    "OCR เสร็จ {}: อ่านได้ {} หน้า — ค้นหา/คัดลอกข้อความได้แล้ว": "OCR done {}: {} pages read — text can be searched and copied",
+    "[ไม่ต้องอ่าน] ทุกหน้ามีข้อความอยู่แล้ว — ค้นหา/คัดลอกได้เลย": "[Nothing to read] every page already has text — search/copy works",
+    "ไม่มีหน้าที่ต้องอ่าน — ทุกหน้ามีข้อความอยู่แล้ว ไฟล์ไม่ถูกแก้": "No pages to read — every page already has text, file not changed",
+    "[ยกเลิก] OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร": "[Cancelled] OCR cancelled — document not changed",
+    "OCR ล้มเหลว — ดูรายละเอียดใน 'บันทึกการทำงาน'": "OCR failed — see the Activity log for details",
+    "[เตือน] บันทึกได้ {} ไฟล์ ไม่สำเร็จ {} ไฟล์": "[Warning] {} files saved, {} failed", "[บันทึกแล้ว] {} ไฟล์": "[Saved] {} files",
     # v0.6.54: OCR อัตโนมัติกับรูปในหน้าผสม
     "กำลังอ่าน OCR — กด 'ยกเลิก' ก่อน แล้วค่อยปิดโปรแกรม": "Reading OCR — press Cancel first, then close the app",
     "หน้า {} มีตัวหนังสือที่เป็นรูป — กำลังอ่านข้อความ ({}) • {} วินาที": "Page {} has text stored as an image — reading it ({}) • {} s",
