@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 import pikepdf
 import pymupdf
 
+from .pagetree import fix_tree
+
 
 @dataclass
 class OpenResult:
@@ -61,6 +63,10 @@ def open_pdf(path: str) -> OpenResult:
             res.doc, res.method = doc, "MuPDF"
             res.pages = doc.page_count
             res.repaired = bool(doc.is_repaired)
+            try:
+                fix_tree(doc)          # ผังหน้าผิด (ไฟล์จากโปรแกรมรวม PDF): ไม่งั้นลบ/แทรกหน้าแล้วจำนวนหน้าไม่ตรง
+            except Exception as e:
+                res.log.append(f"page tree: {e}")
             res.log += _drain_warnings() + bad
             if res.repaired:
                 res.log.insert(0, "ไฟล์เสีย — MuPDF สร้างโครงสร้างใหม่ให้แล้ว")

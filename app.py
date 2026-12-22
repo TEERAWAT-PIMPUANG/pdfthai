@@ -45,6 +45,7 @@ from core import pagetools
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
                           WatermarkDialog)
 from core.repair import open_pdf, save_clean
+from core.pagetree import fix_tree, remove_pages
 
 APP_NAME = "PDFThai"
 HISTORY_MAX = 30   # จำนวนขั้นที่ย้อนกลับได้ต่อไฟล์
@@ -1518,6 +1519,8 @@ class DocViewer(QScrollArea):
         self.relayout()
         self.vbox.activate()
         self.goto(min(keep_page, doc.page_count - 1))
+        if keep_page:       # แถบเลื่อนยังไม่รู้ความสูงใหม่ -> เด้งไปหน้า 1: ไปอีกครั้งหลังจัดวางเสร็จ
+            QTimer.singleShot(0, lambda: self.doc is doc and self.pages and self.goto(self._want))
 
     def relayout(self):
         if not self.doc:
@@ -1599,8 +1602,8 @@ class DocViewer(QScrollArea):
         if 0 <= i < len(self.pages):
             self.container.layout().activate()
             self.verticalScrollBar().setValue(self.pages[i].y() - 10)
-            self._current = i
             self.render_visible()
+            self._current = self._want = i
             self.current_changed.emit(i)
 
     def rerender(self, indexes=None):
@@ -1884,8 +1887,12 @@ class ThumbList(QListWidget):
         if not doc:
             return
         self.setIconSize(self._target_icon())
-        for i, page in enumerate(doc):
-            it = QListWidgetItem(self._icon_for(page), tr(f"หน้า {i + 1}"))
+        for i in range(doc.page_count):
+            try:
+                icon = self._icon_for(doc[i])
+            except Exception:            # หน้าเสีย: ยังต้องมีช่องของมัน (เลขหน้าอื่นไม่เลื่อน)
+                icon = QIcon()
+            it = QListWidgetItem(icon, tr(f"หน้า {i + 1}"))
             it.setData(Qt.UserRole, i)
             it.setTextAlignment(Qt.AlignHCenter)
             self.addItem(it)
@@ -3732,8 +3739,7 @@ class MainWindow(QMainWindow):
         self.log(TAG_OK, msg)
         self.state_label.setText(f"แก้ไขแล้ว — ยังไม่ได้บันทึก: {msg}")
         if rebuild:
-            st.viewer.set_doc(st.doc, keep_page=st.viewer.current)
-            st.thumbs.load(st.doc)
+            self._reload(st)
         else:
             st.viewer.rerender(pages)
             for i in pages or []:
@@ -3744,6 +3750,13 @@ class MainWindow(QMainWindow):
             j = self.tabs.indexOf(st.viewer)
             self.tabs.setTabText(j, f"* {st.path.name if st.path else 'ไม่มีชื่อ'}")
         self._update_ui()
+
+    def _reload(self, st: DocTab):
+        """วาดทั้งหน้าจอและแถบหน้าใหม่. หน้าจอวาดไม่ได้ (หน้าเสีย) แถบหน้าก็ยังต้องตรงกับไฟล์."""
+        try:
+            st.viewer.set_doc(st.doc, keep_page=st.viewer.current)
+        finally:
+            st.thumbs.load(st.doc)
 
     def undo(self):
         self._jump(-1)
@@ -3776,8 +3789,7 @@ class MainWindow(QMainWindow):
         msg = f"{word}: {done[0]}" if len(done) == 1 else f"{word} {len(done)} ขั้น"
         self.log(TAG_OK, msg)
         self.state_label.setText(f"{msg} — กด Ctrl+Z / Ctrl+Y หรือคลิกในแผงประวัติเพื่อย้อน/ทำซ้ำ")
-        st.viewer.set_doc(st.doc, keep_page=st.viewer.current)
-        st.thumbs.load(st.doc)
+        self._reload(st)
         self._refresh_comments()
         self._refresh_history()
         self._update_ui()
@@ -4137,20 +4149,20 @@ class MainWindow(QMainWindow):
         box.exec()
         if box.clickedButton() is not b_del:
             return
+        self.viewer.finish_inline()      # พิมพ์ค้างอยู่: เก็บก่อน (ไม่งั้นข้อความไปลงหน้าผิดหลังเลขหน้าเลื่อน)
         self._snapshot()
-        n = self.doc.page_count
+        data = self.cur.history[-1]["data"]
         try:
-            self.doc.delete_pages(pages)
-        except Exception as e:           # โครงสร้างไฟล์ผิดปกติ (บุ๊กมาร์ก/ลิงก์เสีย): เลือกเฉพาะหน้าที่เหลือแทน
-            self.log(TAG_WARN, f"ลบหน้าแบบปกติไม่ได้ ({e}) — ใช้วิธีสำรอง")
-            try:
-                self.cur.doc = pymupdf.open("pdf", self.cur.history[-1]["data"])
-                self.doc.select([i for i in range(n) if i not in pages])
-            except Exception as e2:
-                self.cur.doc = pymupdf.open("pdf", self.cur.history.pop()["data"])
-                self.viewer.set_doc(self.doc, keep_page=self.viewer.current); self.thumbs.load(self.doc)
-                self.log(TAG_ERR, f"ลบหน้าไม่สำเร็จ: {e2}")
-                QMessageBox.critical(self, APP_NAME, f"ลบหน้าไม่สำเร็จ:\n{e2}"); return
+            self.cur.doc, why = remove_pages(self.doc, pages, data)      # ตรวจผลทุกครั้ง ไม่สำเร็จ = เปลี่ยนวิธี
+        except Exception as e:
+            self.cur.history.pop()
+            self.cur.doc = pymupdf.open("pdf", data)
+            self._reload(self.cur)
+            self.log(TAG_ERR, f"ลบหน้าไม่สำเร็จ: {e}")
+            QMessageBox.critical(self, APP_NAME, f"ลบหน้าไม่สำเร็จ:\n{e}"); return
+        for w in why:
+            self.log(TAG_WARN, f"ลบหน้าแบบปกติไม่ได้ ({w}) — ใช้วิธีสำรอง")
+        self.viewer._current = min(pages[0], self.doc.page_count - 1)     # ดูต่อที่เดิม ไม่เด้งไปหน้า 1
         self._changed(f"ลบหน้า {self._fmt(pages)}")
 
     def insert_blank(self):
@@ -4192,7 +4204,9 @@ class MainWindow(QMainWindow):
         self.log(TAG_OK, f"แยกหน้า {self._fmt(pages)} ไปที่ {f}")
 
     def _merge(self, files, at=None):
+        self.viewer.finish_inline()
         self._snapshot()
+        fix_tree(self.doc)
         added = 0
         for f in files:
             if Path(f).suffix.lower() in pagetools.IMAGE_EXT:
@@ -4295,6 +4309,7 @@ class MainWindow(QMainWindow):
         except Exception as e:
             return self.log(TAG_ERR, f"วางหน้าไม่สำเร็จ: {e}")
         self._snapshot()
+        fix_tree(self.doc)
         self.doc.insert_pdf(src, start_at=at)
         self._changed(f"วาง {n} หน้าจาก {clip['name']} เป็นหน้า {self._fmt(list(range(at, at + n)))}")
         th = self.thumbs

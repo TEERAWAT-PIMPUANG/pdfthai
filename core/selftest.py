@@ -11,6 +11,74 @@ from .thaitext import FLAGS_TEXT
 TH = "ใบแจ้งหนี้ เลขที่ 2569/001\nบริษัท ตัวอย่าง จำกัด\nจำนวนเงินรวมทั้งสิ้น 15,000 บาท"
 
 
+def _bad_tree(n: int, name: str) -> bytes:
+    """PDF ที่โหนดกลางของผังหน้าไม่มี /Parent (แบบที่โปรแกรมรวม PDF บางตัวเขียน)."""
+    d = pymupdf.open()
+    for i in range(n):
+        d.new_page().insert_text((60, 80), f"{name}{i + 1}", fontsize=30)
+    xs = [d.page_xref(i) for i in range(n)]
+    root = int(d.xref_get_key(d.pdf_catalog(), "Pages")[1].split()[0])
+    mid = d.get_new_xref()
+    d.update_object(mid, f"<</Type/Pages/Count {n}/Kids[{' '.join(f'{x} 0 R' for x in xs)}]>>")
+    for x in xs:
+        d.xref_set_key(x, "Parent", f"{mid} 0 R")
+    d.xref_set_key(root, "Kids", f"[{mid} 0 R]")
+    return d.tobytes()
+
+
+def _delete_pages_gui() -> tuple[bool, str]:
+    """หน้าต่างจริง: วางไฟล์ลงแถบหน้า -> เลือกหน้า -> Delete -> ยืนยัน (ปุ่ม Delete / คลิกเมาส์) -> หน้าต้องหายจากไฟล์และแถบหน้า."""
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QPushButton
+    main = sys.modules["__main__"]
+    if not hasattr(main, "MainWindow"):
+        return True, "skipped (not run from app.py)"
+    qa = QApplication.instance() or QApplication([])
+
+    def pump(ms):
+        end = time.monotonic() + ms / 1000
+        while time.monotonic() < end:
+            qa.processEvents(); time.sleep(0.005)
+    got = []
+    with tempfile.TemporaryDirectory() as td:
+        base, add = Path(td) / "base.pdf", Path(td) / "add.pdf"
+        base.write_bytes(_bad_tree(2, "base")); add.write_bytes(_bad_tree(1, "add"))
+        for how in ("key", "mouse"):
+            for at in (2, 0):
+                main.MainWindow.startup_checked = True
+                w = main.MainWindow(); w.resize(1200, 760); w.show(); w.load(str(base)); pump(150)
+                th = w.thumbs
+                th.files_dropped.emit([str(add)], at); pump(150)
+                n1 = th.count()
+                th.scrollToItem(th.item(at))
+                QTest.mouseClick(th.viewport(), Qt.LeftButton, pos=th.visualItemRect(th.item(at)).center()); pump(100)
+                popup = []
+
+                def answer():
+                    box = qa.activeModalWidget()
+                    if box is None:
+                        return popup.append("no popup")
+                    if how == "key":
+                        QTest.keyClick(box, Qt.Key_Delete)
+                    else:
+                        QTest.mouseClick(next(b for b in box.findChildren(QPushButton) if b is not box.defaultButton()), Qt.LeftButton)
+                    if box.isVisible():
+                        popup.append("popup still open"); box.reject()
+                QTimer.singleShot(300, answer)
+                QTest.keyClick(th, Qt.Key_Delete); pump(200)
+                left = [w.doc[i].get_text().strip() for i in range(w.doc.page_count)]
+                got.append((how, at, n1, th.count(), left, popup))
+                for st in w._states():
+                    st.dirty = False
+                w.close(); pump(30)
+    return all(g[2:] == (3, 2, ["base1", "base2"], []) for g in got), str(got)
+
+
 def run() -> int:
     out = app_dir() / "selftest.txt"
     lines, fails = [], 0
@@ -541,6 +609,8 @@ def run() -> int:
         fails += not aok
         lines.append(f"[{'PASS' if aok else 'FAIL'}] add text to page: {ast.font_name}, USD at {[round(u_, 1) for u_ in aus]} pt, "
                      f"one box={len(aone) == 1}, delete box ok={aok}" + ("" if aok else adiag))
+        ok, diag = _delete_pages_gui()
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] drop a PDF on the page list, then delete it (key / mouse): {diag}")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())
