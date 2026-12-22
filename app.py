@@ -2810,8 +2810,7 @@ class MainWindow(QMainWindow):
         self.search_info = QLabel(""); self.search_info.setObjectName("docSub")
         tb.addWidget(self.search_info)
         self.a_open.setIcon(chrome.icon("open", 20, tint=True))
-        self.open_btn = flat(self.a_open); self.open_btn.setPopupMode(QToolButton.MenuButtonPopup); self.open_btn.setMenu(self.recent_menu)
-        self._io_acts = [tb.addWidget(self.open_btn), tb.addWidget(flat(self.a_print))]
+        self._io_acts = [tb.addWidget(flat(self.a_open)), tb.addWidget(flat(self.a_print))]
         self.save_btn = QPushButton("บันทึก"); self.save_btn.setObjectName("pill")
         self.save_btn.setToolTip(self.a_save.toolTip()); self.save_btn.clicked.connect(self.a_save.trigger)
         self.a_save.changed.connect(lambda: self.save_btn.setEnabled(self.a_save.isEnabled()))
@@ -2838,7 +2837,7 @@ class MainWindow(QMainWindow):
         self.insertToolBar(tb, bt); self.insertToolBarBreak(tb)
         self.files_btn = QToolButton(); self.files_btn.setObjectName("filesBtn")
         self.files_btn.setPopupMode(QToolButton.InstantPopup)
-        self.files_btn.setToolTip("รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น")
+        self.files_btn.setToolTip("ไฟล์ที่เปิดอยู่ และไฟล์ที่เปิดล่าสุด  (Ctrl+Shift+O)")
         self.files_menu = QMenu(self.files_btn); self.files_btn.setMenu(self.files_menu)
         self.files_menu.aboutToShow.connect(self._fill_files_menu)
         bt.addWidget(self.files_btn)
@@ -2938,8 +2937,9 @@ class MainWindow(QMainWindow):
         while sb.count() < tw.count():
             sb.addTab("")
         for i in range(tw.count()):
-            if sb.tabText(i) != tw.tabText(i):
-                sb.setTabText(i, tw.tabText(i))
+            t = tw.tabText(i).replace("&", "&&")        # & ในชื่อไฟล์ต้องเห็น ไม่ใช่ปุ่มลัด
+            if sb.tabText(i) != t:
+                sb.setTabText(i, t)
             sb.setTabToolTip(i, tw.tabToolTip(i))
         sb.setCurrentIndex(tw.currentIndex())
         self.tabs_tb.setVisible(tw.count() > 0)
@@ -2947,14 +2947,22 @@ class MainWindow(QMainWindow):
         sb.blockSignals(False)
 
     def _fill_files_menu(self):
-        """รายชื่อไฟล์ที่เปิดทั้งหมด (ชื่อเต็ม) — ไฟล์ที่ดูอยู่มี ✓ นำหน้า (ไม่ใช้สีอย่างเดียว)."""
+        """ปุ่ม 'ไฟล์ทั้งหมด': ไฟล์ที่เปิดอยู่ (ที่ดูอยู่มี ✓ ไม่ใช้สีอย่างเดียว) + ไฟล์ที่เปิดล่าสุดซึ่งยังไม่ได้เปิดอยู่ + เปิดไฟล์อื่น."""
         m, tw = self.files_menu, self.tabs
         m.clear()
+        start_ui.add_title(m, "เปิดอยู่")
         for i in range(tw.count()):
             on = i == tw.currentIndex()
-            a = m.addAction(("✓ " if on else "      ") + f"{i + 1}. " + tw.tabText(i))
+            a = m.addAction(("✓ " if on else "      ") + f"{i + 1}. " + tw.tabText(i).replace("&", "&&"))
             a.setToolTip(tw.tabToolTip(i))
             a.triggered.connect(lambda _=False, i=i: self.tabs.setCurrentIndex(i))
+        opened = {recent._key(st.path) for w in _live_windows() for st in w._states() if st.path}
+        rows = [r for r in recent.items() if recent._key(r[0]) not in opened][:8]
+        if rows:
+            m.addSeparator(); start_ui.add_title(m, "เปิดล่าสุด")
+            start_ui.add_recent(m, self.open_recent, rows, numbered=False)
+        m.addSeparator()
+        m.addAction("      " + tr("เปิดไฟล์อื่น…") + "\tCtrl+O", self.open_dialog)
 
     def _fill_hl_menu(self):
         self.hl_menu.clear()
@@ -4133,8 +4141,9 @@ class MainWindow(QMainWindow):
         start_ui.fill_menu(menu or self.recent_menu, self.open_recent, lambda: [w.recent_panel.refresh() for w in _live_windows()])
 
     def show_recent(self):
-        b = next((x for x in (self.open_btn, self.all_btn) if x.isVisible()), self)
-        self.recent_menu.popup(b.mapToGlobal(QPoint(0, b.height())))
+        """Ctrl+Shift+O: เมนูของปุ่ม 'ไฟล์ทั้งหมด' (มีไฟล์เปิดอยู่) หรือเมนูไฟล์ล่าสุด (ยังไม่เปิดไฟล์)."""
+        b, m = (self.files_btn, self.files_menu) if self.files_btn.isVisible() else (self.all_btn, self.recent_menu)
+        m.popup(b.mapToGlobal(QPoint(0, b.height())))
 
     # ------------------------------------------------------------ สำรอง / กู้คืนงานที่ยังไม่บันทึก
     def _backup_tick(self):

@@ -971,15 +971,22 @@ def _(b):
         w._snapshot(); w.doc[0].insert_text((72, 300), t); w._changed("t", rebuild=False, pages=[0])
 
     def settle(st, n):
-        w._backup_tick(); return b.until(lambda: len(files()) == n, 5)
-    bad = []
+        # เรียกซ้ำเหมือนตัวจับเวลาจริง (โปรแกรมเว้นระยะหลังสำรองครั้งก่อน) แล้วรอเธรดเขียนจนจบ (.pdf มาก่อน .json)
+        ok = b.until(lambda: (w._backup_tick(), len(files()) == n)[1], 10); R.STORE.pool.submit(int).result(10); return ok
+    bad, T = [], [time.monotonic()]
+
+    def lap(name):
+        T.append(time.monotonic()); laps.append(f"{name} {T[-1] - T[-2]:.1f}")
+    laps = []
     f = b.file(pages_doc(2), "work.pdf"); w = b.win(); w.load(f); st = w.cur
     w._backup_tick(); b.pump(100)
     if files():
         bad.append("backup without any change")
+    lap("open")
     edit(w, "UNSAVED1")
     if not settle(st, 1) or R.orphans():                  # โปรแกรมยังเปิดอยู่ = ไม่ใช่งานค้าง
         bad.append(f"backup {files()} orphans {len(R.orphans())}")
+    lap("first backup")
     mine, R.STORE = R.STORE, R.Store()                    # มองจากโปรแกรมอีกตัว: งานของตัวที่ยังเปิดอยู่ห้ามเสนอให้กู้/ลบ
     n = len(R.orphans()); R.STORE = mine
     if n:
@@ -987,7 +994,9 @@ def _(b):
     w.save()
     if not b.until(lambda: not files(), 5):
         bad.append("backup stays after saving")
+    lap("save")
     edit(w, "UNSAVED2"); settle(st, 1)
+    lap("second backup")
     # จำลองโปรแกรมล้ม: คัดลอกโฟลเดอร์สำรองออกมาเป็นของโปรเซสที่ตายแล้ว
     src = R.STORE.dir; dead = src.with_name("dead"); shutil.copytree(src, dead, ignore=shutil.ignore_patterns("lock"))
     keep, QMessageBox.question = QMessageBox.question, staticmethod(lambda *a, **k: QMessageBox.Discard)
@@ -997,6 +1006,7 @@ def _(b):
         QMessageBox.question = keep
     if not b.until(lambda: len(files()) == 1, 5):
         bad.append(f"backup stays after closing the tab {files()}")
+    lap("close tab")
     asked = []
 
     def answer(button):
@@ -1008,15 +1018,18 @@ def _(b):
     QTimer.singleShot(50, lambda: answer("later_btn"))
     if w.offer_recovery() != 0 or len(files()) != 1:
         bad.append("'later' lost the file")
+    lap("later")
     QTimer.singleShot(50, lambda: answer("ok_btn"))
     n = w.offer_recovery(); st = w.cur
     if n != 1 or "UNSAVED2" not in w.doc[0].get_text() or not w.dirty or Path(w.path) != Path(f) or dead.exists() or "work.pdf" not in asked[-1]:
         bad.append(f"restore {n} dirty {w.dirty} {w.path}")
+    lap("restore")
     if len(files()) != 1:                                  # กู้แล้วแต่ยังไม่บันทึก: ถ้าล้มซ้ำต้องยังกู้ได้
         bad.append("restored file has no backup of its own")
     w.save(); b.until(lambda: not files(), 5)
     if files() or "UNSAVED2" not in pymupdf.open("pdf", Path(f).read_bytes())[0].get_text():
         bad.append("save after restore")
+    lap("save restored")
     # ไฟล์เดิมถูกโปรแกรมอื่นแก้หลังจากนั้น: ห้ามทับ
     o = R.Orphan(Path("x.pdf"), {"path": f, "disk": [1, 1], "time": 1})
     if o.target().name != "work_recovered.pdf":
@@ -1026,8 +1039,9 @@ def _(b):
     p = next(iter(R.root().rglob("*.pdf")), None)
     if p is None or not pymupdf.open("pdf", p.read_bytes()).needs_pass:
         bad.append("backup of a protected file is not protected")
+    lap("protected")
     st.dirty = False; b.until(lambda: not files(), 5)
-    return not bad, str(bad or "all parts")
+    return not bad, f"{bad or 'all parts'} {', '.join(laps)}"
 
 
 @check("recent files: start page, order, no duplicates, missing file, clear")
@@ -1051,6 +1065,23 @@ def _(b):
     w._fill_recent(); t = [a.text() for a in w.recent_menu.actions()]
     if "recent 2.pdf" not in t[0] or len(t) != 5:
         bad.append(f"menu {t}")
+    w._fill_files_menu(); acts = w.files_menu.actions(); t = [a.text() for a in acts]            # ปุ่ม 'ไฟล์ทั้งหมด' ตอนมีไฟล์เปิดอยู่
+    k = next((i for i, x in enumerate(t) if "recent 0.pdf" in x), None)
+    if sum("recent 2.pdf" in x for x in t) != 1 or "✓" not in t[1] or k is None or "Ctrl+O" not in t[-1] or not w.files_btn.isVisible():
+        bad.append(f"all-files menu {t}")
+    else:
+        acts[k].trigger(); b.pump(80)
+        if w.tabs.count() != 2 or w.path.name != "recent 0.pdf":
+            bad.append(f"all-files menu opened {w.path}")
+        w.close_tab(w.tabs.currentIndex())
+    w.resize(1000, 700); b.pump(80); w.a_recent.trigger(); b.pump(80)
+    if not w.files_menu.isVisible():
+        bad.append("Ctrl+Shift+O in a narrow window")
+    w.files_menu.close()
+    amp = b.file(pages_doc(1), "A & B.pdf"); w.load(amp); b.pump(80); w._fill_files_menu()
+    if "A && B" not in w.seg_tabs.tabText(w.tabs.currentIndex()) or not any("A && B" in x.text() for x in w.files_menu.actions()):
+        bad.append("& in a file name is swallowed")
+    w.close_tab(w.tabs.currentIndex())
     os.remove(fs[1]); keep, seen = QMessageBox.exec, []
     QMessageBox.exec = lambda self: seen.append(self.text())
     try:
