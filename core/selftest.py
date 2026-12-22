@@ -49,6 +49,28 @@ def run() -> int:
         ok = was and n_ocr > 0 and not is_scanned_page(ap) and any("บริษัท" in t for t in aps)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] auto ocr in edit mode: {aps}")
 
+        # หน้าผสม: ข้อความจริง + หัวจดหมายที่เป็นรูป -> อ่านเฉพาะรูป ข้อความจริงไม่ซ้ำ และข้อความตามรูปเมื่อย้าย
+        from .ocr import image_ocr_targets, ocr_image_lines, lines_clear_of_text, move_image_ocr
+        from .objects import render_object
+        hd = pymupdf.open(); hp = hd.new_page(width=400, height=60)
+        hp.insert_font(fontname="th", fontfile=str(font))
+        hp.insert_text((10, 25), "บริษัท ขนส่งไทย จำกัด", fontname="th", fontsize=14)
+        hp.insert_text((10, 48), "TAX ID NO. 0105545030181", fontname="th", fontsize=12)
+        md = pymupdf.open(); mp = md.new_page()
+        mp.insert_image(pymupdf.Rect(50, 40, 450, 100), stream=hp.get_pixmap(dpi=200).tobytes("png"))
+        mp.insert_text((60, 200), "Real body text of this letter stays as it is.", fontsize=11)
+        got = []
+        for ob in image_ocr_targets(mp):
+            px = render_object(mp, ob, 300, alpha=False); px.set_origin(0, 0)
+            got += ocr_image_lines(px, ob.rect, td, exe)
+        add_ocr_layer(mp, lines_clear_of_text(mp, got))
+        at0 = mp.search_for("0105545030181")
+        move_image_ocr(mp, pymupdf.Rect(50, 40, 450, 100), pymupdf.Rect(50, 340, 450, 400))
+        at1 = mp.search_for("0105545030181")
+        ok = (len(at0) == 1 and len(at1) == 1 and abs(at1[0].y0 - at0[0].y0 - 300) < 2
+              and mp.get_text().count("Real body") == 1)
+        fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] ocr of images on a mixed page: {[g['text'] for g in got]} {at0} {at1}")
+
         # แก้ข้อความเดิม (ไทย) แล้วบันทึก-เปิดใหม่ ต้องอ่าน/ค้นหาได้ถูกต้องและ baseline ไม่เลื่อน
         from .textedit import find_line, replace_line
         from .thaitext import search_page

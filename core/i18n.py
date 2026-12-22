@@ -100,6 +100,15 @@ EN: dict[str, str] = {
     "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
         "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
     "เพิ่มข้อความไม่สำเร็จ: {}": "Could not add text: {}", "ไม่ได้เพิ่มข้อความ (ว่าง)": "No text added (empty)",
+    # v0.6.54: OCR อัตโนมัติกับรูปในหน้าผสม
+    "กำลังอ่าน OCR — กด 'ยกเลิก' ก่อน แล้วค่อยปิดโปรแกรม": "Reading OCR — press Cancel first, then close the app",
+    "หน้า {} มีตัวหนังสือที่เป็นรูป — กำลังอ่านข้อความ ({}) • {} วินาที": "Page {} has text stored as an image — reading it ({}) • {} s",
+    "OCR อัตโนมัติ หน้า {}: อ่านตัวหนังสือในรูปได้ {} บรรทัด — คลิกข้อความเพื่อแก้ได้เลย":
+        "Auto OCR page {}: read {} lines from images — click the text to edit it",
+    "หน้า {}: รูปในหน้านี้ไม่มีตัวหนังสือที่อ่านได้ชัด — คงเป็นรูป (ต้องการแปลงเอง: ดับเบิลคลิกที่รูป)":
+        "Page {}: no clearly readable text in this page's images — kept as images (to convert one yourself, double-click it)",
+    "หน้า {}: มีข้อความอยู่แล้ว — อ่านเพิ่มจากรูป {} บรรทัด": "Page {}: already has text — read {} more lines from images",
+    "หน้า {}: อ่านรูปในหน้าไม่สำเร็จ ({})": "Page {}: could not read the images on this page ({})",
     # v0.6.53: ลากไฟล์วางกลางจอ = แท็บใหม่ / ลากวางแถบหน้า = แทรก
     "[เปิดแท็บใหม่] ต้องการรวมไฟล์ ให้ลากไฟล์ไปวางที่แถบหน้าซ้ายมือแทน (มีเส้นบอกตำแหน่งแทรก)":
         "[New tab] To merge files instead, drop them on the page panel on the left (a line shows where they go)",

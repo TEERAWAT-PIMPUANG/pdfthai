@@ -502,7 +502,10 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
         x0, x1 = min(a.bbox.x0, b.bbox.x0), max(a.bbox.x1, b.bbox.x1)
         return any(lo < y < hi and rx1 > x0 and rx0 < x1 for y, rx0, rx1 in rules)
 
-    right_est = max((l.bbox.x1 for l in lines), default=page.rect.width)
+    # หน้าผสม: ข้อความ OCR ในรูป (หัวจดหมาย ฯลฯ) ไม่เอามาปนกับข้อความจริงตอนหาขอบ/แนวจัดชิด
+    pool = {k: [l for l in lines if l.ocr == k] for k in (False, True)}
+    edge_r = {k: max((l.bbox.x1 for l in v), default=page.rect.width) for k, v in pool.items()}
+    edge_l = {k: min((l.bbox.x0 for l in v), default=0) for k, v in pool.items()}
 
     def same_style(a: LineInfo, b: LineInfo) -> bool:
         if a.bold == b.bold and a.font == b.font:
@@ -512,7 +515,7 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
         sa, sb = {k[:2] for k in a.styles if k}, {k[:2] for k in b.styles if k}
         mixed = len({k[1] for k in sa}) > 1 or len({k[1] for k in sb}) > 1
         return (mixed and bool({k[0] for k in sa} & {k[0] for k in sb})
-                and a.bbox.x1 >= right_est - a.size * 2.5)
+                and a.bbox.x1 >= edge_r[a.ocr] - a.size * 2.5)
 
     for ln in lines:
         target = None
@@ -523,7 +526,7 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
                 left = min(l.origin.x for l in p.lines)
                 indent_ok = (len(p.lines) == 1 and 0 < a.origin.x - ln.origin.x <= a.size * 8
                              and a.bbox.x1 > ln.bbox.x0 + (a.bbox.x1 - a.bbox.x0) * 0.5)  # ย่อหน้าบรรทัดแรก
-                if (not _tabbed(a) and same_style(a, ln) and not _separator(a)
+                if (a.ocr == ln.ocr and not _tabbed(a) and same_style(a, ln) and not _separator(a)
                         and not _separator(ln) and abs(a.size - ln.size) <= a.size * 0.12
                         and a.size * 0.8 <= dy <= a.size * 1.75
                         and (abs(ln.origin.x - left) <= a.size * 1.2 or indent_ok) and not separated(a, ln)):
@@ -533,9 +536,9 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
             target.lines.append(ln)
         else:
             paras.append(Paragraph(page.number, [ln], []))
-    page_left = min((l.bbox.x0 for l in lines), default=0)
-    page_right = max((l.bbox.x1 for l in lines), default=page.rect.width)
     for p in paras:  # ตัดสินว่าแต่ละรอยต่อเป็นการตัดบรรทัดอัตโนมัติหรือขึ้นบรรทัดใหม่จริง
+        lines = pool[p.first.ocr]
+        page_left, page_right = edge_l[p.first.ocr], edge_r[p.first.ocr]
         left = min(l.bbox.x0 for l in p.lines)
         # ขอบขวาของคอลัมน์ = บรรทัดที่ยาวที่สุดในหน้าที่เริ่มในคอลัมน์เดียวกัน
         right = max([l.bbox.x1 for l in p.lines] +
@@ -568,6 +571,7 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
             soft = (a.bbox.x1 + w_word + a.size * 0.3 > right - a.size * 0.5
                     and gw >= a.size * 20                 # กลุ่มแคบ (ป้ายชื่อ/ที่อยู่) = ขึ้นบรรทัดจริง
                     and a.bbox.width >= gw * 0.75
+                    and not (b.ocr and re.match(r"\S{1,12}\s*:", b.text))   # หัวจดหมาย: 'TEL : …' = ขึ้นบรรทัดใหม่จริง
                     and not _BULLET.match(b.lead + b.text) and not b.lead)  # บรรทัดถัดไปขึ้นต้นด้วย - • 1.
             p.breaks.append(" " if soft else "\n")
     words = None

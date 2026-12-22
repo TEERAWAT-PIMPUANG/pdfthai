@@ -136,9 +136,12 @@ class PageOcrWorker(QThread):
     def __init__(self, st, index, png, tessdata, exe):
         super().__init__()
         self.st, self.index, self.png, self.tessdata, self.exe = st, index, png, tessdata, exe
+        from core.ocr import OcrJob
+        self.job = OcrJob()
 
     def run(self):
         from core.ocr import ocr_png_lines
+        self.job.begin()
         try:
             self.done.emit(self.st, self.index, ocr_png_lines(self.png, self.tessdata, self.exe), "")
         except Exception as e:
@@ -168,6 +171,33 @@ class ObjOcrWorker(QThread):
             except Exception as ex:
                 errs.append(str(ex))
         self.done.emit(out, errs)
+
+
+class ImageOcrWorker(QThread):
+    """หน้าผสม: อ่านรูปที่มีตัวหนังสือ (หัวจดหมาย ฯลฯ) ทีละรูปเบื้องหลัง — ภาพเรนเดอร์มาจากเธรดหลักแล้ว."""
+    done = Signal(object, int, list, str)     # แท็บ, หน้า, [(กรอบรูป, บรรทัด)], ข้อผิดพลาด
+
+    def __init__(self, st, index, jobs, tessdata, exe):
+        super().__init__()
+        self.st, self.index, self.jobs, self.tessdata, self.exe = st, index, jobs, tessdata, exe
+        self.cancelled = False
+        from core.ocr import OcrJob
+        self.job = OcrJob()
+
+    def run(self):
+        from core.ocr import ocr_image_lines
+        self.job.begin()
+        out, err = [], ""
+        for pix, rect in self.jobs:
+            if self.cancelled:
+                break
+            try:
+                lines = ocr_image_lines(pix, rect, self.tessdata, self.exe)
+                if lines:
+                    out.append((rect, lines))
+            except Exception as e:
+                err = str(e)
+        self.done.emit(self.st, self.index, out, err)
 
 
 class OcrEta:
@@ -2899,8 +2929,10 @@ class MainWindow(QMainWindow):
             return
         st.auto_ocr_tried.add(i)
         page = st.doc[i]
-        if not is_scanned_page(page) or page.rotation:
+        if page.rotation:
             return
+        if not is_scanned_page(page):
+            return self._auto_ocr_images(st, i, page)
         try:
             png = page_scan_png(page)
         except Exception as e:
@@ -2926,8 +2958,79 @@ class MainWindow(QMainWindow):
         self._busy_fn = tick
         w.start()
 
+    def _auto_ocr_images(self, st, i, page):
+        """หน้าผสม (มีข้อความจริงอยู่แล้ว): อ่านเฉพาะรูปที่มีตัวหนังสือ — ลายเซ็น/ตรายาง/โลโก้คงเป็นรูป."""
+        from core.ocr import image_ocr_targets
+        jobs = []
+        try:
+            for ob in image_ocr_targets(page):
+                pix = render_object(page, ob, 300, alpha=False); pix.set_origin(0, 0)
+                if not pix.is_unicolor:
+                    jobs.append((pix, pymupdf.Rect(ob.rect)))
+        except Exception as e:
+            return self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {e}")
+        if not jobs:
+            return
+        import time
+        w = ImageOcrWorker(st, i, jobs, self.tessdata, self.tess_exe)
+        w.mp, w.t0 = sum(px.width * px.height for px, _ in jobs) / 1e6, time.monotonic()
+        w.done.connect(self._auto_ocr_images_done)
+        self._auto_ocr_worker = w
+        exp, name = OcrEta.expect(w.mp), st.path.name if st.path else ""
+        text = lambda: tr(f"หน้า {i + 1} มีตัวหนังสือที่เป็นรูป — กำลังอ่านข้อความ ({name}) • {time.monotonic() - w.t0:.0f} วินาที")
+
+        def card():     # เสร็จเร็วกว่าครึ่งวินาที = ไม่ต้องโผล่การ์ดมากะพริบ
+            if self._auto_ocr_worker is not w or w.cancelled or self.busy_active():
+                return
+            self._busy_start(tr("อ่าน OCR"), text(), cancel=lambda: self._cancel_auto_ocr(w))
+            self._busy_fn = lambda: self.busy.set_progress(OcrEta.frac(time.monotonic() - w.t0, exp) * 100, text(), estimated=True)
+            w.card = True
+        w.card = False
+        w.start()
+        QTimer.singleShot(500, card)
+
+    def busy_active(self) -> bool:
+        return getattr(self, "busy", None) is not None and self.busy.isVisible()
+
+    def _auto_ocr_images_done(self, st, i, found, err):
+        w, self._auto_ocr_worker = self._auto_ocr_worker, None
+        w.wait(2000); w.deleteLater()
+        if w.card and not w.cancelled:
+            self._busy_stop()
+        if w.cancelled:
+            self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล")
+        elif err and not found:
+            self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
+        elif found:
+            self._apply_image_ocr(st, i, found)
+        else:
+            self.log(TAG_INFO, f"หน้า {i + 1}: รูปในหน้านี้ไม่มีตัวหนังสือที่อ่านได้ชัด — คงเป็นรูป (ต้องการแปลงเอง: ดับเบิลคลิกที่รูป)")
+        QTimer.singleShot(0, self._auto_ocr)
+
+    def _apply_image_ocr(self, st, i, found):
+        """วางข้อความล่องหนทับรูป. ผู้ใช้ทำงานต่อได้ระหว่างอ่าน -> ใช้ผลเฉพาะรูปที่ยังอยู่ที่เดิม."""
+        from core.ocr import add_ocr_layer, image_ocr_targets, lines_clear_of_text
+        if st not in self._states() or not st.doc or i >= st.doc.page_count or st.doc[i].rotation:
+            return
+        if st.viewer.inline_active():     # กำลังพิมพ์แก้ข้อความ: รอให้เสร็จก่อน (วาดหน้าใหม่ตอนนี้จะรบกวนกล่องพิมพ์)
+            return QTimer.singleShot(1000, lambda: self._apply_image_ocr(st, i, found))
+        now = [o.rect for o in image_ocr_targets(st.doc[i])]
+        lines = [ln for r, ls in found if any(max(abs(a - b) for a, b in zip(r, q)) < 1 for q in now) for ln in ls]
+        lines = lines_clear_of_text(st.doc[i], lines)
+        if not lines:
+            return
+        self._snapshot(st)
+        add_ocr_layer(st.doc[i], lines)
+        rv = [pymupdf.Rect(b) * (72 / 300) for ln in lines for b in ln.get("review", [])]
+        if rv:
+            st.viewer.ocr_review[i] = st.viewer.ocr_review.get(i, []) + rv
+        self._changed(f"OCR อัตโนมัติ หน้า {i + 1}: อ่านตัวหนังสือในรูปได้ {len(lines)} บรรทัด — คลิกข้อความเพื่อแก้ได้เลย",
+                      rebuild=False, pages=[i], st=st)
+        self.log(TAG_WARN, f"ตรวจทานผลเสมอ — คำที่อ่านไม่ชัด {len(rv)} จุด มีป้าย [ตรวจ] กำกับบนหน้า")
+
     def _cancel_auto_ocr(self, w):
         w.cancelled = True
+        w.job.stop()
         self._busy_stop()
         self.state_label.setText(f"[ยกเลิก] หยุดอ่าน OCR หน้า {w.index + 1} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย")
 
@@ -3008,6 +3111,14 @@ class MainWindow(QMainWindow):
             self.history.pop()
             self.log(TAG_ERR, f"แก้รูปไม่สำเร็จ หน้า {index + 1}: {err}")
             return
+        if mode in ("objdelete", "objreplace", "objmove"):   # ข้อความ OCR ในรูป (หัวจดหมาย ฯลฯ) ตามรูปไป / ลบไปกับรูป
+            from core.ocr import move_image_ocr
+            if move_image_ocr(self.doc[index], obj.rect, dst if mode == "objmove" else None):
+                rv = v.ocr_review.get(index, [])
+                v.clear_review(index, obj.rect)
+                if mode == "objmove":
+                    m = obj.rect.torect(dst)
+                    v.ocr_review[index] = v.ocr_review.get(index, []) + [q * m for q in rv if q.intersects(obj.rect)]
         if mode == "objdelete":
             v.select_obj(None)
             return self._changed(f"ลบรูป หน้า {index + 1}", rebuild=False, pages=[index])
@@ -3801,6 +3912,10 @@ class MainWindow(QMainWindow):
             self.close()
 
     def closeEvent(self, e):
+        if self.busy_active() and self.busy.modal:     # OCR ทั้งเอกสาร/แปลงรูปกำลังทำงาน: ปิดตอนนี้โปรแกรมจะล้ม
+            e.ignore(); self._restart = False
+            self.busy.detail.setText(tr("กำลังอ่าน OCR — กด 'ยกเลิก' ก่อน แล้วค่อยปิดโปรแกรม"))
+            return
         if self.cur:
             self.viewer.finish_inline()
         if not self._confirm_all():
@@ -3815,6 +3930,12 @@ class MainWindow(QMainWindow):
                     e.ignore(); self._restart = False; return
             others = []
         e.accept()
+        w, self._auto_ocr_worker = getattr(self, "_auto_ocr_worker", None), None
+        if w is not None:     # ปิดระหว่างอ่าน OCR: ทิ้งผล แต่รอ thread จบก่อนออก (ทำลาย thread ที่ยังวิ่ง = โปรแกรมล้ม)
+            w.cancelled = True
+            w.done.disconnect()
+            w.job.stop()
+            w.wait(8000)
         if others:    # ยังมีหน้าต่างอื่นเปิดอยู่: ส่งต่อหน้าที่ (ติดตั้งอัปเดตตอนปิด) ให้หน้าต่างที่เหลือ
             if getattr(self, "_install_on_exit", False):
                 others[0]._install_on_exit = True; others[0].upd_rel = self.upd_rel
