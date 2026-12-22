@@ -166,6 +166,8 @@ QWidget#inspHost { background:%(bar)s; border-left:1px solid %(line)s; }
 QToolButton#foldBtn { border:1px solid %(line)s; border-radius:7px; padding:2px 8px; background:%(bar)s; color:%(ink)s; }
 QToolButton#foldBtn:hover { background:%(hover)s; }
 QLabel#inspTitle { font-weight:bold; color:%(ink)s; }
+QFrame#brand { background:%(chip)s; border:none; border-right:1px solid %(line)s; border-top-left-radius:11px; border-bottom-left-radius:11px; }
+QLabel#brandName { font-size:22px; font-weight:bold; color:%(ink)s; }
 QMenu { background:%(bar)s; color:%(ink)s; border:1px solid %(line)s; padding:4px; }
 QMenu::item { padding:6px 26px 6px 22px; border:1px solid transparent; border-radius:6px; color:%(ink)s; background:transparent; }
 QMenu::item:selected { background:%(soft)s; border:1px solid %(accent)s; }

@@ -4,11 +4,12 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidgetAction
+from PySide6.QtGui import QFontMetrics, QPainter, QPixmap
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget, QWidgetAction
 
 from . import chrome, recent
 from .i18n import tr
+from .paths import app_dir
 
 
 class _Row(QToolButton):
@@ -37,22 +38,56 @@ class _Row(QToolButton):
         self.dir.setText(QFontMetrics(self.dir.font()).elidedText(recent.folder(self.path), Qt.ElideMiddle, w))
 
 
-class RecentPanel(QFrame):
-    """รายการไฟล์ล่าสุดบนหน้าว่าง."""
-    opened = Signal(str)
-    browse = Signal()
-    SHOW = 8
+class _Logo(QWidget):
+    """ไอคอนโปรแกรม: ย่อจากรูปใหญ่ให้พอดีจุดจริงของจอ (จอ 125% ไม่เบลอ)."""
 
-    def __init__(self):
+    def __init__(self, size: int):
         super().__init__()
-        self.setObjectName("card"); self.setFixedWidth(620)
-        self.v = QVBoxLayout(self); self.v.setContentsMargins(14, 12, 14, 12); self.v.setSpacing(2)
+        self.setFixedSize(size, size); self.src = QPixmap(str(app_dir() / "assets" / "icon.png")); self.pix = None
+
+    def paintEvent(self, _):
+        if self.src.isNull():
+            return
+        r = self.devicePixelRatioF(); n = round(self.width() * r)
+        if self.pix is None or self.pix.width() != n:
+            self.pix = self.src.scaled(n, n, Qt.KeepAspectRatio, Qt.SmoothTransformation); self.pix.setDevicePixelRatio(r)
+        QPainter(self).drawPixmap(0, 0, self.pix)
+
+
+class RecentPanel(QFrame):
+    """หน้าแรก (ยังไม่เปิดไฟล์): ซ้าย = ไอคอนโปรแกรมกับคำสั่งเริ่มงาน, ขวา = ไฟล์ล่าสุด."""
+    opened = Signal(str)
+    SHOW, WIDTH, LEFT = 8, 900, 244
+
+    def __init__(self, version: str, actions):
+        """actions = [(ข้อความปุ่ม, ฟังก์ชัน)] ปุ่มแรกเป็นปุ่มหลัก."""
+        super().__init__()
+        self.setObjectName("card"); self.setMinimumWidth(600); self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        h = QHBoxLayout(self); h.setContentsMargins(1, 1, 1, 1); h.setSpacing(0)
+        left = QFrame(); left.setObjectName("brand"); left.setFixedWidth(self.LEFT); h.addWidget(left)
+        b = QVBoxLayout(left); b.setContentsMargins(24, 28, 24, 20); b.setSpacing(8)
+        self.logo = _Logo(88); b.addWidget(self.logo, 0, Qt.AlignHCenter); b.addSpacing(4)
+        t = QLabel("PDFThai"); t.setObjectName("brandName"); b.addWidget(t, 0, Qt.AlignHCenter)
+        t = QLabel(f"v{version}"); t.setObjectName("sub"); b.addWidget(t, 0, Qt.AlignHCenter); b.addSpacing(16)
+        self.buttons = []
+        for text, run in actions:
+            x = QPushButton(tr(text)); x.setMinimumHeight(34); x.clicked.connect(lambda _=False, run=run: run()); b.addWidget(x)
+            if not self.buttons:
+                x.setObjectName("okBtn")
+            self.buttons.append(x)
+        b.addSpacing(16); b.addStretch(1)
+        t = QLabel(tr("หรือลากไฟล์ PDF มาวางตรงไหนก็ได้")); t.setObjectName("sub"); t.setWordWrap(True); t.setAlignment(Qt.AlignCenter); b.addWidget(t)
+        self.v = QVBoxLayout(); self.v.setContentsMargins(16, 14, 16, 14); self.v.setSpacing(2); h.addLayout(self.v, 1)
         head = QHBoxLayout(); head.setSpacing(8); head.setContentsMargins(0, 0, 0, 6); self.v.addLayout(head)
-        t = QLabel(tr("ไฟล์ล่าสุด")); t.setObjectName("inspTitle"); head.addWidget(t, 1)
+        t = QLabel(tr("ไฟล์ล่าสุด")); t.setObjectName("inspTitle"); t.setMinimumHeight(32); head.addWidget(t, 1)
         self.clear_btn = QPushButton(tr("ล้างรายการ")); self.clear_btn.setToolTip(tr("ลบแค่รายชื่อ ไม่ได้ลบไฟล์")); self.clear_btn.clicked.connect(lambda: (recent.clear(), self.refresh())); head.addWidget(self.clear_btn)
-        b = QPushButton(tr("เปิดไฟล์อื่น…")); b.setObjectName("okBtn"); b.clicked.connect(self.browse); head.addWidget(b)
+        self.none = QLabel(tr("ยังไม่มีไฟล์ที่เคยเปิด")); self.none.setObjectName("sub"); self.v.addWidget(self.none)
         self.rows: list[_Row] = []
+        self.v.addStretch(1)
         self.refresh()
+
+    def sizeHint(self):
+        return QSize(self.WIDTH, super().sizeHint().height())
 
     def refresh(self):
         for r in self.rows:
@@ -61,8 +96,9 @@ class RecentPanel(QFrame):
         for path, when in recent.items()[:self.SHOW]:
             r = _Row(path, when); r.clicked.connect(lambda _=False, p=path: self.opened.emit(p))
             r.setContextMenuPolicy(Qt.CustomContextMenu); r.customContextMenuRequested.connect(lambda pos, r=r: self._menu(r, pos))
-            self.v.addWidget(r); self.rows.append(r)
-        self.setVisible(bool(self.rows))
+            self.v.insertWidget(self.v.count() - 1, r); self.rows.append(r)      # ก่อนช่องว่างท้ายสุด
+        self.none.setVisible(not self.rows); self.clear_btn.setVisible(bool(self.rows))
+        self.updateGeometry()
 
     def _menu(self, row, pos):
         m = QMenu(self); m.addAction(tr("เอาออกจากรายการ"), lambda: (recent.remove(row.path), self.refresh()))

@@ -1049,8 +1049,8 @@ def _(b):
     from . import recent
     from PySide6.QtWidgets import QMessageBox
     recent.clear(); w = b.win(); P = w.recent_panel; bad = []
-    if P.isVisible():
-        bad.append("empty list is shown")
+    if not P.isVisible() or not P.none.isVisible() or P.clear_btn.isVisible() or P.rows:
+        bad.append("start page without recent files")
     fs = [b.file(pages_doc(1), f"recent {k}.pdf") for k in range(3)]
     for f in (*fs, fs[0]):
         w.load(f)
@@ -1093,6 +1093,59 @@ def _(b):
     recent.clear(); P.refresh()
     if recent.items() or P.rows or not Path(fs[0]).exists():
         bad.append("clear")
+    return not bad, str(bad or "all parts")
+
+
+@check("start page: logo, 8 recent files without scrolling at 1280x720, combine files without an open file, status bar empties")
+def _(b):
+    from . import recent
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+    bad = []
+    for k in range(10):
+        recent.add(b.file(pages_doc(1), f"start {k}.pdf"))
+    w = b.win(size=(1280, 720)); P = w.recent_panel
+    sb = w.home.verticalScrollBar().maximum(), w.home.horizontalScrollBar().maximum()
+    if len(P.rows) != 8 or sb != (0, 0) or P.logo.src.isNull() or not P.logo.isVisible() or len(P.buttons) != 3:
+        bad.append(f"rows {len(P.rows)} scroll {sb} logo {P.logo.size()}")
+    x = P.logo.mapTo(P, P.logo.rect().center()).x(); r = P.rows[0].mapTo(P, P.rows[0].rect().center()).x()
+    if x > r or P.rows[-1].mapTo(P, P.rows[-1].rect().bottomLeft()).y() > P.height() or w.home.placeholder.isVisible():
+        bad.append(f"layout logo x {x} rows x {r}")
+    status = [c.isVisible() for c in w._doc_status]
+    if any(status):
+        bad.append(f"status bar without a file {status}")
+    # ลำดับตามชื่อ (2 ก่อน 10), ไฟล์มีรหัส, ไฟล์เสีย, รูป
+    fs = [b.file(pages_doc(n), f"part {k}.pdf") for k, n in ((10, 1), (2, 2), (1, 1))]
+    for f in fs:
+        d = pymupdf.open("pdf", Path(f).read_bytes()); d[0].insert_text((72, 400), Path(f).stem.replace(" ", "_")); Path(f).write_bytes(d.tobytes())
+    d = pymupdf.open("pdf", Path(fs[2]).read_bytes()); lock = b.file(pages_doc(1), "part 3.pdf"); d[0].insert_text((72, 430), "LOCKED")
+    Path(lock).write_bytes(d.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="pw"))
+    broken = b.file(pages_doc(1), "part 4.pdf"); Path(broken).write_bytes(b"not a pdf")
+    before = [Path(f).read_bytes() for f in (*fs, lock)]
+    main_open, ask, warn = b.main.QFileDialog.getOpenFileNames, QInputDialog.getText, QMessageBox.warning; seen = []
+    b.main.QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([*fs, lock, broken], ""))
+    QInputDialog.getText = staticmethod(lambda *a, **k: ("pw", True)); QMessageBox.warning = staticmethod(lambda *a, **k: seen.append(a[2]))
+    try:
+        P.buttons[1].click(); b.pump(150)
+        t = [p.get_text() for p in w.doc] if w.doc is not None else []
+        if len(t) != 5 or "part_1" not in t[0] or "part_2" not in t[1] or "LOCKED" not in t[3] or "part_10" not in t[4] or not w.dirty or w.path is not None:
+            bad.append(f"combined {[x.split()[-2:] for x in t]}")
+        if len(seen) != 1 or "part 4.pdf" not in seen[0]:
+            bad.append(f"skipped file not reported {seen}")
+        if [Path(f).read_bytes() for f in (*fs, lock)] != before or not all(c.isVisible() for c in w._doc_status[:3]):
+            bad.append("sources changed or status bar missing")
+        w.a_merge.trigger(); b.pump(80)                       # มีไฟล์เปิดอยู่: ต่อท้ายไฟล์นี้ ไม่เปิดแท็บใหม่
+        if w.tabs.count() != 1 or w.doc.page_count != 10:
+            bad.append(f"append: {w.tabs.count()} tabs {w.doc.page_count} pages")
+        QInputDialog.getText = staticmethod(lambda *a, **k: ("", False)); seen.clear()
+        w.a_merge.trigger(); b.pump(80)
+        if w.doc.page_count != 14 or "part 3.pdf" not in seen[0]:
+            bad.append("cancelled password")
+    finally:
+        b.main.QFileDialog.getOpenFileNames, QInputDialog.getText, QMessageBox.warning = main_open, ask, warn
+    w.cur.dirty = False; w.close_tab(0); b.pump(80)
+    if any(c.isVisible() for c in w._doc_status) or not P.isVisible():
+        bad.append("status bar keeps the closed file")
+    recent.clear()
     return not bad, str(bad or "all parts")
 
 
