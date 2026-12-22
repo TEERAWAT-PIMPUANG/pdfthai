@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import functools
 import html
 import json
 import os
@@ -18,6 +19,7 @@ import pymupdf
 
 from . import fontstyle
 from .paths import app_dir
+from .thaitext import fix_new_fonts, thai_runs, wrap_text
 
 TB_KEY = "PDFThaiTB"
 TBH_KEY = "PDFThaiTBH"   # ความสูงที่ผู้ใช้ลากกำหนด (pt) — ไม่มี = สูงพอดีข้อความ
@@ -167,10 +169,10 @@ _THAI = re.compile(r"[\u0e00-\u0e7f]+")
 
 
 def _setup(text: str, st: TBStyle):
-    """(css, archive, ฟังก์ชันแต่ง html). ฟอนต์ไม่มีอักษรไทย + ตัวหนา/เอียง: คำไทยใช้ Sarabun แบบเดียวกัน (ไม่งั้นไทยไม่หนา)."""
+    """(css, archive, ฟังก์ชันแต่ง html). ฟอนต์ไม่มีอักษรไทย: คำไทยใช้ Sarabun แบบเดียวกัน (ไม่งั้นไทยไม่หนา และคัดลอก/ค้นหาไม่ได้)."""
     fp = Path(st.usable_font())
     css, arch, deco = _css(st, fp), pymupdf.Archive(str(fp.parent)), (lambda h: h)
-    if (st.bold or st.italic) and _THAI.search(text) and not pymupdf.Font(fontfile=str(fp)).has_glyph(0x0E01):
+    if _THAI.search(text) and not pymupdf.Font(fontfile=str(fp)).has_glyph(0x0E01):
         th = Path(fontstyle.variant(bundled_font(), st.bold, st.italic))
         arch.add(str(th.parent))
         css += f" @font-face {{font-family: TH; src: url({th.name});}} .th {{font-family: TH;}}"
@@ -183,6 +185,50 @@ def _raised(text: str, st: TBStyle) -> tuple[str, float]:
     ในบรรทัดแรกหายบางส่วน: เริ่มกรอบให้สูงขึ้นแล้วเว้นช่องว่างเท่ากันไว้ข้างบน ข้อความอยู่ที่เดิม."""
     head = round(st.size * 0.6, 2)
     return f'<div style="padding-top: {head}pt; line-height: 0; font-size: 0"></div>' + _body(text), head
+
+
+def put_html(tp, rect: pymupdf.Rect, text: str, st: TBStyle, css: str, arch, deco) -> float:
+    """วางข้อความลงกรอบ -> ที่เหลือแนวตั้ง (pt, -1 = ไม่พอดี). ข้อความต้องไม่หายเงียบๆ:
+    MuPDF ตัดบรรทัดที่ช่องว่างเท่านั้น คำไทยติดกันยาวกว่ากรอบ (หรือคำเดียวยาวกว่ากรอบ) = ไม่วาดเลยทั้งกล่อง -> ตัดบรรทัดให้ก่อน."""
+    spare, doc = -1.0, tp.parent
+    start = doc.xref_length()
+    for k in (1.0, 0.94, 0.85, 0.7):             # วัดคลาดเคลื่อน (ฟอนต์สำรอง) -> ตัดให้แคบลงอีก
+        body, _head = _raised(_wrapped(text, (rect.width - HTML_DX) * k, st), st)
+        spare, _ = tp.insert_htmlbox(rect, deco(body), css=css, archive=arch, scale_low=1)
+        if spare >= 0:
+            break
+    if _THAI.search(text):
+        fix_new_fonts(doc, start, [_font_file(p) for p in {st.usable_font(), fontstyle.variant(bundled_font(), st.bold, st.italic)}], strict=True)
+    return spare
+
+
+@functools.lru_cache(maxsize=8)
+def _font_file(path: str) -> bytes:
+    return Path(path).read_bytes()
+
+
+def _wrapped(text: str, width: float, st: TBStyle) -> str:
+    """ขึ้นบรรทัดใหม่ในย่อหน้าที่ MuPDF ตัดเองไม่ได้ (มีคำไทย หรือมีคำยาวกว่ากรอบ) — ไทยตัดตามคำ. ย่อหน้าอื่นคงเดิม."""
+    if not text or width <= 1:
+        return text
+    fp = st.usable_font()
+    font = pymupdf.Font(fontfile=fp)
+    wide = lambda s, f=font: f.text_length(s, fontsize=st.size) > width
+    th = None
+    if _THAI.search(text) and not font.has_glyph(0x0E01):
+        th = _font_file(fontstyle.variant(bundled_font(), st.bold, st.italic))
+    out = []
+    for ln in text.split("\n"):
+        thai = _THAI.search(ln)
+        full = sum((pymupdf.Font(fontbuffer=th).text_length(r, fontsize=st.size) if t else font.text_length(r, fontsize=st.size))
+                   for r, t in thai_runs(ln)) if th and thai else font.text_length(ln, fontsize=st.size)
+        if full <= width or not (thai or any(wide(w) for w in ln.split())):
+            out.append(ln); continue
+        lead = ln[:len(ln) - len(ln.lstrip())]
+        rows = wrap_text(ln, _font_file(fp), st.size, width, th)
+        rows[0] = lead + rows[0].lstrip("\u00a0 ")
+        out += rows
+    return "\n".join(out)
 
 
 def first_baseline(st: TBStyle) -> float:
@@ -205,9 +251,8 @@ def _flow(tp, x0: float, y0: float, x1: float, text: str, st: TBStyle) -> float:
 
     def box(x, y, txt):
         # MuPDF วางตัวอักษรเยื้องขวา 1 pt จากขอบกรอบเสมอ -> ชดเชย ให้ตรงกับกล่องพิมพ์บนจอ
-        body, head = _raised(txt, st)
-        spare, _ = tp.insert_htmlbox(pymupdf.Rect(x - HTML_DX, y - head, max(x + 1, x1) - HTML_DX, y + big), deco(body), css=css,
-                                     archive=arch, scale_low=1)
+        head = _raised("", st)[1]
+        spare = put_html(tp, pymupdf.Rect(x - HTML_DX, y - head, max(x + 1, x1) - HTML_DX, y + big), txt, st, css, arch, deco)
         return big - spare if spare >= 0 else one
     if "\t" not in text:
         return box(x0, y0, text or " ")
@@ -229,9 +274,12 @@ def _flow(tp, x0: float, y0: float, x1: float, text: str, st: TBStyle) -> float:
         for i, seg in enumerate(ln.split("\t")):
             if i:
                 x = (int(x // TAB) + 1) * TAB
-            if seg and x0 + x < x1 - 1:
+            wd = font.text_length(seg, fontsize=st.size)
+            if seg and x and x0 + x + min(wd, 3 * st.size) > x1:      # แท็บพ้นขอบขวา -> ขึ้นบรรทัดใหม่ (ข้อความต้องไม่หาย)
+                y += h; x, h = 0.0, one
+            if seg:
                 h = max(h, box(x0 + x, y, seg) - extra)
-            x += font.text_length(seg, fontsize=st.size)
+            x += wd
         y += h
     flush()
     return y - y0 + extra

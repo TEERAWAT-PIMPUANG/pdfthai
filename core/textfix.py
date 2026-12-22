@@ -91,6 +91,31 @@ def _iou(a: bytes, b: bytes) -> float:
     return inter / union if union else 0.0
 
 
+def _known_font_map(basefont: str, buf: bytes, nglyphs: int, old: dict) -> dict:
+    """รหัสรูปอักษร -> ตัวอักษร จากตารางของฟอนต์เอง หรือฟอนต์ชื่อเดียวกันในเครื่อง/ที่มากับโปรแกรม (ไฟล์ที่บันทึกมักตัดตารางนี้ทิ้ง).
+    ใช้เมื่อค่าที่รู้อยู่แล้วตรงกันเกือบทั้งหมดเท่านั้น (กันฟอนต์ชื่อเดียวกันคนละรุ่น)."""
+    from . import fontdb
+    from .paths import app_dir
+    from .thaitext import _glyph_unicode_map
+    name = fontdb.norm(basefont.split("+", 1)[-1])
+    files = [f for f in (app_dir() / "fonts").glob("*.ttf") if fontdb.norm(f.stem) in (name, name + "regular")]
+    try:
+        files += [fontdb.by_name()[n] for n in (name, name + "regular") if n in fontdb.by_name()]
+    except Exception:
+        pass
+    for src in (buf, *files):
+        try:
+            data = src if isinstance(src, bytes) else open(src, "rb").read()
+            m = _glyph_unicode_map(data)
+            both = [g for g in old if g in m and old[g] != chr(g)]
+            same = sum(old[g] == m[g] for g in both)
+            if len(both) >= 5 and same >= 0.9 * len(both) and any(g not in old for g in m) and pymupdf.Font(fontbuffer=data).glyph_count == nglyphs:
+                return m
+        except Exception:
+            continue
+    return {}
+
+
 def repair_text_layer(doc: pymupdf.Document) -> int:
     """เติมค่าตัวอักษรที่หายไปใน ToUnicode. คืนจำนวนรูปอักษรที่ซ่อม."""
     try:
@@ -100,12 +125,17 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
     except ImportError:
         return 0
     # ตัวอักษรที่ถอดได้จริงต่อฟอนต์ (ชื่อ span)
+    # (MuPDF เรียกชื่อฟอนต์ตามไฟล์ฟอนต์ "Sarabun-Regular" แต่ในไฟล์อาจเขียน "Sarabun Regular" -> เทียบแบบตัดเครื่องหมาย)
+    key = lambda n: re.sub(r"[^a-z0-9\u0e00-\u0e7f]", "", n.split("+", 1)[-1].lower())
     seen: dict[str, set] = {}
+    alone: dict[str, set] = {}              # ตัวที่เคยตามหลังตัวอักษรที่ไม่ใช่ไทย
     for page in doc:
         for b in page.get_text("rawdict", flags=FLAGS_TEXT)["blocks"]:
             for ln in b.get("lines", []):
                 for s in ln["spans"]:
-                    seen.setdefault(s["font"], set()).update(c["c"] for c in s["chars"])
+                    cs, k = [c["c"] for c in s["chars"]], key(s["font"])
+                    seen.setdefault(k, set()).update(cs)
+                    alone.setdefault(k, set()).update(c for a, c in zip([" ", *cs], cs) if not "\u0e00" <= a <= "\u0e7f")
     fixed_total, done = 0, set()
     for page in doc:
         for xref, ext, ftype, basefont, *_ in page.get_fonts():
@@ -116,7 +146,7 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
             m = re.search(r"/ToUnicode (\d+) 0 R", obj)
             if not m or "/Identity-H" not in obj:
                 continue
-            chars = seen.get(basefont.split("+", 1)[-1], set()) | seen.get(basefont, set())
+            chars = seen.get(key(basefont), set())
             cmap_xref = int(m.group(1))
             old = _parse_cmap(doc.xref_stream(cmap_xref))
             values = set("".join(old.values()))
@@ -131,6 +161,7 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
                               and 0x80 <= ord(c) < nglyphs and not (0x0E00 <= ord(c) <= 0x0E7F)})
             if not unknown:
                 continue
+            exact = _known_font_map(basefont, buf, nglyphs, old)
             refs = []
             for gid, u in old.items():
                 if len(u) == 1 and not u.isspace():
@@ -139,16 +170,21 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
                         refs.append((u, shp))
             add = {}
             for gid in unknown:
+                if gid in exact:                 # รู้แน่จากตารางในฟอนต์ ไม่ต้องเดาจากรูปร่าง
+                    add[gid] = exact[gid]; continue
                 shp = _glyph_shape(tt, gid)
                 if not shp:
                     continue
                 scores = []
+                thai = chr(gid) not in alone.get(key(basefont), ())      # อยู่หลังตัวไทยเสมอ -> เทียบกับตัวไทยเท่านั้น (ไม้เอก คล้าย ')
                 for u, (bits, w, h) in refs:
+                    if thai and not "\u0e00" <= u <= "\u0e7f":
+                        continue
                     # วรรณยุกต์ที่ถูกยก/หลบ มักเป็นรูปย่อ (~0.75-0.8 เท่า) -> ยอมให้ขนาดต่างได้พอสมควร
                     if not (0.68 < shp[1] / w < 1.45 and 0.68 < shp[2] / h < 1.45):
                         continue
                     scores.append((_iou(shp[0], bits), u))
-                scores.sort(reverse=True)
+                scores = sorted(((v, u) for u, v in {u: v for v, u in sorted(scores)}.items()), reverse=True)      # คู่แข่งต้องเป็นคนละตัวอักษร
                 if scores and scores[0][0] >= 0.72 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.15):
                     add[gid] = scores[0][1]
             if add:

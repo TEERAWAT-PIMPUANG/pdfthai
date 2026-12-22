@@ -112,7 +112,7 @@ def font_list() -> list[tuple[str, str]]:
     return out
 
 
-def identify(font_bytes: bytes, chars: set[str], italic: bool = False) -> tuple[str, str, float] | None:
+def identify(font_bytes: bytes, chars: set[str], italic: bool = False, bold: bool = False) -> tuple[str, str, float] | None:
     """หาฟอนต์ในเครื่อง (หรือฟอนต์มาตรฐาน PDF) ที่ความกว้างตัวอักษรตรงกับฟอนต์ที่ฝังมา.
     คืน (ไฟล์ หรือ 'base14:รหัส', ชื่อ, ค่าคลาดเคลื่อนเฉลี่ย em) — None ถ้าเทียบไม่ได้."""
     try:
@@ -126,16 +126,16 @@ def identify(font_bytes: bytes, chars: set[str], italic: bool = False) -> tuple[
             probe[str(cp)] = emb.glyph_advance(cp)
     if len(probe) < 6:
         return None
-    cands = [(p, e["name"], e["w"], e.get("italic", False)) for p, e in database().items()]
+    cands = [(p, e["name"], e["w"], e.get("italic", False), e.get("bold", False)) for p, e in database().items()]
     for code, label in _BASE14.items():
-        cands.append((f"base14:{code}", label, _widths(pymupdf.Font(code)), False))
+        cands.append((f"base14:{code}", label, _widths(pymupdf.Font(code)), False, "bold" in label.lower()))
     best = None
-    for path, name, w, it in cands:
+    for path, name, w, it, bo in cands:
         common = [k for k in probe if k in w]
         if len(common) < len(probe) * 0.9:
             continue
         err = sum(abs(probe[k] - w[k]) for k in common) / len(common)
-        err += 0.0005 * (it != italic) + 0.0002 * path.startswith("base14:")  # เท่ากัน -> เลือกแบบตรง/ไฟล์จริง
+        err += 0.0005 * (it != italic) + 0.0008 * (bo != bold) + 0.0002 * path.startswith("base14:")  # เท่ากัน -> เลือกแบบตรง/ไฟล์จริง
         if best is None or err < best[2]:
             best = (path, name, err)
     return best

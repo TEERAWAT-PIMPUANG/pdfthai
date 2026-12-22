@@ -1,0 +1,707 @@
+"""ทดสอบบั๊กที่เคยเกิด (docs/LESSONS.md) ผ่านหน้าต่างจริง ด้วยข้อมูลสมมติเท่านั้น.
+
+เรียกจาก core/selftest.py. แต่ละข้อ = ฟังก์ชันที่มี @check("ชื่อ") คืน (ผ่าน, รายละเอียด) — ข้อหนึ่งล้มไม่ทำให้ข้ออื่นหยุด.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pymupdf
+
+from .paths import app_dir
+
+CHECKS: list = []
+
+
+def check(name: str):
+    def deco(fn):
+        CHECKS.append((name, fn)); return fn
+    return deco
+
+
+class Box:
+    """หน้าต่างโปรแกรม + ตัวช่วยคลิก/รอ/ถ่ายภาพ."""
+
+    def __init__(self, main, qa, folder: Path):
+        self.main, self.qa, self.dir, self.wins, self.n = main, qa, folder, [], 0
+
+    def pump(self, ms=60):
+        end = time.monotonic() + ms / 1000
+        while time.monotonic() < end:
+            self.qa.processEvents(); time.sleep(0.004)
+
+    def until(self, f, sec=20.0) -> bool:
+        end = time.monotonic() + sec
+        while time.monotonic() < end and not f():
+            self.pump(20)
+        return bool(f())
+
+    def file(self, doc, name="") -> str:
+        self.n += 1
+        f = self.dir / (name or f"t{self.n}.pdf"); f.write_bytes(doc.tobytes())
+        return str(f)
+
+    def win(self, doc=None, size=(1300, 800), mode=None):
+        w = self.main.MainWindow(); self.wins.append(w)
+        w.check_update = lambda *a, **k: None
+        w.resize(*size); w.show()
+        if doc is not None:
+            w.load(self.file(doc))
+        if mode:
+            w.set_mode(mode)
+        self.pump(250)
+        return w
+
+    def close(self):
+        for w in self.main._live_windows() if hasattr(self.main, "_live_windows") else self.wins:
+            for st in w._states():
+                st.dirty = False
+            w.close()
+        self.wins.clear(); self.pump(20)
+
+    def click(self, w, rect, page=0, mod=None):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        pw = w.viewer.pages[page]
+        QTest.mouseClick(pw, Qt.LeftButton, mod or Qt.NoModifier, pw.disp_rect(pymupdf.Rect(rect)).center().toPoint())
+        self.pump(150)
+
+
+def pages_doc(n=3, prefix="Page") -> pymupdf.Document:
+    d = pymupdf.open()
+    for i in range(n):
+        d.new_page().insert_text((72, 100), f"{prefix}{i + 1}", fontsize=30)
+    return d
+
+
+def form_doc() -> pymupdf.Document:
+    d = pymupdf.open(); p = d.new_page()
+    for k, v in enumerate(("Alpha", "Beta", "")):
+        f = pymupdf.Widget(); f.field_name, f.field_type = f"f{k}", pymupdf.PDF_WIDGET_TYPE_TEXT
+        f.rect, f.field_value, f.text_fontsize = pymupdf.Rect(100, 100 + 40 * k, 320, 122 + 40 * k), v, 11
+        if not k:                              # วัตถุที่ไม่มีใครใช้: บันทึกแล้วเลขวัตถุที่เหลือเลื่อน (แบบไฟล์จริงที่ผ่านการแก้มา)
+            for _n in range(5):
+                d.update_object(d.get_new_xref(), "<< /Junk true >>")
+        p.add_widget(f)
+    d = pymupdf.open("pdf", d.tobytes(garbage=0)); cat = d.pdf_catalog(); t, v = d.xref_get_key(cat, "AcroForm")
+    if t == "dict":                            # AcroForm เป็นวัตถุแยก (แบบไฟล์จริง): แบบที่ insert_pdf ล้างรายชื่อช่องของต้นทาง
+        x = d.get_new_xref(); d.update_object(x, v); d.xref_set_key(cat, "AcroForm", f"{x} 0 R")
+    return d
+
+
+def field(doc, name):
+    return next((x.field_value, x.text_fontsize, x.xref) for p in doc for x in p.widgets() if x.field_name == name)
+
+
+def texts(doc) -> list[str]:
+    return [p.get_text().strip() for p in doc]
+
+
+def ink(img, limit=120):
+    """กรอบของหมึกเข้มในภาพ (ซ้าย บน ขวา ล่าง) หรือ None."""
+    xs, ys = [], []
+    for y in range(img.height()):
+        for x in range(img.width()):
+            if img.pixelColor(x, y).lightness() < limit:
+                xs.append(x); ys.append(y)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def sarabun() -> str:
+    return str(app_dir() / "fonts" / "Sarabun-Regular.ttf")
+
+
+def latin_font() -> str:
+    """ฟอนต์อังกฤษในเครื่อง: Arial บน Windows, Liberation/DejaVu บน Linux; ไม่มีเลย = Sarabun."""
+    from . import fontdb
+    idx = fontdb.by_name()
+    return next((idx[n] for n in ("arial", "liberationsans", "liberationsansregular", "dejavusans") if n in idx), sarabun())
+
+
+# ---------------------------------------------------------------- แถบหน้า
+@check("page list: arrow keys change the page")
+def _(b):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    w = b.win(pages_doc()); th = w.thumbs; th.setFocus(); th.setCurrentRow(0); b.pump()
+    QTest.keyClick(th, Qt.Key_Down); b.pump(150); a = w.viewer.current
+    QTest.keyClick(th, Qt.Key_End); b.pump(150); z = w.viewer.current
+    return (a, z) == (1, 2), f"Down -> {a}, End -> {z}"
+
+
+def _drop(b, target, mime, pos, move=False):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+    acts = Qt.CopyAction | Qt.MoveAction
+    b.hold = mime
+    for ev in (QDragEnterEvent(pos, acts, mime, Qt.LeftButton, Qt.NoModifier), QDragMoveEvent(pos, acts, mime, Qt.LeftButton, Qt.NoModifier),
+               QDropEvent(QPointF(pos), acts, mime, Qt.LeftButton, Qt.NoModifier)):
+        b.qa.sendEvent(target, ev)
+    b.pump(300)
+
+
+@check("drop files: on the page list = insert there, on the page = new tab, never asks")
+def _(b):
+    from PySide6.QtCore import QMimeData, QPoint, QUrl
+    from PySide6.QtWidgets import QMessageBox
+    other = b.file(pages_doc(2, "New"), "other.pdf"); asked, old = [], QMessageBox.exec
+    QMessageBox.exec = lambda self: asked.append(self.text()) or 0
+    try:
+        w = b.win(pages_doc(3, "P")); th = w.thumbs
+        md = QMimeData(); md.setUrls([QUrl.fromLocalFile(other)])
+        r = th.visualItemRect(th.item(0))
+        accepts = th.viewport().acceptDrops()
+        _drop(b, th.viewport(), md, QPoint(r.center().x(), r.bottom() - 4))
+        got = texts(w.doc)
+        md2 = QMimeData(); md2.setUrls([QUrl.fromLocalFile(other)])
+        n = w.tabs.count(); _drop(b, w.viewer.viewport(), md2, QPoint(200, 200))
+        tab = w.tabs.count() - n, w.path.name if w.path else None
+    finally:
+        QMessageBox.exec = old
+    ok = accepts and got == ["P1", "New1", "New2", "P2", "P3"] and tab == (1, "other.pdf") and not asked
+    return ok, f"accepts={accepts} {got} new tab={tab} asked={asked}"
+
+
+@check("page list: drag several pages, no overlapping thumbnails")
+def _(b):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    w = b.win(pages_doc(5, "P")); th = w.thumbs
+    for row, mod in ((1, Qt.NoModifier), (2, Qt.ShiftModifier)):
+        QTest.mouseClick(th.viewport(), Qt.LeftButton, mod, th.visualItemRect(th.item(row)).center()); b.pump(80)
+    th.scrollToItem(th.item(4)); b.pump(60)
+    md = th.model().mimeData([th.indexFromItem(i) for i in th.selectedItems()])
+    r = th.visualItemRect(th.item(4)); _drop(b, th.viewport(), md, QPoint(r.center().x(), r.bottom() - 4))
+    rs = [th.visualItemRect(th.item(i)) for i in range(th.count())]
+    lap = any(rs[i].intersects(rs[j]) for i in range(5) for j in range(i))
+    got = texts(w.doc)
+    return got == ["P1", "P4", "P5", "P2", "P3"] and not lap, f"{got} overlap={lap}"
+
+
+@check("page list: thumbnails follow the panel width and never flip-flop")
+def _(b):
+    from PySide6.QtCore import Qt
+    w = b.win(pages_doc(3)); th = w.thumbs; sizes, wide = [], []
+    for width in (180, 340):
+        w.resizeDocks([w.dock_thumbs], [width], Qt.Horizontal); b.pump(350); sizes.append(th.iconSize().width())
+    for h in range(620, 900, 40):          # ความสูงที่แถบเลื่อนโผล่/หายพอดี
+        w.resize(1300, h); b.pump(60)
+        a = th.iconSize().width(); b.pump(200)
+        wide.append((a, th.iconSize().width(), th.horizontalScrollBar().maximum()))
+    ok = sizes[1] > sizes[0] + 80 and len({x for a, c, _h in wide for x in (a, c)}) == 1 and not any(h for *_x, h in wide)
+    return ok, f"icon widths {sizes}, while changing height {sorted(set(wide))}"
+
+
+@check("delete / undo: view stays, panel keeps its width, result is told in words")
+def _(b):
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtTest import QTest
+    w = b.win(pages_doc(8)); th = w.thumbs; w0 = w.dock_thumbs.width()
+    w.viewer.goto(5); b.pump(100); th.clearSelection(); th.setFocus()
+    QTimer.singleShot(250, lambda: b.qa.activeModalWidget() and QTest.keyClick(b.qa.activeModalWidget(), Qt.Key_Delete))
+    QTest.keyClick(th, Qt.Key_Delete); b.pump(250)
+    a = (w.doc.page_count, w.viewer.current, w.viewer.verticalScrollBar().value() > 100, w.dock_thumbs.width() - w0, "[" in w.thumb_count.text())
+    w.undo(); b.pump(250)
+    z = (w.doc.page_count, w.viewer.current, w.viewer.verticalScrollBar().value() > 100)
+    w.viewer.pages[w.viewer.current].setFocus(); QTest.keyClick(w.viewer.pages[w.viewer.current], Qt.Key_Delete)
+    hint = w.state_label.text()
+    return a == (7, 5, True, 0, True) and z == (8, 5, True) and hint.startswith("["), f"delete {a}, undo {z}, Delete on the page: {hint[:40]!r}"
+
+
+@check("rotate one page: the others stay, pages never overlap")
+def _(b):
+    w = b.win(pages_doc(4)); th = w.thumbs
+    th.item(2).setSelected(True); w._rotate_from_thumb(2, 90); b.pump(300)
+    w.viewer.set_doc(w.doc); b.pump(250)
+    rot = [p.rotation for p in w.doc]
+    g = [x.geometry() for x in w.viewer.pages]
+    lap = any(g[i].intersects(g[i + 1]) for i in range(3))
+    kids = sum(isinstance(c, b.main.PageWidget) and c.isVisible() for c in w.viewer.container.children() if hasattr(c, "isVisible"))
+    return rot == [0, 0, 90, 0] and not lap and kids == 4, f"rotation {rot} overlap={lap} page widgets={kids}"
+
+
+@check("page numbers change: [Check] marks and running OCR follow their page")
+def _(b):
+    w = b.win(pages_doc(5)); v, st = w.viewer, w.cur
+
+    class Job:
+        index = 3
+    v.ocr_review, st.auto_ocr_tried, st.ocr_worker = {3: ["m"]}, {0, 3}, Job()
+    seen = []
+
+    def note():
+        seen.append((dict(v.ocr_review), set(st.auto_ocr_tried), st.ocr_worker.index))
+    from .pagetree import remove_pages
+    w._snapshot(); st.doc, _why = remove_pages(st.doc, [1], w.history[-1]["data"]); w._changed("x"); note()
+    w.undo(); note()
+    w.reorder_pages([3, 0, 1, 2, 4]); note()
+    w._write(str(b.dir / "follow.pdf"))
+    w._snapshot(); st.doc, _why = remove_pages(st.doc, [0], w.history[-1]["data"]); w._changed("x"); note()
+    st.ocr_worker = None
+    want = [({2: ["m"]}, {0, 2}, 2), ({3: ["m"]}, {0, 3}, 3), ({0: ["m"]}, {1, 0}, 0), ({}, {0}, -1)]
+    return seen == want, str(seen)
+
+
+# ---------------------------------------------------------------- ฟอร์ม
+@check("form: fill on the page without a pop-up, save while typing, click again after saving")
+def _(b):
+    from PySide6.QtWidgets import QInputDialog
+    names = ("getText", "getItem", "getMultiLineText"); old, pop = [getattr(QInputDialog, n) for n in names], []
+    for n in names:
+        setattr(QInputDialog, n, staticmethod(lambda *a, **k: (pop.append(1), ("", False))[1]))
+    try:
+        w = b.win(form_doc()); b.click(w, (100, 180, 320, 202)); ed = w._ff()
+        if ed is None:
+            return False, "field did not open"
+        ed.insertPlainText("Gamma 42"); w.tb_panel.size_box.setValue(9); b.pump()
+        right = w.inspector() is w.tb_panel
+        w.save(); b.pump(150)
+        saved = field(pymupdf.open("pdf", Path(w.path).read_bytes()), "f2")[:2]
+        b.click(w, (100, 100, 320, 122)); again = w._ff() is not None and w._ff().text()
+    finally:
+        for n, f in zip(names, old):
+            setattr(QInputDialog, n, f)
+    return saved == ("Gamma 42", 9) and again == "Alpha" and right and not pop, f"saved {saved}, reopened {again!r}, panel on the right={right}, pop-ups={len(pop)}"
+
+
+@check("form: Clear form really empties text fields")
+def _(b):
+    from PySide6.QtWidgets import QMessageBox
+    old = QMessageBox.question; QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+    try:
+        w = b.win(form_doc()); w.clear_form(); b.pump(100)
+    finally:
+        QMessageBox.question = old
+    d = pymupdf.open("pdf", w.doc.tobytes()); vals = [field(d, f"f{k}")[0] for k in range(3)]
+    left = [t for t in ("Alpha", "Beta") if t in d[0].get_text()]
+    return not any(vals) and not left, f"values {vals}, still drawn {left}"
+
+
+@check("form: other fields stay visible while page text is edited")
+def _(b):
+    d = form_doc(); d[0].insert_text((100, 300), "Editable line", fontsize=14)
+    w = b.win(d, mode="edittext"); pw = w.viewer.pages[0]
+    r = pw.disp_rect(pymupdf.Rect(103, 103, 200, 119)).toRect(); before = ink(pw.grab(r).toImage())
+    for _k in range(2):                    # ครั้งที่สองคือครั้งที่เคยหาย
+        w._start_inline(0, next(p for p in w.viewer.paras_on(0) if "Editable" in p.text)); w.viewer.inline.edit.insertPlainText("X "); b.pump(500)
+        now = ink(pw.grab(r).toImage()); w.viewer.inline.cancel(); b.pump(100)
+    return before is not None and now == before, f"ink before {before}, while editing {now}"
+
+
+# ---------------------------------------------------------------- แก้ข้อความ
+def _edit(doc, find: str, new: str, **opts):
+    from .textedit import BlockEditor, BlockOptions, paragraphs_on_page
+    pa = next(p for p in paragraphs_on_page(doc[0]) if find in p.text)
+    ed = BlockEditor(doc, pa); r = ed.commit(pa.text.replace(find, new), BlockOptions(**opts))
+    return r
+
+
+@check("edit text: click does not move or change the text")
+def _(b):
+    d = pymupdf.open(); p = d.new_page(); p.insert_font("ar", latin_font())
+    p.insert_text((80, 120), "Shipment details for container", fontname="ar", fontsize=14)
+    w = b.win(d, mode="edittext"); pw = w.viewer.pages[0]; r = pw.disp_rect(pymupdf.Rect(82, 108, 270, 118)).toRect()
+    a = ink(pw.grab(r).toImage(), 110)
+    b.click(w, (80, 108, 270, 122)); b.pump(300); ed = w.viewer.inline
+    if ed is None:
+        return False, "editor did not open"
+    ed.edit.clearFocus(); b.pump(60); z = ink(pw.grab(r).toImage(), 110)
+    label = bool(ed.pw is pw)
+    w.viewer.finish_inline(); b.pump(200)
+    ok = a and z and all(abs(x - y) <= 2 for x, y in zip(a, z)) and not w.cur.dirty
+    return ok and label, f"ink before {a}, in the editor {z}, file changed={w.cur.dirty}"
+
+
+@check("edit text: a Thai word keeps the original font for the rest")
+def _(b):
+    d = pymupdf.open(); p = d.new_page(); p.insert_font("ar", latin_font())
+    p.insert_text((80, 120), "Total amount due", fontname="ar", fontsize=14)
+    d = pymupdf.open("pdf", d.tobytes()); was = {s["font"] for x in d[0].get_text("dict")["blocks"] for l in x["lines"] for s in l["spans"]}
+    r = _edit(d, "amount", "ยอดเงิน")
+    fonts = {s["text"].strip(): s["font"] for x in d[0].get_text("dict")["blocks"] for l in x["lines"] for s in l["spans"] if s["text"].strip()}
+    latin = {f for t, f in fonts.items() if "Total" in t or "due" in t}; thai = {f for t, f in fonts.items() if "ยอด" in t}
+    same = {f.split("+")[-1].split("-")[0].lower() for f in latin} == {f.split("+")[-1].split("-")[0].lower() for f in was}
+    return r.ok and same and bool(thai), f"was {was}, now {fonts}"
+
+
+@check("edit text: pushing content down leaves no hidden duplicates, words are not split")
+def _(b):
+    d = pymupdf.open(); p = d.new_page(width=320, height=500); p.insert_font("ar", latin_font())
+    for i, t in enumerate(("The declared value(s) of goods", "are listed in the table below.")):
+        p.insert_text((40, 80 + i * 16), t, fontname="ar", fontsize=12)
+    p.insert_text((40, 114), "UNIQUEWORD stays once", fontname="ar", fontsize=12)
+    d = pymupdf.open("pdf", d.tobytes()); y0 = d[0].search_for("UNIQUEWORD")[0].y0
+    r = _edit(d, "below.", "below, with every item value(s) and the full description of each item value(s) added here.", push=True)
+    d = pymupdf.open("pdf", d.tobytes()); t = d[0].get_text().replace("\xa0", " ")
+    hits = d[0].search_for("UNIQUEWORD"); split = t.count("value(s)")
+    return r.ok and len(hits) == 1 and hits[0].y0 > y0 + 5 and split == 3, f"copies={len(hits)}, moved {hits[0].y0 - y0 if hits else 0:.0f} pt, value(s) intact {split}/3"
+
+
+@check("edit text: missing font is told in words and keeps the width")
+def _(b):
+    from .textedit import BlockEditor, paragraphs_on_page
+    d = pymupdf.open(); p = d.new_page(); p.insert_text((80, 120), "Reference number 12345", fontname="helv", fontsize=14)
+    for x in range(1, d.xref_length()):            # ฟอนต์ที่ไม่มีทั้งในไฟล์และในเครื่อง
+        if d.xref_get_key(x, "Subtype")[1] == "/Type1":
+            d.xref_set_key(x, "BaseFont", "/NoSuchFontXyz")
+    d = pymupdf.open("pdf", d.tobytes()); pa = paragraphs_on_page(d[0])[0]; wd = pa.bbox.width
+    ed = BlockEditor(d, pa); kinds = {f[3] for f in ed.fonts_for("Reference number 12346").fonts.values()}
+    r = ed.commit("Reference number 12346", __import__("core.textedit", fromlist=["x"]).BlockOptions())
+    now = paragraphs_on_page(d[0])[0].bbox.width
+    return r.ok and r.font_kind in ("fallback", "substitute") and abs(now - wd) < wd * 0.06, f"font {r.font_label!r} ({r.font_kind}, {kinds}), width {wd:.0f} -> {now:.0f}"
+
+
+@check("edit text: embedded font is found although its name is written differently")
+def _(b):
+    from .textedit import _embedded_font
+    d = pymupdf.open(); p = d.new_page(); p.insert_font("s", sarabun()); p.insert_text((80, 120), "ทดสอบ", fontname="s", fontsize=14)
+    d = pymupdf.open("pdf", d.tobytes()); base = d[0].get_fonts()[0][3].split("+")[-1]
+    names = ["Sarabun-Regular", "Sarabun Regular", "Sarabun", "SarabunRegular"]
+    assert "sarabun" in base.lower(), base; got = [bool(_embedded_font(d, d[0], n)) for n in names]; other = _embedded_font(d, d[0], "Tahoma")
+    return all(got) and other is None, f"{dict(zip(names, got))}, other font: {other is not None}"
+
+
+@check("repair: Thai text that copies as garbage")
+def _(b):
+    import re
+    from .textfix import repair_text_layer
+    from .thaitext import _CMAP_HEAD, _CMAP_TAIL, _parse_cmap
+    want = "ชื่อ ที่อยู่ นี้ ก่อน ป้าย"; ar = pymupdf.Archive(str(Path(sarabun()).parent)); d = pymupdf.open()
+    css = "@font-face {font-family: S; src: url(Sarabun-Regular.ttf);} * {font-family: S; font-size: 20pt;}"
+    d.new_page().insert_htmlbox(pymupdf.Rect(80, 80, 500, 200), f"<div>abc</div><div>{want}</div>", css=css, archive=ar)
+    for x in range(1, d.xref_length()):     # วรรณยุกต์ที่ถูกจัดตำแหน่งไม่มีค่าตัวอักษร = ไฟล์แบบที่คัดลอกแล้วเพี้ยน
+        m = re.search(r"/ToUnicode (\d+) 0 R", d.xref_object(x, compressed=True))
+        if m:
+            t = {g: u for g, u in _parse_cmap(d.xref_stream(int(m[1]))).items() if u != chr(g)}
+            d.update_stream(int(m[1]), _CMAP_HEAD + b"%d beginbfchar\n" % len(t) + b"".join(b"<%04X> <%s>\n" % (g, u.encode("utf-16-be").hex().encode()) for g, u in t.items())
+                            + b"endbfchar\n" + _CMAP_TAIL)
+    line = lambda: d[0].get_text().strip().split("\n")[-1].strip()
+    d = pymupdf.open("pdf", d.tobytes()); broken = line(); n = repair_text_layer(d); d = pymupdf.open("pdf", d.tobytes()); fixed = line()
+    return broken != want and n > 0 and fixed == want and repair_text_layer(d) == 0, f"{broken!r} -> {fixed!r}, {n} glyphs"
+
+
+# ---------------------------------------------------------------- ภาษาไทย
+@check("search: Thai tone mark stored before the vowel; wrapped text has no hidden spaces")
+def _(b):
+    from .thaitext import normalize_thai, search_page
+    from . import textbox as T
+    d = pymupdf.open(); p = d.new_page(); p.insert_font("s", sarabun())
+    p.insert_text((80, 100), "ท\u0e48\u0e35น\u0e49\u0e35", fontname="s", fontsize=16)       # วรรณยุกต์มาก่อนสระ (แบบ Loma)
+    st = T.with_changes(T.load_default("addtext"), size=14)
+    T.add_page_text(p, pymupdf.Rect(80, 200, 220, 230), "บริษัทขนส่งสินค้าระหว่างประเทศจำกัดมหาชน", st, wrap=True)
+    d = pymupdf.open("pdf", d.tobytes()); p = d[0]
+    hit = len(search_page(p, "ที่")), len(search_page(p, "ขนส่ง")); zw = "\u200b" in p.get_text()
+    return hit[0] >= 1 and hit[1] >= 1 and not zw and normalize_thai("ท\u0e48\u0e35") == "ท\u0e35\u0e48", f"hits {hit}, zero-width spaces={zw}"
+
+
+# ---------------------------------------------------------------- กล่องข้อความ / คอมเมนต์
+@check("text box: typing looks the same as the finished box")
+def _(b):
+    from . import textbox as T
+    w = b.win(pymupdf.open("pdf", pages_doc(1).tobytes())); w.set_mode("comment"); b.pump(100); bad, seen = [], []
+    for k, path in enumerate((sarabun(), latin_font())):
+        st = T.with_changes(T.load_default(), font_path=path, font_name=Path(path).stem, size=16, border=None, bw=0, fill=None)
+        y = 200 + 120 * k
+        w._tb_new(0, pymupdf.Rect(100, y, 330, y + 20)); ed = w.viewer.inline; ed.apply_style(st)
+        ed.insertPlainText("Hello Box\nline two"); b.pump(80); pw = w.viewer.pages[0]
+        g = pw.disp_rect(pymupdf.Rect(98, y - 6, 335, y + 60)).toRect()
+        c = ed.textCursor(); c.movePosition(c.MoveOperation.Start); ed.setTextCursor(c); ed.clearFocus(); ed.setCursorWidth(0); b.pump(40)
+        a = _text_ink(pw.grab(g).toImage()); w.viewer.finish_inline(); w.viewer.select_ann(None); b.pump(300)
+        z = _text_ink(pw.grab(g).toImage()); seen.append((Path(path).stem, a, z))
+        if not a or not z or any(abs(x - y_) > 2 for x, y_ in zip(a, z)):
+            bad.append(Path(path).stem)
+    return not bad, str(seen)
+
+
+def _text_ink(img):
+    """กรอบหมึกดำของตัวหนังสือ โดยไม่นับเส้นตรงยาวของกรอบ/จุดจับ (แถวหรือคอลัมน์ที่มืดเกิน 60%)."""
+    W, H = img.width(), img.height()
+    dark = [[max(img.pixelColor(x, y).red(), img.pixelColor(x, y).green(), img.pixelColor(x, y).blue()) < 110 for x in range(W)] for y in range(H)]
+    ys = [y for y in range(H) if 0 < sum(dark[y]) < 0.6 * W]; xs = [x for x in range(W) if 0 < sum(dark[y][x] for y in range(H)) < 0.6 * H]
+    return (xs[0], ys[0], xs[-1], ys[-1]) if xs and ys else None
+
+
+@check("text never disappears: long Thai without spaces in a narrow box, searchable after saving")
+def _(b):
+    from . import formfield as F, textbox as T
+    from .thaitext import search_page
+    long = "ที่อยู่บริษัทขนส่งสินค้าระหว่างประเทศจำกัดมหาชน"; bad = []
+    same = lambda a, z: "".join(a.split()).replace("\u0e4d\u0e32", "\u0e33") == "".join(z.split())
+    for path in (sarabun(), latin_font()):
+        st = T.with_changes(T.load_default(), font_path=path, font_name=Path(path).stem, size=14)
+        for t in (long, "A\t" + long, "Internationalizationofcontainers and " + long):
+            for width in (140, 60):
+                r = pymupdf.Rect(80, 200, 80 + width, 230)
+                d = pymupdf.open(); T.add_textbox(d.new_page(), r, t, st); e = pymupdf.open(); T.add_page_text(e.new_page(), r, t, st, wrap=True)
+                for kind, x in (("box", d), ("page text", e)):
+                    x = pymupdf.open("pdf", x.tobytes())
+                    if not same(x[0].get_text(), t) or not search_page(x[0], "ที่อยู่"):
+                        bad.append((kind, Path(path).stem, width, x[0].get_text()[:20]))
+    d = pymupdf.open(); p = d.new_page(); f = pymupdf.Widget(); f.field_name, f.field_type = "a", pymupdf.PDF_WIDGET_TYPE_TEXT
+    f.field_flags, f.rect, f.text_fontsize = pymupdf.PDF_TX_FIELD_IS_MULTILINE, pymupdf.Rect(80, 100, 220, 220), 12
+    p.add_widget(f); d = pymupdf.open("pdf", d.tobytes()); w = next(d[0].widgets()); x = w.xref; st = T.with_changes(F.style_of(d[0], w), size=12)
+    F.set_field(d, 0, x, long, st); got = pymupdf.open("pdf", d.tobytes())[0].get_text()
+    if not same(got, long):
+        bad.append(("form field", got[:20]))
+    return not bad, f"wrong: {bad[:4]}"
+
+
+@check("text box: border keeps its colour")
+def _(b):
+    from . import textbox as T
+    d = pymupdf.open(); p = d.new_page(); st = T.with_changes(T.load_default(), border=(0, 0, 1), bw=3, fill=None)
+    r = pymupdf.Rect(T.add_textbox(p, pymupdf.Rect(100, 100, 260, 130), "x", st).rect)
+    px = pymupdf.open("pdf", d.tobytes())[0].get_pixmap(dpi=144)
+    near = [px.pixel(int(r.x0 * 2) + k, int((r.y0 + r.y1))) for k in range(0, 9)]
+    return any(c[2] > 200 and c[0] < 80 for c in near), f"pixels at the left edge {sorted(set(near))[:3]}"
+
+
+@check("text box: can be clicked and deleted right after saving")
+def _(b):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from . import textbox as T
+    d = pages_doc(1)
+    for _n in range(6):                        # วัตถุที่ไม่มีใครใช้ -> บันทึกแล้วเลขวัตถุเลื่อน
+        d.update_object(d.get_new_xref(), "<< /Junk true >>")
+    for y, t in ((300, "Box one"), (400, "Box two")):
+        T.add_textbox(d[0], pymupdf.Rect(100, y, 260, y + 20), t, T.load_default())
+    w = b.win(mode="pointer"); w.load(b.file(d)); w.set_mode("pointer"); w.viewer.set_doc(w.doc); b.pump(150)
+    for _n in range(6):
+        w.doc.update_object(w.doc.get_new_xref(), "<< /Junk true >>")
+    T.add_textbox(w.doc[0], pymupdf.Rect(100, 500, 260, 520), "Box three", T.load_default()); w._changed("t"); b.pump(150)
+    before = max(x.xref for x in w.doc[0].annots()); b.click(w, (110, 503, 250, 518)); a = w.viewer.sel_ann is not None
+    b.click(w, (300, 600, 320, 620)); w._write(w.cur.path and str(w.cur.path)); b.pump(100); after = max(x.xref for x in w.doc[0].annots())
+    b.click(w, (110, 503, 250, 518)); z = w.viewer.sel_ann is not None
+    QTest.keyClick(w.viewer.pages[0], Qt.Key_Delete); b.pump(200); left = [x.info["content"] for x in w.doc[0].annots()]
+    return a and z and before != after and left == ["Box one", "Box two"], f"object number {before} -> {after}, selected {a}/{z}, left {left}"
+
+
+@check("comments: select all + Delete removes every one, one undo restores")
+def _(b):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    d = pages_doc(2)
+    for p in d:
+        for i in range(3):
+            p.add_text_annot((300, 200 + i * 40), f"note {i}")
+    w = b.win(d); w._show_comments(); b.pump(120); n = w.cm_list.count(); w.cm_list.setFocus()
+    w.cm_list.setCurrentRow(0); w.cm_list.selectAll(); QTest.keyClick(w.cm_list, Qt.Key_Delete); b.pump(200); left = w.cm_list.count()
+    w.undo(); b.pump(150)
+    return (n, left, w.cm_list.count()) == (6, 0, 6), f"{n} -> {left}, after undo {w.cm_list.count()}"
+
+
+@check("pointer: click a highlight, Delete removes it")
+def _(b):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    d = pages_doc(1); r = d[0].search_for("Page1")[0]; d[0].add_highlight_annot(r)
+    w = b.win(d, mode="pointer"); b.click(w, r); sel = w.viewer.sel_ann is not None
+    QTest.keyClick(w.viewer.pages[0], Qt.Key_Delete); b.pump(200)
+    return sel and not list(w.doc[0].annots()) and "Page1" in w.doc[0].get_text(), f"selected={sel}, left={len(list(w.doc[0].annots()))}"
+
+
+@check("right-click menu: the item under the mouse stays readable")
+def _(b):
+    from PySide6.QtWidgets import QMenu
+    w = b.win(); m = QMenu(w); acts = [m.addAction("Delete highlight"), m.addAction("Copy text")]
+    m.popup(w.mapToGlobal(w.rect().center())); m.setActiveAction(acts[0]); b.pump(120)
+    img = m.grab(m.actionGeometry(acts[0])).toImage(); m.close()
+    L = [img.pixelColor(x, y).lightness() for y in range(4, img.height() - 4) for x in range(8, img.width() - 8)]
+    bg = sorted(L)[len(L) // 2]; far = sum(abs(v - bg) > 110 for v in L)
+    return far > 30, f"background {bg}, contrasting pixels {far}"
+
+
+# ---------------------------------------------------------------- OCR
+def scan_doc() -> pymupdf.Document:
+    d = pages_doc(1, "Invoice 2569/00"); px = d[0].get_pixmap(dpi=200)
+    s = pymupdf.open(); s.new_page().insert_image(s[0].rect, pixmap=px)
+    return s
+
+
+@check("auto OCR: progress card with %, does not block, text usable once")
+def _(b):
+    from .ocr import add_ocr_layer, is_scanned_page, remove_ocr_text
+    w = b.win(scan_doc()); seen = []
+    if not (w.tessdata and w.tess_exe):
+        return False, "no tesseract"
+    w.set_mode("edittext")
+    end = time.monotonic() + 40
+    while time.monotonic() < end:
+        b.pump(15)
+        if w.busy_active():
+            seen.append((w.busy.pct.text(), w.busy.modal, w.busy.title.text()))
+        if getattr(w, "_auto_ocr_worker", None) is None and "2569" in w.doc[0].get_text():
+            break
+    n = w.doc[0].get_text().count("2569"); gone = not w.busy_active(); p = w.doc[0]
+    pct = [int(s[0].strip("~%") or 0) for s in seen]
+    remove_ocr_text(p, [p.rect]); left = p.get_text().strip()
+    ok = seen and n == 1 and gone and not left and not any(m for _a, m, _t in seen) and pct == sorted(pct) and any("%" in s[0] for s in seen)
+    return bool(ok), f"card seen {len(seen)}x, {pct[:1]}..{pct[-1:]}%, copies of the text {n}, card closed={gone}, left after removal {left!r}"
+
+
+@check("closing the program while OCR is reading")
+def _(b):
+    w = b.win(scan_doc()); w.set_mode("edittext"); b.until(lambda: getattr(w, "_auto_ocr_worker", None) is not None, 5); wk = getattr(w, "_auto_ocr_worker", None)
+    if wk is None:
+        return False, "OCR did not start"
+    for st in w._states():
+        st.dirty = False
+    t = time.monotonic(); w.close(); took = time.monotonic() - t
+    return not w.isVisible() and wk.isFinished() and took < 8, f"closed in {took:.1f}s, thread finished={wk.isFinished()}"
+
+
+# ---------------------------------------------------------------- หน้าต่าง
+@check("several right panels at once on a small screen: nothing squashed")
+def _(b):
+    w = b.win(pages_doc(1), size=(1280, 640), mode="comment"); w._show_comments(); w.dock_history.show(); w.set_mode("comment"); b.pump(250)
+    P = w.tb_panel; hs = [(type(x).__name__, x.height(), x.minimumSizeHint().height()) for x in (P.font_box, P.size_box, P.color_box, P.width_box, P.fill_box, P.style_row.under)]
+    return all(h >= m - 1 for _n, h, m in hs), str(hs)
+
+
+@check("All tools: names never run into shortcuts (Thai and English)")
+def _(b):
+    from PySide6.QtGui import QFontMetrics
+    from . import i18n
+    old, out, bad = i18n.LANG, [], []
+    try:
+        for lang in ("th", "en"):
+            i18n.LANG = lang; w = b.win(size=(1280, 720)); w.all_tools.popup(w.all_btn); b.pump(150)
+            for c, _a in w.all_tools.chips:
+                sc = QFontMetrics(c._sc_font()).horizontalAdvance(c.shortcut_text) + 10 if c.shortcut_text else 0
+                if QFontMetrics(c._text_font()).horizontalAdvance(c.text()) + 9 + 16 + 8 + sc > c.width() + 1 or len(c.text()) < min(4, len(c.label)):
+                    bad.append((lang, c.text()))
+            out.append((lang, len(w.all_tools.chips), w.all_tools._ncols)); w.all_tools.close(); b.close()
+    finally:
+        i18n.LANG = old
+    return not bad and all(n > 20 for _l, n, _c in out), f"{out} overlapping: {bad[:4]}"
+
+
+@check("arrows are visible in number boxes and drop-downs")
+def _(b):
+    from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QVBoxLayout, QWidget
+    from . import chrome
+    h = QWidget(); h.setStyleSheet(chrome.qss()); lay = QVBoxLayout(h); sp, cb = QDoubleSpinBox(), QComboBox(); cb.addItems(["Font"])
+    lay.addWidget(sp); lay.addWidget(cb); h.resize(260, 90); h.show(); b.pump(150)
+    n = []
+    for x, side in ((sp, 22), (cb, 24)):
+        im = x.grab().toImage(); k = im.devicePixelRatio()
+        L = [im.pixelColor(i, j).lightness() for i in range(int(im.width() - side * k), int(im.width() - 3 * k)) for j in range(int(3 * k), int(im.height() - 3 * k))]
+        bg = sorted(L)[len(L) // 2]; n.append(sum(abs(v - bg) > 90 for v in L))
+    h.close()
+    return n[0] > 8 and n[1] > 4, f"arrow pixels: number box {n[0]}, drop-down {n[1]}"
+
+
+@check("properties panel: stays put when things are selected; fold is remembered")
+def _(b):
+    from . import textbox as T
+    w = b.win(pages_doc(1)); base = (w.edit_bar.isVisible(), w.edit_bar.width(), w.viewer.width(), round(w.viewer.zoom, 3)); seen = {base}
+    w._snapshot(); a = T.add_textbox(w.doc[0], pymupdf.Rect(80, 300, 300, 320), "box", T.load_default()); x = a.xref; del a
+    w._changed("t", rebuild=False, pages=[0])
+    for step in (lambda: w.viewer.select_ann(0, x), lambda: w.viewer.select_ann(None), lambda: w.set_mode("edittext"),
+                 lambda: w._start_inline(0, w.viewer.paras_on(0)[0]), lambda: w.viewer.inline.cancel(), lambda: w.set_mode("comment"), lambda: w.set_mode("pointer")):
+        step(); b.pump(120); seen.add((w.edit_bar.isVisible(), w.edit_bar.width(), w.viewer.width(), round(w.viewer.zoom, 3)))
+    w.props_fold.click(); b.pump(150); fold = w.edit_bar.width(); w2 = b.win(); kept = w2.props_collapsed
+    w.props_edge.click(); b.pump(150); back = w.edit_bar.width()
+    return len(seen) == 1 and base[0] and fold < 60 and kept and back == base[1], f"sizes {seen}, folded {fold}, remembered={kept}, open again {back}"
+
+
+@check("top bars: tabs above the tools, equal widths, low, nothing hidden behind »")
+def _(b):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QToolBar, QToolButton
+    from . import i18n
+    old, out, ok = i18n.LANG, [], True
+    try:
+        for lang in ("th", "en"):
+            i18n.LANG = lang; w = b.win(size=(1280, 720))
+            for k in range(3):
+                w.load(b.file(pages_doc(1), f"{lang} a rather long file name {k}.pdf"))
+            b.pump(250); tb = w.seg_tabs; ws = {tb.tabRect(i).width() for i in range(tb.count())}
+            above = w.tabs_tb.mapTo(w, QPoint(0, 0)).y() < w.tool_tb.mapTo(w, QPoint(0, 0)).y(); high = w.tabs_tb.height() + w.tool_tb.height()
+            hid = [t.objectName() for t in w.findChildren(QToolBar) if t.isVisible() for x in t.findChildren(QToolButton, "qt_toolbar_ext_button") if x.isVisible()]
+            out.append((lang, above, len(ws), high, hid, w.files_btn.text())); ok &= above and len(ws) == 1 and high <= 125 and not hid and "(3)" in w.files_btn.text(); b.close()
+    finally:
+        i18n.LANG = old
+    return bool(ok), str(out)
+
+
+@check("window opens inside the screen")
+def _(b):
+    w = b.main.MainWindow(); b.wins.append(w); b.main._show_on_screen(w); b.pump(150)
+    av, g = w.screen().availableGeometry(), w.frameGeometry()
+    return g.top() >= av.top() - 1 and (w.isMaximized() or av.adjusted(-10, -10, 10, 10).contains(g)), f"screen {av.width()}x{av.height()}, window top {g.top()}, maximized={w.isMaximized()}"
+
+
+@check("pages and thumbnails are drawn at the real screen scale")
+def _(b):
+    old = b.main._dpr; b.main._dpr = lambda w: 1.5
+    try:
+        P, sent = b.main.PageWidget, []; P.setPixmap = lambda self, x: (sent.append((self.width(), x)), super(P, self).setPixmap(x))[1]
+        try:
+            w = b.win(pages_doc(1)); pw = w.viewer.pages[0]
+            b.until(lambda: sent and sent[-1][1].devicePixelRatio() == 1.5, 5); pm = sent[-1][1]      # ภาพชั่วคราวตอนเปลี่ยนขนาดมาก่อนภาพจริง
+        finally:
+            del P.setPixmap
+        got = (round(pm.width() / pw.width(), 2), pm.devicePixelRatio()); ic = w.thumbs.item(0).icon().availableSizes()[0]
+    finally:
+        b.main._dpr = old
+    box = w.thumbs.iconSize(); k = max(ic.width() / box.width(), ic.height() / box.height())
+    return abs(got[0] - 1.5) < 0.02 and got[1] == 1.5 and k > 0.95, f"page {got}, thumbnail fills {k:.2f} of its box"
+
+
+# ---------------------------------------------------------------- อัปเดต / Windows
+@check("update: no bar when up to date, script is safe for Thai folders")
+def _(b):
+    from types import SimpleNamespace as R
+    from .updater import make_script
+    w = b.win(); rel = lambda v: R(version=v, notes="", page=""); shown = []
+    w.upd_bar.show(); w.upd_rel = rel(b.main.VERSION)
+    for v in (b.main.VERSION, "0.0.1", "999.0.0"):
+        w._on_update_found(rel(v), False); shown.append(not w.upd_bar.isHidden())
+    s = make_script("PDFThai.exe", True)
+    return shown == [False, False, True] and s.isascii() and "/IS /IT" in s and "%~dp0" in s and "\r\n" in s, f"bar shown for same/older/newer: {shown}"
+
+
+@check("open file is not locked: it can be replaced while open")
+def _(b):
+    w = b.win(pages_doc(2)); f = Path(w.path); g = f.with_name("moved.pdf")
+    os.replace(f, g); os.replace(g, f); w._write(str(f))
+    return pymupdf.open("pdf", f.read_bytes()).page_count == 2, "renamed and saved over"
+
+
+def run_all() -> list[tuple[str, bool, str]]:
+    main = sys.modules["__main__"]
+    if not hasattr(main, "MainWindow"):
+        return [("window checks", True, "skipped (not run from app.py)")]
+    import traceback
+    from PySide6.QtWidgets import QApplication
+    from . import chrome
+    qa = QApplication.instance() or QApplication([])
+    qa.setStyle("Fusion"); chrome.apply_palette(qa)
+    out, keep = [], os.environ.get("APPDATA")
+    main.MainWindow.startup_checked = True
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        os.environ["APPDATA"] = str(Path(td) / "settings")        # ไม่แตะค่าที่ผู้ใช้ตั้งไว้ในเครื่อง
+        try:
+            for name, fn in CHECKS:
+                b = Box(main, qa, Path(td)); t = time.monotonic()
+                try:
+                    ok, diag = fn(b)
+                except Exception:
+                    ok, diag = False, traceback.format_exc()
+                try:
+                    b.close()
+                except Exception:
+                    ok, diag = False, f"{diag} | close: {traceback.format_exc()}"
+                out.append((name, bool(ok), f"{diag} ({time.monotonic() - t:.1f}s)"))
+        finally:
+            if keep is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = keep
+    return out

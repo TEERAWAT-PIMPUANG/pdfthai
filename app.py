@@ -872,6 +872,8 @@ class PageWidget(QLabel):
 
     def paintEvent(self, e):
         super().paintEvent(e)
+        if not self.viewer.doc or self.index >= self.viewer.doc.page_count:      # หน้าถูกลบ/ย้ายแล้ว กำลังรอถูกแทนที่
+            return
         p = QPainter(self)
         z = self.viewer.zoom
         page = self.viewer.doc[self.index]
