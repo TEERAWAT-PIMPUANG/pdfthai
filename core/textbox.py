@@ -185,6 +185,11 @@ def _raised(text: str, st: TBStyle) -> tuple[str, float]:
     return f'<div style="padding-top: {head}pt; line-height: 0; font-size: 0"></div>' + _body(text), head
 
 
+def first_baseline(st: TBStyle) -> float:
+    """เส้นฐานบรรทัดแรก (pt จากขอบบนของข้อความ) ที่ _flow() วาดจริง — วัดจาก MuPDF: 0.95 × ขนาด + 1 pt."""
+    return st.size * (LINE_H / 2 + 0.3) + 1
+
+
 def inner(st: TBStyle) -> float:
     return (st.bw if has_border(st) else 0.0) + PAD
 

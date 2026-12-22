@@ -87,6 +87,7 @@ class TextBoxEditor(QTextEdit):
     done = Signal(str)
     cancelled = Signal()
     style_key = Signal(object)       # Ctrl+B / I / U ระหว่างพิมพ์
+    _fitting = False
 
     def __init__(self, pw, rect_pt, st: T.TBStyle, text: str = "", kind: str = "comment", autowidth: bool = False):
         super().__init__(pw)
@@ -128,7 +129,39 @@ class TextBoxEditor(QTextEdit):
             c = QColor.fromRgbF(*self.st.color)
             paint_underlines(self, lambda _p: self.st.under, self.st.size * self.pw.viewer.zoom, lambda _p: c)
 
+    def _lines(self):
+        """ระยะบรรทัดและเส้นฐานเท่ากับตอนวาดจริงทุกฟอนต์ (ไม่งั้นพิมพ์เสร็จแล้วข้อความขยับ)."""
+        z, doc = self.pw.viewer.zoom, self.document()
+        high = self.st.size * T.LINE_H * z
+        b = doc.begin()
+        while b.isValid():
+            if abs(b.blockFormat().lineHeight() - high) > 0.01:
+                bf = QTextBlockFormat(); bf.setLineHeight(high, QTextBlockFormat.FixedHeight.value)
+                QTextCursor(b).mergeBlockFormat(bf)
+            b = b.next()
+        doc.documentLayout().documentSize()                  # จัดบรรทัดให้เสร็จก่อนวัด
+        lay = doc.begin().layout()
+        if not lay.lineCount():
+            return
+        ln = lay.lineAt(0)
+        bw = max(1, round(self.st.bw * z)) if T.has_border(self.st) else 1
+        want = round((T.inner(self.st) + T.first_baseline(self.st)) * z) - bw    # px จากขอบในของกล่อง
+        root = doc.rootFrame(); ff = root.frameFormat()
+        top = max(0, round(want - ln.y() - ln.ascent()))      # Qt วางบล็อกที่พิกเซลเต็มเสมอ
+        if abs(top - ff.topMargin()) > 0.05:
+            ff.setTopMargin(top); root.setFrameFormat(ff)
+
     def _fit(self):
+        if self._fitting:
+            return
+        self._fitting = True
+        try:
+            self._lines()
+            self._fit_box()
+        finally:
+            self._fitting = False
+
+    def _fit_box(self):
         z = self.pw.viewer.zoom
         bw = max(1, round(self.st.bw * z)) if T.has_border(self.st) else 1
         if self.autowidth:
