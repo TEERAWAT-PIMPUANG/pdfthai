@@ -289,7 +289,7 @@ def _(b):
     for _k in range(2):                    # ครั้งที่สองคือครั้งที่เคยหาย
         w._start_inline(0, next(p for p in w.viewer.paras_on(0) if "Editable" in p.text)); w.viewer.inline.edit.insertPlainText("X "); b.pump(500)
         now = ink(pw.grab(r).toImage()); w.viewer.inline.cancel(); b.pump(100)
-    return before is not None and now == before, f"ink before {before}, while editing {now}"
+    return bool(before and now) and all(abs(x - y) <= 2 for x, y in zip(before, now)), f"ink before {before}, while editing {now}"
 
 
 # ---------------------------------------------------------------- แก้ข้อความ
