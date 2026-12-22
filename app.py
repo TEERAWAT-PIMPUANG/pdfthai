@@ -31,6 +31,7 @@ from core.ocr import ocr_document
 from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
 from core import chrome
 from core.chrome import AllTools
+from core.find_ui import FindPanel
 from core.inlineedit import InlineTextEditor
 from core import textbox as TB
 from core import formfield as FF
@@ -43,7 +44,7 @@ from core.image_ui import ImagePanel
 from core import i18n
 from core import recent, recovery, start_ui
 from core.i18n import tr
-from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, search_page
+from core.thaitext import FLAGS_TEXT, FLAGS_WORDS
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
@@ -886,6 +887,10 @@ class PageWidget(QLabel):
             if pno == self.index:
                 rr = r * page.rotation_matrix
                 p.drawRect(QRect(int(rr.x0 * z), int(rr.y0 * z), int(rr.width * z), int(rr.height * z)))
+        if self.viewer.hit_now and self.viewer.hit_now[0] == self.index and self.viewer.hits is self.viewer.find_hits:      # จุดที่กำลังดู: เส้นหนา + ป้ายลำดับ
+            fr = self.disp_rect(self.viewer.hit_now[1]).adjusted(-4, -4, 4, 4)
+            p.setPen(QPen(HIT_PEN, 3, Qt.DashLine)); p.drawRect(fr)
+            self._tag(p, fr, self.viewer.hit_tag)
         ie = self.viewer.inline if self.viewer.inline_active() else None
         ie = ie if ie is not None and hasattr(ie, "para") and ie.edit.parentWidget() is self else None
         if self.viewer.mode == "edittext":
@@ -1215,6 +1220,7 @@ class DocViewer(QScrollArea):
         self.fit_width = True
         self.mode = "pointer"
         self.hits: list = []
+        self.hit_now, self.hit_tag, self.find_hits = None, "", None      # จุดที่พบซึ่งกำลังดูอยู่ (หน้า, กรอบ) + ลำดับ "2/7"
         self.page_ids: list[int] = []     # เลขวัตถุของแต่ละหน้า (ดู _follow_pages)
         self.ocr_review: dict = {}   # หน้า -> [Rect] คำที่ OCR ไม่มั่นใจ (ขึ้นป้าย [ตรวจ] ในโหมดแก้ไข)
         self.hover = None
@@ -1661,6 +1667,24 @@ class DocViewer(QScrollArea):
             self.render_visible()
             self._current = self._want = i
             self.current_changed.emit(i)
+
+    def show_rect(self, i: int, r):
+        """ไปหน้า i และเลื่อนให้เห็นกรอบ r (พิกัด pt). เห็นอยู่แล้ว = ไม่เลื่อน."""
+        if not 0 <= i < len(self.pages):
+            return
+        def spot():
+            pw = self.pages[i]; q = pw.disp_rect(pymupdf.Rect(r)).translated(pw.x(), pw.y())
+            top, left = self.verticalScrollBar().value(), self.horizontalScrollBar().value()
+            return q, QRectF(left, top, self.viewport().width(), self.viewport().height()).contains(q)
+        if not spot()[1]:
+            if i != self.current:
+                self.goto(i)
+            q, seen = spot()
+            if not seen:
+                self.ensureVisible(int(q.center().x()), int(q.center().y()), int(min(q.width() / 2 + 40, self.viewport().width() / 2)), int(self.viewport().height() * 0.35))
+            self.render_visible()
+        self._current = self._want = i
+        self.current_changed.emit(i)
 
     def rerender(self, indexes=None):
         for i in (indexes if indexes is not None else set(self._lines) | set(self._objs) | set(self._fields) | set(self._ptext) | set(self._annots)):
@@ -2318,7 +2342,8 @@ class MainWindow(QMainWindow):
         self._build_toolbars()
         self._build_comments_panel()
         self._build_history_panel()
-        self.dock_comments.hide(); self.dock_history.hide()   # หน้าจอโล่ง: เปิดจาก "ทั้งหมด" เมื่อต้องการ
+        self._build_find_panel()
+        self.dock_comments.hide(); self.dock_history.hide(); self.dock_find.hide()   # หน้าจอโล่ง: เปิดจาก "ทั้งหมด" เมื่อต้องการ
         self.mode_actions["highlight"].setText(f"ไฮไลต์ ({HL['name']})")
         self._build_statusbar()
         self._report_engines()
@@ -2564,6 +2589,8 @@ class MainWindow(QMainWindow):
         self.a_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         self.a_history = self._act("ประวัติการแก้ไข", lambda: (self.dock_history.show(), self.dock_history.raise_()),
                                    "Ctrl+H", "☷", "ดูทุกขั้นที่แก้ไข แล้วคลิกเพื่อย้อนกลับ")
+        self.a_replace = self._act("ค้นหา/แทนที่", lambda: self._show_find(True), "Ctrl+Shift+F", None,
+                                   "ค้นหาในทุกไฟล์ที่เปิดอยู่ และแทนที่คำในไฟล์นี้หลายแห่งในครั้งเดียว")
         self.a_props = self._act("คุณสมบัติเอกสาร", self.show_props, "Ctrl+D")
         self.a_folder = self._act("เปิดโฟลเดอร์ที่เก็บไฟล์", lambda: self.open_folder(), None, None,
                                   "เปิด File Explorer ที่โฟลเดอร์ของไฟล์นี้ (เลือกไฟล์ไว้ให้)")
@@ -2596,7 +2623,7 @@ class MainWindow(QMainWindow):
             self.mode_actions[key] = a
         self.mode_actions["pointer"].setChecked(True)
 
-        self.doc_actions = [self.a_print, self.a_stamp, self.a_security, self.a_clean, self.a_watermark, self.a_hf,
+        self.doc_actions = [self.a_print, self.a_replace, self.a_stamp, self.a_security, self.a_clean, self.a_watermark, self.a_hf,
                             self.a_clearform, self.a_save, self.a_saveas, self.a_close, self.a_insert,
                             self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
                             self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
@@ -2655,6 +2682,8 @@ class MainWindow(QMainWindow):
         m.addAction(self.a_insert_img); m.addAction(self.a_paste)
         m.addSeparator()
         m.addAction(self._act("ค้นหา", self._focus_search, "Ctrl+F"))
+        m.addAction(self.a_replace)
+        m.addAction(self._act("จุดที่พบถัดไป", lambda: self.do_search(1), "F3")); m.addAction(self._act("จุดที่พบก่อนหน้า", lambda: self.do_search(-1), "Shift+F3"))
         m = mb.addMenu("มุมมอง")
         for a in (self.a_zin, self.a_zout, self.a_fit, None, self.a_prev, self.a_next, None,
                   self.a_next_tab, self.a_prev_tab):
@@ -2879,7 +2908,7 @@ class MainWindow(QMainWindow):
         ma = self.mode_actions
         for a, name in ((ma["note"], "note"), (ma["underline"], "underline"), (ma["strike"], "strike"), (ma["arrow"], "arrow"), (ma["line"], "line"),
                         (ma["rect"], "rect"), (ma["ellipse"], "ellipse"), (ma["pen"], "pen"), (ma["redact"], "redact"),
-                        (self.a_insert_img, "image"), (self.a_paste, "paste"), (self.a_history, "history"), (self.a_comments, "list"),
+                        (self.a_insert_img, "image"), (self.a_paste, "paste"), (self.a_history, "history"), (self.a_comments, "list"), (self.a_replace, "replace"),
                         (self.a_save, "save"), (self.a_saveas, "saveas"), (self.a_merge, "merge"), (self.a_compare, "compare"), (self.a_img2pdf, "img2pdf"),
                         (self.a_recent, "history"), (self.a_clean, "broom"), (self.a_props, "props"), (self.a_folder, "folder"), (self.a_detach, "newwin"), (self.a_close, "close"),
                         (self.a_rot_l, "rotl"), (self.a_rot_r, "rotr"), (self.a_insert, "insert"), (self.a_blank, "blank"), (self.a_extract, "extract"),
@@ -2892,7 +2921,7 @@ class MainWindow(QMainWindow):
         self.dock_thumbs.toggleViewAction().setText("แถบหน้า")
         columns = [
             [("เลือกและแก้ไข", [ma[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
-              + [self.a_insert_img, self.a_paste, self.a_undo, self.a_redo, self.a_history])],
+              + [self.a_insert_img, self.a_paste, self.a_replace, self.a_undo, self.a_redo, self.a_history])],
             [("คอมเมนต์และวาด", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [ma[k] for k in DRAW_MODES] + [self.a_comments])],
             [("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete,
                              self.a_merge, self.a_img2pdf, self.a_watermark, self.a_hf])],
@@ -3066,6 +3095,7 @@ class MainWindow(QMainWindow):
         else:
             self.doc_title.setText(APP_NAME); self.doc_sub.setText("เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่")
             self.thumb_count.setText("")
+        self.finder.sync()
 
     def _on_page_changed(self, i):
         if self.mode == "edittext":
@@ -3247,7 +3277,7 @@ class MainWindow(QMainWindow):
         from core.ocr import add_ocr_layer, image_ocr_targets, lines_clear_of_text
         if st not in self._states() or not st.doc or i >= st.doc.page_count or st.doc[i].rotation:
             return
-        if st.viewer.inline_active():     # กำลังพิมพ์แก้ข้อความ: รอให้เสร็จก่อน (วาดหน้าใหม่ตอนนี้จะรบกวนกล่องพิมพ์)
+        if st.viewer.inline_active() or self.finder.busy:     # กำลังพิมพ์แก้ข้อความ/กำลังแทนที่: รอให้เสร็จก่อน (วาดหน้าใหม่ตอนนี้จะรบกวนกล่องพิมพ์)
             return QTimer.singleShot(1000, lambda: self._apply_image_ocr(st, i, found))
         now = [o.rect for o in image_ocr_targets(st.doc[i])]
         lines = [ln for r, ls in found if any(max(abs(a - b) for a, b in zip(r, q)) < 1 for q in now) for ln in ls]
@@ -4351,7 +4381,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         if self.busy_active() and self.busy.modal:     # OCR ทั้งเอกสาร/แปลงรูปกำลังทำงาน: ปิดตอนนี้โปรแกรมจะล้ม
             e.ignore(); self._restart = False
-            self.busy.detail.setText(tr("กำลังอ่าน OCR — กด 'ยกเลิก' ก่อน แล้วค่อยปิดโปรแกรม"))
+            self.busy.detail.setText(tr("กำลังแทนที่ — รอให้เสร็จก่อน แล้วค่อยปิดโปรแกรม" if self.finder.busy else "กำลังอ่าน OCR — กด 'ยกเลิก' ก่อน แล้วค่อยปิดโปรแกรม"))
             return
         if self.cur:
             self.viewer.finish_inline()
@@ -5612,21 +5642,87 @@ class MainWindow(QMainWindow):
         self.search_pop.move(p.x() - self.search_pop.width(), p.y())
         self.search_pop.show(); self.search_pop.setFocus()
 
-    def do_search(self):
+    def do_search(self, step: int = 1):
+        """Enter = ค้นหา / จุดถัดไป. ไฟล์ที่ดูอยู่ได้ผลทันที ไฟล์อื่นที่เปิดอยู่ค้นต่อในแผง 'ค้นหา'."""
         q = self.search.text().strip()
-        if not self.doc or not q:
+        if not self.doc:
             return
-        self.viewer.hits = [(i, r) for i, p in enumerate(self.doc) for r in search_page(p, q)]
-        if not self.viewer.hits:
-            self.search_info.setText("ไม่พบ")
-            self.log(TAG_INFO, f"ไม่พบ '{q}' (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน)")
+        v, F1 = self.viewer, self.finder
+        if not q:
+            v.hits, v.hit_now = [], None; self.search_info.setText(""); v.rerender([])
+            return
+        again = F1.query == q and v.hit_now is not None and v.hits is getattr(v, "find_hits", None)
+        if not self.dock_find.isVisible() and not self._find_closed and self.props_on and not self.props_collapsed:
+            self._open_find()           # แผงขวากางอยู่แล้ว: หน้ากระดาษไม่ขยับ
+        f = F1.search(q, others=self.dock_find.isVisible())
+        now = None
+        if f.hits:
+            old = next((k for k, h in enumerate(f.hits) if again and (h.page, h.rects[0]) == v.hit_now), None)
+            now = f.hits[(old + step) % len(f.hits)] if old is not None else next((h for h in f.hits if h.page >= v.current), f.hits[0])
+        self.mark_hits(f, now)
+        full = [h for h in f.hits if h.kind != "part"]
+        if not f.hits:
+            self.log(TAG_INFO, f"ไม่พบ '{q}'" + (f" — หน้า {self._fmt(f.unread)} เป็นภาพ ให้ทำ OCR ก่อน" if f.unread else ""))
+            self.state_label.setText(f"{f.status()} '{q}'")
         else:
-            pages = sorted({i for i, _ in self.viewer.hits})
-            self.search_info.setText(f"พบ {len(self.viewer.hits)} แห่ง")
-            self.log(TAG_OK, f"พบ '{q}' {len(self.viewer.hits)} แห่ง หน้า {self._fmt(pages)} (กรอบสีน้ำเงิน)")
-            nxt = [i for i in pages if i > self.viewer.current] or pages
-            self.viewer.goto(nxt[0])
-        self.viewer.rerender([])
+            pages = sorted({h.page for h in f.hits})
+            if not again:
+                self.log(TAG_OK, f"พบ '{q}' {len(f.hits)} แห่ง หน้า {self._fmt(pages)} (กรอบสีน้ำเงิน)")
+            self.state_label.setText(f"{f.status()} '{q}' หน้า {self._fmt(pages)} — Enter = จุดถัดไป" + ("" if full else " • เจอแค่ในเลข/คำที่ยาวกว่า"))
+        if not self.dock_find.isVisible() and len([st for w in _live_windows() for st in w._states() if st.doc]) > 1:
+            self.state_label.setText(self.state_label.text() + " • " + tr("ค้นทุกไฟล์ที่เปิด: Ctrl+Shift+F"))
+
+    def mark_hits(self, f, now):
+        """วาดกรอบทุกจุดที่พบในไฟล์ f และเลื่อนไปที่จุด now (None = ไม่เลื่อน)."""
+        v = f.st.viewer
+        v.hits = v.find_hits = [(h.page, r) for h in f.hits for r in h.rects]
+        v.hit_now, v.hit_tag = None, ""
+        if f.st is self.cur:
+            self.search_info.setText(f"พบ {len(f.hits)} แห่ง" if f.hits else "ต้อง OCR ก่อน" if f.unread else "ไม่พบ")
+        if now is not None:
+            v.hit_now, v.hit_tag = (now.page, now.rects[0]), f"{f.hits.index(now) + 1}/{len(f.hits)}"
+            v.show_rect(now.page, now.rects[0])
+        v.rerender([])
+
+    def show_hit(self, f, h):
+        """คลิกผลในแผงค้นหา: ไปที่ไฟล์ (แท็บ/หน้าต่าง) และจุดนั้น."""
+        self.tabs.setCurrentWidget(f.st.viewer)
+        if not self.isActiveWindow():
+            self.raise_(); self.activateWindow()
+        if h is not None:
+            self.mark_hits(f, h)
+
+    def _open_find(self):
+        new = self.dock_find.isHidden()
+        self.dock_find.show(); self.dock_find.raise_()
+        if new and self.edit_bar.isVisible():      # รายการผลต้องอ่านได้หลายบรรทัด: ขอครึ่งบนของแถบขวา (ผู้ใช้ลากเส้นแบ่งเองได้)
+            h = self.centralWidget().height()
+            self.resizeDocks([self.dock_find, self.edit_bar], [int(h * 0.58), int(h * 0.42)], Qt.Vertical)
+
+    def _show_find(self, replace: bool = False):
+        self._find_closed = False
+        if replace and self.cur:
+            self.viewer.finish_inline()          # ข้อความที่พิมพ์ค้างอยู่ลงหน้าก่อน แล้วค่อยค้น
+        self._open_find()
+        q = self.search.text().strip()
+        if q and self.doc and self.finder.query != q:
+            self.do_search()
+        self.finder.set_replace(replace or self.finder.replacing)
+        if not replace:
+            self.finder.edit.setFocus()
+
+    def _find_toggled(self, _vis):
+        """ปิดแผงเอง = ค้นครั้งต่อไปไม่เด้งขึ้นมาอีก (เปิดคืนด้วย Ctrl+Shift+F)."""
+        if self.isVisible():
+            self._find_closed = self.dock_find.isHidden()
+
+    def _build_find_panel(self):
+        self.finder = FindPanel(self, _live_windows); self._find_closed = False
+        d = QDockWidget("ค้นหา", self); d.setWidget(self.finder)
+        d.setFeatures(QDockWidget.DockWidgetClosable)
+        self.addDockWidget(Qt.RightDockWidgetArea, d); self.tabifyDockWidget(self.dock_comments, d)
+        self.dock_find = d
+        d.visibilityChanged.connect(self._find_toggled)
 
     # ------------------------------------------------------------ update
     def _build_edit_bar(self):

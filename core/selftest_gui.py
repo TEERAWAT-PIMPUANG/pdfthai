@@ -1193,6 +1193,205 @@ def _(b):
     return not bad, str(bad or "all parts")
 
 
+# ---------------------------------------------------------------- ค้นหาทุกไฟล์ / แทนที่
+def ship_doc(n=1, name="OCEAN STAR LTD", qty="1,250.00") -> pymupdf.Document:
+    d = pymupdf.open()
+    for i in range(n):
+        p = d.new_page()
+        for y, t in ((80, f"INVOICE No. INV-{700 + i}"), (110, f"Shipper: {name}, Bangkok"), (130, "Consignee: SAMPLE IMPORT CO"), (170, "Gross 1250 KG"), (190, f"Amount {qty} USD"),
+                     (210, "Ref 9912504"), (640, f"Signed for {name}")):
+            p.insert_text((60, y), t, fontname="arial", fontfile=latin_font(), fontsize=11)
+    return d
+
+
+def rows(w) -> list[str]:
+    return [w.finder.list.item(i).text() for i in range(w.finder.list.count())]
+
+
+def look(b, w, q):
+    """พิมพ์คำแล้วกด Enter ในช่องค้นหา รอจนค้นครบทุกไฟล์."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    w.search.setText(q); QTest.keyClick(w.search, Qt.Key_Return)
+    b.until(lambda: w.finder.gen is None and not w.finder.late.isActive()); b.pump(40)
+
+
+def swap(b, w, q, new, ticks=None):
+    """Ctrl+Shift+F > ใส่คำใหม่ > กดแทนที่ (ticks = เปลี่ยนติ๊กของแถวที่มีข้อความนี้)."""
+    from PySide6.QtCore import Qt
+    w.search.setText(q); w.a_replace.trigger(); w.finder.new.setText(new)
+    ok = b.until(lambda: w.finder.gen is None and (w.finder.do_btn.isEnabled() or not w.finder.file(w.cur).hits or w.finder.file(w.cur).located)); b.pump(40)
+    for i in range(w.finder.list.count()):
+        it = w.finder.list.item(i)
+        for text, on in (ticks or {}).items():
+            if text in it.text():
+                it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+    shown = rows(w), w.finder.do_btn.text(), w.finder.do_btn.isEnabled()
+    w.finder.do_btn.click(); b.until(lambda: not w.finder.busy and w.finder.gen is None, 40); b.pump(60)
+    return shown if ok else ("timeout",)
+
+
+@check("search: every open file and window, numbers written differently, a scan is never 'not found', click goes there")
+def _(b):
+    w = b.win(); w.load(b.file(ship_doc(2), "S A.pdf")); w.load(b.file(ship_doc(1, "OTHER", "1250.000"), "S B.pdf")); w.load(b.file(scan_doc(), "S SCAN.pdf")); w.load(b.file(pages_doc(1), "S NONE.pdf"))
+    o = b.win(ship_doc(1, "SECOND WINDOW", "77")); w.tabs.setCurrentIndex(0); b.pump(100); bad = []
+    look(b, w, "1250"); r = rows(w)
+    for want in ("[พบ 4 แห่ง + บางส่วน 2] S A.pdf", "[พบ 2 แห่ง + บางส่วน 1] S B.pdf", "[ค้นไม่ได้ ต้องทำ OCR ก่อน] S SCAN.pdf", "[ไม่พบ] S NONE.pdf", "[พบ 1 แห่ง + บางส่วน 1] " + o.path.name, "[เขียนต่างกัน]", "«1,250.00»", "«1250.000»", "[เป็นส่วนของคำอื่น]"):
+        if not any(want in x for x in r):
+            bad.append(want)
+    if w.search_info.text() != "พบ 6 แห่ง" or not w.finder.info.text().startswith("[เสร็จ] พบใน 3 จาก 5"):
+        bad.append(w.search_info.text() + w.finder.info.text())
+    i = next(i for i, x in enumerate(r) if "«1250.000»" in x); w.finder.list.itemClicked.emit(w.finder.list.item(i)); b.pump(150)
+    if w.path.name != "S B.pdf" or not w.viewer.hit_now:
+        bad.append("click did not open the other tab")
+    i = next(i for i, x in enumerate(rows(w)) if o.path.name in x); w.finder.list.itemClicked.emit(w.finder.list.item(i + 1)); b.pump(100)
+    if not o.viewer.hit_now:
+        bad.append("click did not reach the other window")
+    return not bad, str(bad or r)
+
+
+@check("search: Enter = next place (also on the same page), page only moves when needed, panel never shifts the page, stays closed when closed")
+def _(b):
+    w = b.win(ship_doc(3), size=(1280, 720)); v = w.viewer; bad = []
+    b.steady(lambda: v.pages[0].width()); x0, wid = v.pages[0].x(), v.width()
+    look(b, w, "OCEAN STAR LTD"); tags = [v.hit_tag]; y0 = v.verticalScrollBar().value()
+    if not w.dock_find.isVisible() or (v.pages[0].x(), v.width()) != (x0, wid) or y0:
+        bad.append(f"moved {x0, wid} -> {v.pages[0].x(), v.width()} y {y0}")
+    for _k in range(6):
+        look(b, w, "OCEAN STAR LTD"); tags.append(v.hit_tag)
+        q = v.pages[v.hit_now[0]].disp_rect(v.hit_now[1]).translated(0, v.pages[v.hit_now[0]].y() - v.verticalScrollBar().value())
+        if not (0 <= q.top() and q.bottom() <= v.viewport().height()):
+            bad.append(f"{v.hit_tag} not on screen {q}")
+    if tags != [f"{k}/6" for k in (1, 2, 3, 4, 5, 6, 1)]:
+        bad.append(str(tags))
+    w.do_search(-1)
+    if v.hit_tag != "6/6":
+        bad.append("previous " + v.hit_tag)
+    w.dock_find.close(); b.pump(60); look(b, w, "Gross")
+    if w.dock_find.isVisible():
+        bad.append("closed panel came back by itself")
+    w.search.setText(""); w.do_search()
+    return not bad and not v.hits, str(bad or tags)
+
+
+@check("search: Thai stored in any order is found, results follow edits, undo and closed tabs")
+def _(b):
+    d = pymupdf.open(); p = d.new_page()
+    p.insert_text((60, 100), "น\u0e4d\u0e49าหนักรวม ที\u0e48อยู่", fontname="sb", fontfile=sarabun(), fontsize=14)
+    w = b.win(d); w.load(b.file(ship_doc(), "S C.pdf")); w.tabs.setCurrentIndex(0); b.pump(60); bad = []
+    look(b, w, "น้ำหนัก"); a = rows(w)[0]
+    look(b, w, "OCEAN"); w.tabs.setCurrentIndex(1); b.pump(60)
+    swap(b, w, "OCEAN", "RIVER"); w.undo(); b.until(lambda: any("[พบ 2 แห่ง] S C.pdf" in x for x in rows(w))); r1 = rows(w)
+    if not a.startswith("[พบ 1 แห่ง]") or not any("[พบ 2 แห่ง] S C.pdf" in x for x in r1):
+        bad.append(f"{a} | {r1}")
+    w.cur.dirty = False; w.close_tab(1); b.until(lambda: not any("S C.pdf" in x for x in rows(w)))
+    if any("S C.pdf" in x for x in rows(w)):
+        bad.append("closed file is still listed")
+    return not bad, str(bad or a)
+
+
+@check("replace: page text, table cell, text box, form field in one undo step; everything else stays")
+def _(b):
+    from . import textbox as TB
+    d = ship_doc(2); p = d[0]; f = latin_font()
+    for x0, x1, t in ((60, 200, "OCEAN STAR LTD"), (200, 330, "1,250.00")):
+        p.draw_rect((x0, 300, x1, 320)); p.insert_text((x0 + 4, 314), t, fontname="arial", fontfile=f, fontsize=10)
+    TB.add_textbox(p, pymupdf.Rect(60, 400, 300, 430), "Box OCEAN STAR LTD", TB.load_default())
+    g = pymupdf.Widget(); g.field_name, g.field_type, g.rect, g.field_value, g.text_fontsize = "f", pymupdf.PDF_WIDGET_TYPE_TEXT, pymupdf.Rect(60, 460, 300, 482), "OCEAN STAR LTD", 11; p.add_widget(g)
+    w = b.win(d); was = {t: w.doc[0].search_for(t)[0] for t in ("INVOICE", "Consignee", "Bangkok", "9912504", "USD")}; h0 = len(w.cur.history)
+    s = swap(b, w, "OCEAN STAR LTD", "BLUE MOON CO"); t = [p.get_text() for p in w.doc]; bad = []
+    if s[1:] != ("แทนที่ 7 แห่ง", True) or not w.finder.info.text().startswith("[แทนที่แล้ว 7 แห่ง]"):
+        bad.append(f"{s} {w.finder.info.text()}")
+    if any("OCEAN" in x for x in t) or [x.count("BLUE MOON CO") for x in t] != [5, 2] or field(w.doc, "f")[0] != "BLUE MOON CO":
+        bad.append(str(t))
+    for k, r in was.items():
+        q = w.doc[0].search_for(k)
+        if not q or max(abs(q[0].y0 - r.y0), abs(q[0].height - r.height)) > 0.6 or k != "Bangkok" and abs(q[0].x0 - r.x0) > 0.6:
+            bad.append(f"{k} moved {r} -> {q}")
+    if len(w.cur.history) != h0 + 1:
+        bad.append(f"{len(w.cur.history) - h0} undo steps")
+    w.undo(); b.pump(60)
+    if [p.get_text().count("OCEAN STAR LTD") for p in w.doc] != [5, 2] or field(w.doc, "f")[0] != "OCEAN STAR LTD":
+        bad.append("undo did not bring everything back")
+    return not bad, str(bad or "ok")
+
+
+@check("replace: parts of numbers and other spellings are not ticked, too long / slanted / rotated are skipped with a reason, never doubled")
+def _(b):
+    d = ship_doc(1); p = d[0]
+    p.draw_rect((60, 300, 110, 316)); p.insert_text((62, 312), "OCEAN", fontname="arial", fontfile=latin_font(), fontsize=10); p.insert_text((400, 300), "OCEAN side", rotate=90)
+    w = b.win(d); s = swap(b, w, "1250", "3400"); t = w.doc[0].get_text(); bad = []
+    if s[1] != "แทนที่ 1 แห่ง" or "Gross 3400 KG" not in t or "1,250.00" not in t or "9912504" not in t:
+        bad.append(f"{s} {t!r}")
+    s = swap(b, w, "OCEAN", "OCEAN AND RIVER WITH A VERY LONG NAME"); t = w.doc[0].get_text(); r = rows(w)
+    if not any("[แทนที่ไม่ได้: ข้อความเอียง" in x for x in s[0]) or not any("[แทนที่ไม่ได้: คำใหม่ยาวเกินที่ว่าง]" in x for x in r) or "[ข้าม 1 แห่ง]" not in w.finder.info.text():
+        bad.append(f"{r} {w.finder.info.text()}")
+    if w.finder.do_btn.isEnabled() or not any("[เป็นคำใหม่อยู่แล้ว]" in x for x in r) or "LONG NAME AND" in t.replace("\n", " "):
+        bad.append(f"doubled or ticked again {r}")
+    s = swap(b, w, "Consignee", "Buyer", {"Consignee": False}); n = len(w.cur.history)
+    if s[2] or "Consignee" not in w.doc[0].get_text():
+        bad.append(f"unticked place was replaced {s}")
+    w.doc[0].set_rotation(90); w.cur.dirty = True; w._update_ui(); s = swap(b, w, "Bangkok", "Phuket")
+    if s[2] or not any("หน้านี้ถูกหมุน" in x for x in s[0]) or len(w.cur.history) != n:
+        bad.append(f"rotated {s}")
+    return not bad, str(bad or "ok")
+
+
+@check("replace: a scan read by OCR shows the new word in the picture's place, once, and can be searched")
+def _(b):
+    d = pymupdf.open(); p = d.new_page()
+    for y, t in ((100, "OCEAN STAR 2569"), (160, "Second line")):
+        p.insert_text((72, y), t, fontname="arial", fontfile=latin_font(), fontsize=26)
+    px = d[0].get_pixmap(dpi=200); s = pymupdf.open(); s.new_page().insert_image(s[0].rect, pixmap=px); w = b.win(s)
+    if not (w.tessdata and w.tess_exe):
+        return False, "no tesseract"
+    look(b, w, "OCEAN"); before = rows(w)[0]
+    w.set_mode("edittext"); b.until(lambda: "OCEAN" in w.doc[0].get_text(), 40); b.until(lambda: any(x.startswith("[พบ 1 แห่ง]") for x in rows(w))); mid = rows(w)[0]
+    line = w.doc[0].search_for("Second")[0]; pic = lambda c: w.doc[0].get_pixmap(clip=c, dpi=72).samples
+    keep = pic(line); old = pic(w.doc[0].search_for("OCEAN")[0]); at = w.doc[0].search_for("OCEAN")[0]
+    sh = swap(b, w, "OCEAN", "RIVER"); t = w.doc[0].get_text()
+    seen = [sp["text"] for x in w.doc[0].get_text("dict")["blocks"] for ln in x.get("lines", []) for sp in ln["spans"] if "RIVER" in sp["text"] and sp.get("alpha", 255)]
+    ok = before.startswith("[ค้นไม่ได้") and mid.startswith("[พบ 1 แห่ง]") and t.count("RIVER") == 1 and "OCEAN" not in t and pic(line) == keep and pic(at) != old and seen
+    return ok, f"{before} | {mid} | {sh} {w.finder.info.text()} | {t!r} keep={pic(line) == keep}"
+
+
+@check("replace: works after typing and saving, cancel and errors leave the file as it was")
+def _(b):
+    from . import find as F
+    from .pagetree import insert_pages
+    d = ship_doc(3); insert_pages(d, form_doc()); w = b.win(d, mode="edittext"); bad = []
+    b.click(w, w.doc[0].search_for("Consignee")[0]); ed = w.viewer.inline
+    if w.viewer.inline_active():
+        ed.edit.insertPlainText("X9 ")
+    else:
+        bad.append("no inline editor")
+    s = swap(b, w, "Alpha", "Omega"); t = w.doc[0].get_text()
+    if "X9" not in t or field(w.doc, "f0")[0] != "Omega":
+        bad.append(f"typing lost or field not replaced {s} {t!r}")
+    w.save(); b.pump(150); s = swap(b, w, "Beta", "Zeta"); swap(b, w, "OCEAN", "RIVER")
+    if field(w.doc, "f1")[0] != "Zeta" or any("OCEAN" in p.get_text() for p in w.doc):
+        bad.append(f"after saving {s} {w.finder.info.text()}")
+    was, n = texts(w.doc), len(w.cur.history)
+    w.search.setText("RIVER"); w.a_replace.trigger(); w.finder.new.setText("LAKE"); b.until(lambda: w.finder.do_btn.isEnabled()); w.finder.do_btn.click(); w.busy.cancel_btn.click()
+    b.until(lambda: not w.finder.busy)
+    if texts(w.doc) != was or len(w.cur.history) != n or not w.finder.info.text().startswith("[ยกเลิกแล้ว]"):
+        bad.append("cancel " + w.finder.info.text())
+    old = F.replace_steps
+
+    def broken(doc, hits, q, new, begin, *a):
+        yield 0.5
+        begin(); doc[0].insert_text((60, 700), "HALF DONE"); yield 0.7
+        raise RuntimeError("test")
+    F.replace_steps = broken
+    try:
+        b.until(lambda: w.finder.gen is None and w.finder.do_btn.isEnabled()); w.finder.do_btn.click(); b.until(lambda: not w.finder.busy)
+    finally:
+        F.replace_steps = old
+    if texts(w.doc) != was or len(w.cur.history) != n or not w.finder.info.text().startswith("[แทนที่ไม่สำเร็จ]") or w.busy_active():
+        bad.append("error " + w.finder.info.text())
+    return not bad, str(bad or "ok")
+
+
 def run_all() -> list[tuple[str, bool, str]]:
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
