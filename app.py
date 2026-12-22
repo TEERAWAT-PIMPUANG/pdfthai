@@ -1209,6 +1209,7 @@ class DocViewer(QScrollArea):
         self.fit_width = True
         self.mode = "pointer"
         self.hits: list = []
+        self.page_ids: list[int] = []     # เลขวัตถุของแต่ละหน้า (ดู _follow_pages)
         self.ocr_review: dict = {}   # หน้า -> [Rect] คำที่ OCR ไม่มั่นใจ (ขึ้นป้าย [ตรวจ] ในโหมดแก้ไข)
         self.hover = None
         self._lines: dict[int, list] = {}
@@ -1513,6 +1514,7 @@ class DocViewer(QScrollArea):
         """บันทึกแล้วเลขวัตถุในไฟล์ถูกจัดใหม่: ทิ้งเลขที่จำไว้ (ไม่งั้นคลิกกล่อง/ช่องฟอร์มแล้วหาไม่เจอ)."""
         if self.sel_ann:
             self.select_ann(None)
+        self.page_ids = [self.doc.page_xref(i) for i in range(self.doc.page_count)] if self.doc and self.doc.is_pdf else []
         self._annots.clear(); self._fields.clear(); self._blank.clear(); self._objs.clear()
 
     def finish_inline(self) -> bool:
@@ -1522,9 +1524,24 @@ class DocViewer(QScrollArea):
             return True
         return False
 
+    def _follow_pages(self, doc):
+        """เลขหน้าเปลี่ยน (ลบ/แทรก/เรียง/เลิกทำ): ป้าย [ตรวจ], รายการหน้าที่ OCR แล้ว และ OCR ที่กำลังอ่าน ต้องตามหน้าเดิมไป."""
+        old, self.page_ids = self.page_ids, [doc.page_xref(i) for i in range(doc.page_count)] if doc and doc.is_pdf else []
+        if not old or old == self.page_ids:
+            return
+        now = {x: i for i, x in enumerate(self.page_ids)}
+        to = {i: now[x] for i, x in enumerate(old) if x in now}
+        self.ocr_review = {to[i]: v for i, v in self.ocr_review.items() if i in to}
+        st = getattr(self, "state", None)
+        if st is not None:
+            st.auto_ocr_tried = {to[i] for i in st.auto_ocr_tried if i in to}
+            if st.ocr_worker is not None:
+                st.ocr_worker.index = to.get(st.ocr_worker.index, -1)      # -1 = หน้านั้นถูกลบ ทิ้งผล
+
     def set_doc(self, doc, keep_page: int = 0):
         self.finish_inline()
         self.doc = doc
+        self._follow_pages(doc)
         self._lines = {}
         self._fields = {}
         self._blank = {}
@@ -1708,7 +1725,7 @@ class ThumbList(QListWidget):
         self.rot_bar.hide()
 
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.selectedItems():
+        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.count():   # ไม่ได้เลือกหน้าไหน = หน้าที่กำลังดู
             self.delete_pressed.emit(); e.accept(); return
         if e.key() == Qt.Key_C and e.modifiers() & Qt.ControlModifier:
             self.copy_pressed.emit(); e.accept(); return
@@ -1954,6 +1971,7 @@ class DocTab:
         self.dirty = False
         self.security: dict | None = None
         self.ocr_text = ""
+        self.ocr_worker = None          # OCR อัตโนมัติที่กำลังอ่านหน้าของแท็บนี้
         self.auto_ocr_tried: set = set()   # หน้าที่ลอง OCR อัตโนมัติแล้ว (ไม่ทำซ้ำ)
 
 
@@ -3042,7 +3060,7 @@ class MainWindow(QMainWindow):
         w = PageOcrWorker(st, i, png, self.tessdata, self.tess_exe)
         w.done.connect(self._auto_ocr_done)
         w.cancelled, w.mp, w.t0 = False, mp, t0
-        self._auto_ocr_worker = w
+        self._auto_ocr_worker = st.ocr_worker = w
         name = st.path.name if st.path else ""
         self._busy_start(tr("อ่าน OCR"), tr(f"หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ ({name})"),
                          cancel=lambda w=w: self._cancel_auto_ocr(w))
@@ -3071,7 +3089,7 @@ class MainWindow(QMainWindow):
         w = ImageOcrWorker(st, i, jobs, self.tessdata, self.tess_exe)
         w.mp, w.t0 = sum(px.width * px.height for px, _ in jobs) / 1e6, time.monotonic()
         w.done.connect(self._auto_ocr_images_done)
-        self._auto_ocr_worker = w
+        self._auto_ocr_worker = st.ocr_worker = w
         exp, name = OcrEta.expect(w.mp), st.path.name if st.path else ""
         text = lambda: tr(f"หน้า {i + 1} มีตัวหนังสือที่เป็นรูป — กำลังอ่านข้อความ ({name}) • {time.monotonic() - w.t0:.0f} วินาที")
 
@@ -3090,6 +3108,7 @@ class MainWindow(QMainWindow):
 
     def _auto_ocr_images_done(self, st, i, found, err):
         w, self._auto_ocr_worker = self._auto_ocr_worker, None
+        st.ocr_worker, i = None, w.index if w is not None else i       # หน้าอาจเลื่อน/ถูกลบระหว่างอ่าน
         w.wait(2000); w.deleteLater()
         if w.card and not w.cancelled:
             self._busy_stop()
@@ -3097,6 +3116,8 @@ class MainWindow(QMainWindow):
             self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล")
         elif err and not found:
             self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
+        elif i < 0:
+            self.log(TAG_INFO, "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
         elif found:
             self._apply_image_ocr(st, i, found)
         else:
@@ -3133,6 +3154,7 @@ class MainWindow(QMainWindow):
     def _auto_ocr_done(self, st, i, lines, err):
         from core.ocr import add_ocr_layer, is_scanned_page
         w, self._auto_ocr_worker = self._auto_ocr_worker, None
+        st.ocr_worker, i = None, w.index if w is not None else i       # หน้าอาจเลื่อน/ถูกลบระหว่างอ่าน
         cancelled = bool(getattr(w, "cancelled", False))
         if w is not None:
             w.wait(2000); w.deleteLater()
@@ -3145,6 +3167,8 @@ class MainWindow(QMainWindow):
             self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล")
         elif err:
             self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
+        elif i < 0:
+            self.log(TAG_INFO, "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
         elif st in self._states() and st.doc and i < st.doc.page_count and is_scanned_page(st.doc[i]):
             if not lines:
                 self.log(TAG_WARN, f"หน้า {i + 1}: ไม่พบตัวอักษรในภาพสแกน")
@@ -3165,6 +3189,8 @@ class MainWindow(QMainWindow):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.viewer.mode not in ("select", "area", "pointer"):
             self.set_mode("pointer"); return
+        if e.key() == Qt.Key_Delete and self.doc:    # ไม่มีส่วนไหนรับปุ่มนี้ = ไม่มีอะไรถูกเลือก: อย่าเงียบ
+            self.state_label.setText("[ยังไม่ได้เลือกอะไร] ลบทั้งหน้า: คลิกหน้าในแถบซ้ายแล้วกด Delete • ลบข้อความ/รูป: คลิกขอบกรอบก่อน")
         super().keyPressEvent(e)
 
     def _obj_action(self, mode, index, obj, arg):
@@ -4197,6 +4223,14 @@ class MainWindow(QMainWindow):
             self.log(TAG_WARN, f"ลบหน้าแบบปกติไม่ได้ ({w}) — ใช้วิธีสำรอง")
         self.viewer._current = min(pages[0], self.doc.page_count - 1)     # ดูต่อที่เดิม ไม่เด้งไปหน้า 1
         self._changed(f"ลบหน้า {self._fmt(pages)}")
+        # บอกผลเป็นข้อความตรงที่ผู้ใช้มอง: หน้าถัดไปอาจหน้าตาเหมือนหน้าที่ลบ (ต้นฉบับ/สำเนา) ดูจากภาพย่อไม่รู้ว่าลบแล้ว
+        n = self.doc.page_count
+        self.state_label.setText(f"[ลบแล้ว] หน้า {self._fmt(pages)} — เหลือ {n} หน้า • กด Delete อีก = ลบหน้าที่กำลังดู • Ctrl+Z = เลิกทำ")
+        self.thumb_count.setMinimumWidth(1)       # ข้อความยาวขึ้นต้องไม่ดันแถบหน้าให้กว้าง (หน้ากระดาษจะขยับ)
+        self.thumb_count.setText(f"[ลบแล้ว] เหลือ {n}")
+        self.thumbs.setCurrentRow(self.viewer._current, QItemSelectionModel.NoUpdate)
+        self.thumbs.scrollToItem(self.thumbs.currentItem(), QAbstractItemView.PositionAtCenter)
+        self.thumbs.setFocus()           # กด Delete / ลูกศร ต่อได้เลย ไม่ต้องคลิกแถบหน้าใหม่
 
     def insert_blank(self):
         i = self.viewer.current
