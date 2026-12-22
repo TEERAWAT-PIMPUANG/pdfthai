@@ -234,9 +234,8 @@ def auto_size(f: Field, text: str, st: T.TBStyle, turn: int = 0) -> float:
 def _put(tp, rect, text, st, align=0) -> float:
     css, arch, deco = T._setup(text, st)
     css += f" div {{text-align: {('left', 'center', 'right')[align]}; line-height: {lead(text)};}}"
-    body, head = T._raised(text, st)
-    spare, _ = tp.insert_htmlbox(rect + (-T.HTML_DX, -head, -T.HTML_DX, 0), deco(body), css=css,
-                                 archive=arch, scale_low=1)
+    head = T._raised("", st)[1]
+    spare = T.put_html(tp, rect + (-T.HTML_DX, -head, -T.HTML_DX, 0), text, st, css, arch, deco)
     return rect.height - spare if spare >= 0 else rect.height
 
 

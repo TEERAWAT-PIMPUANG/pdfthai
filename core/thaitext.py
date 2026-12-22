@@ -167,10 +167,23 @@ def insert_text_box(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str,
     for fb, fn in fonts:
         arch.add(fb, fn)
     res = page.insert_htmlbox(rect, html, css=css, archive=arch, **kw)
+    fix_new_fonts(doc, start, [fb for fb, _fn in fonts])
+    return res
+
+
+_NAMES: dict[int, str] = {}
+
+
+def fix_new_fonts(doc: pymupdf.Document, start: int, fonts: list[bytes], strict: bool = False):
+    """ซ่อม ToUnicode ของฟอนต์ที่เพิ่งฝัง (xref ตั้งแต่ start): วรรณยุกต์ที่ถูกจัดตำแหน่งใช้รูปอักษรทดแทน
+    ถ้าไม่ซ่อม 'ที่' จะค้นหาไม่เจอ/คัดลอกเป็นตัวแปลก. strict = แก้เฉพาะฟอนต์ที่ชื่อตรง (อาจมีฟอนต์สำรองของ MuPDF ปน)."""
+    font_bytes = fonts[0]
     names = {}
-    for fb, _fn in fonts:
+    for fb in fonts:
         try:
-            names[re.sub(r"[^a-z0-9]", "", pymupdf.Font(fontbuffer=fb).name.lower())] = fb
+            if hash(fb) not in _NAMES:
+                _NAMES[hash(fb)] = re.sub(r"[^a-z0-9]", "", pymupdf.Font(fontbuffer=fb).name.lower())
+            names[_NAMES[hash(fb)]] = fb
         except Exception:
             pass
     for x in range(start, doc.xref_length()):
@@ -180,13 +193,13 @@ def insert_text_box(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str,
             if not m:
                 continue
             fb = font_bytes
-            if len(fonts) > 1:
+            if strict or len(fonts) > 1:
                 bm = re.search(r"/BaseFont/([^/\s<>\[\]]+)", obj)
                 raw = re.sub(r"#([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), bm.group(1)) if bm else ""
                 base = re.sub(r"[^a-z0-9]", "", raw.split("+")[-1].lower())
-                fb = names.get(base, font_bytes)
-            _fix_tounicode(doc, int(m.group(1)), _glyph_unicode_map(fb))
-    return res
+                fb = names.get(base, None if strict else font_bytes)
+            if fb:
+                _fix_tounicode(doc, int(m.group(1)), _glyph_unicode_map(fb))
 
 
 def html_escape(text: str) -> str:
@@ -229,6 +242,9 @@ def thai_runs(text: str):
         yield text[pos:], False
 
 
+_CLUSTER = re.compile(r"[\u0e40-\u0e44]?.[\u0e30-\u0e3a\u0e45\u0e47-\u0e4e]*", re.S)
+
+
 def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font_bytes: bytes | None = None,
               slack: float = 1.005, thai_scale: float = 1.0, first_width: float | None = None) -> list[str]:
     """ตัดข้อความเป็นบรรทัดที่กว้างไม่เกิน width (pt) — คำไทยไม่ถูกหั่นกลางคำ.
@@ -250,17 +266,18 @@ def wrap_text(text: str, font_bytes: bytes, size: float, width: float, thai_font
             if tok.isspace() and not line:
                 continue
             cand = line + tok
-            if meas(cand.rstrip()) <= lw() or not line:
-                if meas(tok) > lw() and not line:  # คำเดียวยาวกว่าบรรทัด -> หั่นทีละตัว
-                    for ch in tok:
-                        if meas(line + ch) > lw() and line:
-                            out.append(line); line = ""
-                        line += ch
-                else:
-                    line = cand
-            else:
-                out.append(line.rstrip())
-                line = "" if tok.isspace() else tok
+            if meas(cand.rstrip()) <= lw():
+                line = cand; continue
+            if line.strip():
+                out.append(line.rstrip()); line = ""
+            if tok.isspace():
+                continue
+            if meas(tok) <= lw():
+                line = tok; continue
+            for ch in _CLUSTER.findall(tok):       # คำเดียวยาวกว่าบรรทัด -> หั่นทีละตัว (สระ/วรรณยุกต์ติดกับพยัญชนะ)
+                if meas(line + ch) > lw() and line:
+                    out.append(line); line = ""
+                line += ch
         out.append(line.rstrip())
     return out
 

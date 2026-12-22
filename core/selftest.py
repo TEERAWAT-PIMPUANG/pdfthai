@@ -37,7 +37,18 @@ def _source_rules() -> tuple[bool, str]:
     hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]
             if f.name not in ("pagetree.py", "selftest.py")
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if bad.search(line)]
-    return not hits, "use insert_pages / select_pages / remove_pages: " + ", ".join(hits) if hits else "ok"
+    if hits:
+        return False, "use insert_pages / select_pages / remove_pages: " + ", ".join(hits)
+    heavy = re.compile(r"^\s*(?:import|from)\s+(?:numpy|pandas)\b", re.M)      # ถูกตัดออกจากโปรแกรมที่ปล่อย: import แล้วพังบนเครื่องผู้ใช้
+    hits = [f.name for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if heavy.search(f.read_text(encoding="utf-8"))]
+    if hits:
+        return False, "numpy/pandas are not in the build: " + ", ".join(hits)
+    bat = root / "build_windows.bat"
+    if bat.exists():
+        raw = bat.read_bytes()
+        if not raw.isascii() or raw.count(b"\n") != raw.count(b"\r\n"):
+            return False, "build_windows.bat must be plain ASCII with CRLF line ends (cmd.exe closes at once otherwise)"
+    return True, "ok"
 
 
 def _delete_pages_gui() -> tuple[bool, str]:
@@ -681,6 +692,9 @@ def run() -> int:
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] click text typed over an empty form field: {diag}")
         ok, diag = _delete_pages_gui()
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] drop a PDF on the page list, then delete it (key / mouse): {diag}")
+        from .selftest_gui import run_all
+        for name, ok, diag in run_all():
+            fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] {name}: {diag}")
     except Exception as e:
         import traceback
         fails += 1; lines.append("[FAIL] exception\n" + traceback.format_exc())

@@ -420,8 +420,9 @@ def choose_font(doc, page, line: LineInfo, text: str, pre=None) -> tuple[bytes, 
         if c in sysf and _has_all(sysf[c], need):
             return Path(sysf[c]).read_bytes(), Path(sysf[c]).suffix[1:], \
                 f"{Path(sysf[c]).name} (ฟอนต์ในเครื่อง)", "system"
-    if emb and used:  # ชื่อไม่ตรง/ถูกลบ: ระบุจากความกว้างตัวอักษร
-        hit = fontdb.identify(emb[0], used, line.italic)
+    known = any(c in sysf for c in cands if c)      # รู้แล้วว่าเป็นฟอนต์ไหน แค่ไม่มีตัวอักษรที่พิมพ์เพิ่ม -> ไม่ต้องเดาฟอนต์อื่น
+    if emb and used and not known:  # ชื่อไม่ตรง/ถูกลบ: ระบุจากความกว้างตัวอักษร
+        hit = fontdb.identify(emb[0], used, line.italic, line.bold)
         if hit and hit[2] < 0.004 and _has_all(hit[0], need):
             if hit[0].startswith("base14:"):
                 return pymupdf.Font(hit[0][7:]).buffer, "otf", f"{hit[1]} — ความกว้างตรงกับฟอนต์เดิม", "system"
@@ -996,7 +997,7 @@ class BlockEditor:
         if path is None and base[3] != "substitute":
             try:
                 from . import fontdb
-                hit = fontdb.identify(base[0], set(self.base_text), bool(orig and orig[2]))
+                hit = fontdb.identify(base[0], set(self.base_text), bool(orig and orig[2]), bool(orig and orig[1]))
                 path = hit[0] if hit and hit[2] < 0.004 and not hit[0].startswith("base14:") else None
             except Exception:
                 path = None
