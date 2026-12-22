@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
@@ -316,7 +316,10 @@ class AllTools(QFrame):
         scrn = (anchor.screen() if anchor is not None else None) or QGuiApplication.primaryScreen()
         scr = scrn.availableGeometry()
         self._ncols = max(2, min(4, (scr.width() - 80) // (self.COL_W + 14)))
-        w = self._ncols * (self.COL_W + 14) + 36
+        # คอลัมน์กว้างพอสำหรับชื่อ + คีย์ลัดที่ยาวที่สุด (ภาษาอังกฤษยาวกว่าไทย) เท่าที่จอมี
+        need = max([b.need_width() for b, _ in self.chips] + [0]) + 20
+        col = max(self.COL_W, min(need, (scr.width() - 20 - 36) // self._ncols - 14))
+        w = self._ncols * (col + 14) + 36
         self.find.clear(); self._filter("")
         # สูงพอดีคอลัมน์ที่ยาวที่สุด (ไม่ต้องเลื่อน) ถ้าจอพอ
         h = min(int(self._tall * (self.ROW_H + 2) + 120), scr.height() - 60)
@@ -335,7 +338,7 @@ class _ToolItem(QToolButton):
     def __init__(self, action, h):
         super().__init__()
         self.action_ = action
-        self.label = tr(action.text().rstrip("…").replace("&", ""))
+        self.label = tr(action.text()).replace("&", "").rstrip("…")     # แปลก่อนตัด "…" (คำแปลผูกกับชื่อเต็ม)
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.setIconSize(QSize(16, 16))
         self.setFixedHeight(h)
@@ -353,13 +356,43 @@ class _ToolItem(QToolButton):
         if ic.isNull():                                # ไม่มีไอคอน → เว้นช่องให้ชื่อตรงแนวเดียวกัน
             pm = QPixmap(16, 16); pm.fill(Qt.transparent); ic = QIcon(pm)
         self.setIcon(ic)
-        self.setText(("✓ " if on else "") + self.label)
+        self._fit()
+
+    def _sc_font(self):
+        f = QFont(self.font()); f.setBold(False); f.setPointSizeF(max(7.0, f.pointSizeF() * 0.85))
+        return f
+
+    def _side(self) -> int:
+        """พื้นที่ที่ไม่ใช่ชื่อ: ขอบ + ไอคอน ทางซ้าย และคีย์ลัด + ช่องว่างคั่น ทางขวา."""
+        sc = QFontMetrics(self._sc_font()).horizontalAdvance(self.shortcut_text) + 10 + 14 if self.shortcut_text else 10
+        return 9 + self.iconSize().width() + 8 + sc
+
+    def _text_font(self):
+        f = QFont(self.font()); f.setBold(self.isCheckable())      # ที่เลือกอยู่เป็นตัวหนา: เผื่อไว้เลย ความกว้างไม่กระโดด
+        return f
+
+    def need_width(self) -> int:
+        """ความกว้างที่ชื่อ (+ ✓) กับคีย์ลัดไม่ชนกัน."""
+        self.ensurePolished()
+        t = ("✓ " if self.isCheckable() else "") + self.label
+        return QFontMetrics(self._text_font()).horizontalAdvance(t) + self._side() + 4
+
+    def _fit(self):
+        """จอแคบจนไม่พอ: ย่อชื่อด้วย "…" แทนการทับคีย์ลัด."""
+        t = ("✓ " if self.isCheckable() and self.isChecked() else "") + self.label
+        room = self.width() - self._side()
+        t = QFontMetrics(self._text_font()).elidedText(t, Qt.ElideRight, room) if room > 40 else t
+        if t != self.text():
+            self.setText(t)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e); self._fit()
 
     def paintEvent(self, e):
         super().paintEvent(e)
         if self.shortcut_text:
             p = QPainter(self)
-            f = p.font(); f.setPointSizeF(max(7.0, f.pointSizeF() * 0.85)); p.setFont(f)
+            p.setFont(self._sc_font())
             p.setPen(self.palette().color(QPalette.PlaceholderText) if not self.isChecked() else QColor("#ffffff"))
             p.drawText(self.rect().adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, self.shortcut_text)
             p.end()
