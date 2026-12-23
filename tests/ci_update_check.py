@@ -1,7 +1,13 @@
-"""ทดสอบบน Windows (CI): 1) โหลดบางส่วนจาก release จริง  2) สคริปต์ติดตั้งอัปเดตย้ายไฟล์ถูก."""
+"""ทดสอบบน Windows (CI): 1) กฎในโค้ดต้นฉบับ (docs/LESSONS.md — ตัว exe ไม่มีโค้ดให้ตรวจ)  2) โหลดบางส่วนจาก release จริง
+3) สคริปต์ติดตั้งอัปเดตย้ายไฟล์ถูก."""
 import pathlib, subprocess, sys, tempfile, zipfile, io
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from core import updater
+from core.selftest import _source_rules
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+rules, why = _source_rules()
+print("source rules:", "PASS" if rules else "FAIL", why)
 
 dist = pathlib.Path(sys.argv[1])
 rel = updater.latest_release()
@@ -25,4 +31,4 @@ ok = ((base / "old.txt").read_text() == "new" and (base / "_internal" / "lib.dll
       and (base / "keep.txt").exists() and not (base / updater.UPDATE_DIR).exists()
       and not (base / "_version.txt").exists() and not script.exists())
 print("apply script:", "PASS" if ok else "FAIL", sorted(str(p.relative_to(base)) for p in base.rglob("*")))
-sys.exit(0 if ok else 1)
+sys.exit(0 if ok and rules else 1)

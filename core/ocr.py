@@ -21,8 +21,9 @@ from typing import Callable
 
 import pymupdf
 
-from .pagetree import insert_pages
+from .pagetree import content_only, erase_rects, insert_pages
 from .paths import app_dir
+from .upright import seen, upright
 
 _FONT = app_dir() / "fonts" / "Sarabun-Regular.ttf"
 _TH = "฀-๿"
@@ -36,8 +37,9 @@ def clean_thai(text: str) -> str:
 
 
 def page_needs_ocr(page: pymupdf.Page, min_chars: int = 20) -> bool:
-    """หน้าที่มีข้อความจริงอยู่แล้วไม่ต้อง OCR (กันข้อความซ้อน)."""
-    return len(page.get_text("text").strip()) < min_chars
+    """หน้าที่มีข้อความจริงอยู่แล้วไม่ต้อง OCR (กันข้อความซ้อน). ข้อความในกล่องคอมเมนต์/ช่องฟอร์มไม่นับ: ตัวหน้ายังเป็นภาพอยู่."""
+    with content_only(page):
+        return len(page.get_text("text").strip()) < min_chars
 
 
 _running = threading.local()
@@ -221,18 +223,16 @@ def add_ocr_layer(page: pymupdf.Page, lines: list[dict], dpi: int = 300) -> int:
 def remove_ocr_text(page: pymupdf.Page, rects) -> int:
     """ลบข้อความล่องหนของ OCR ที่อยู่ในกรอบรูปที่กำลังแปลงเป็นข้อความจริง (ไม่ให้ข้อความซ้อน 2 ชุด).
     บรรทัด OCR หนึ่งอาจคร่อมหลายรูป: ลบเมื่อตัวอักษร >= ครึ่งหนึ่งอยู่ในกรอบรูปใดรูปหนึ่ง."""
-    rects, n = [pymupdf.Rect(r) for r in rects], 0
+    rects, gone = [pymupdf.Rect(r) for r in rects], []
     for sp in page.get_texttrace():
         if sp.get("type") != 3:
             continue
         cs = [pymupdf.Rect(c[3]) for c in sp["chars"]]
         inside = sum(any(r.contains((c.tl + c.br) / 2) for r in rects) for c in cs)
         if cs and inside * 2 >= len(cs):
-            page.add_redact_annot(pymupdf.Rect(sp["bbox"]), fill=False); n += 1
-    if n:
-        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
-                              graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
-    return n
+            gone.append(sp["bbox"])
+    erase_rects(page, gone, images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    return len(gone)
 
 
 # ---------------------------------------------------------------- หน้าผสม: มีข้อความจริง + รูปที่มีตัวหนังสือ (หัวจดหมาย ฯลฯ)
@@ -247,9 +247,13 @@ def _hidden_chars(page) -> list[pymupdf.Point]:
 
 def image_ocr_targets(page: pymupdf.Page) -> list:
     """รูปในหน้าผสมที่ควรลองอ่าน: ใหญ่พอมีตัวหนังสือ และยังไม่มีข้อความ OCR ทับอยู่ (รวมรูปพื้นหลังเต็มหน้า)."""
+    page = seen(page)
+    with content_only(page):
+        return _image_ocr_targets(page)
+
+
+def _image_ocr_targets(page: pymupdf.Page) -> list:
     from .objects import ImgObj, image_objects
-    if page.rotation:
-        return []
     pr = page.rect
     objs = list(image_objects(page))
     for info in page.get_image_info(xrefs=True):     # รูปใหญ่ (สแกนทั้งหน้าที่มีข้อความจริงเพิ่มทีหลัง): image_objects ไม่นับ
@@ -304,7 +308,8 @@ def _image_lines(words: list[dict], rect: pymupdf.Rect, min_conf: float, dpi: in
 def lines_clear_of_text(page: pymupdf.Page, lines: list[dict], dpi: int = 300) -> list[dict]:
     """ตัดบรรทัด OCR ที่ทับข้อความจริงบนหน้าออก (ข้อความซ้อน 2 ชุด = คลิกแก้ผิดตัว)."""
     k = 72 / dpi
-    words = [pymupdf.Rect(w[:4]) for w in page.get_text("words")]
+    with content_only(page):
+        words = [pymupdf.Rect(w[:4]) for w in page.get_text("words")]
     out = []
     for ln in lines:
         r = pymupdf.Rect(ln["bbox"]) * k
@@ -319,9 +324,11 @@ def move_image_ocr(page: pymupdf.Page, src: pymupdf.Rect, dst: pymupdf.Rect | No
     """รูปที่มีข้อความ OCR ถูกย้าย/ย่อ/ขยาย: ข้อความล่องหนตามไปด้วย. dst=None = รูปถูกลบ/แทนที่ ลบข้อความทิ้ง.
     ไม่แตะข้อความของภาพสแกนใหญ่ที่อยู่ใต้รูปนี้ (เช่น ลายเซ็นที่วางบนหน้าสแกน). คืนจำนวนบรรทัด."""
     src, area = pymupdf.Rect(src), abs(pymupdf.Rect(src))
-    under = [r for r in (pymupdf.Rect(i["bbox"]) for i in page.get_image_info()) if abs(r) > area * 1.05]
+    with content_only(page):
+        under = [r for r in (pymupdf.Rect(i["bbox"]) for i in page.get_image_info()) if abs(r) > area * 1.05]
+        trace = page.get_texttrace()
     mine = []
-    for sp in page.get_texttrace():
+    for sp in trace:
         if sp.get("type") != 3 or not sp["chars"]:
             continue
         b = pymupdf.Rect(sp["bbox"])
@@ -333,9 +340,8 @@ def move_image_ocr(page: pymupdf.Page, src: pymupdf.Rect, dst: pymupdf.Rect | No
                           "bbox": (b.x0, y - h * 0.8, b.x1, y + h * 0.2)}, b))
     if not mine:
         return 0
-    for _, b in mine:
-        page.add_redact_annot(pymupdf.Rect(b.x0, b.y0 + b.height * 0.35, b.x1, b.y1 - b.height * 0.35), fill=False)
-    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    erase_rects(page, [(b.x0, b.y0 + b.height * 0.35, b.x1, b.y1 - b.height * 0.35) for _, b in mine],
+                images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
     if dst is not None and src.width > 0 and src.height > 0:
         fx, fy = dst.width / src.width, dst.height / src.height
         at = lambda x, y: (dst.x0 + (x - src.x0) * fx, dst.y0 + (y - src.y0) * fy)
@@ -387,11 +393,11 @@ def read_pages(docs: list, tessdata: str, exe: str, language: str = "tha+eng", d
 
     def prepare(d, p, scan):
         page = docs[d][p]
-        if scan:
-            pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+        if scan:                       # ไม่วาดคอมเมนต์/ช่องฟอร์มลงภาพ: ข้อความในนั้นค้นเจออยู่แล้ว ไม่ใช่เนื้อหน้า
+            pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
             pix.set_dpi(dpi, dpi)
             return [] if pix.is_unicolor else [(None, pool.submit(read, pix.tobytes("png")))]
-        jobs = []
+        jobs, page = [], seen(page)
         for ob in image_ocr_targets(page):
             pix = render_object(page, ob, dpi, alpha=False); pix.set_origin(0, 0)
             if not pix.is_unicolor:
@@ -407,7 +413,7 @@ def read_pages(docs: list, tessdata: str, exe: str, language: str = "tha+eng", d
                     words = fut.result()
                     lines += _group_lines(words, min_conf) if rect is None else _image_lines(words, rect, min_conf, dpi)
                 if not scan:
-                    lines = lines_clear_of_text(docs[d][p], lines, dpi)
+                    lines = lines_clear_of_text(seen(docs[d][p]), lines, dpi)
                 return PageRead(p, "scan" if scan else "images" if lines else "skip", lines)
             except Exception as e:
                 err = str(e)
@@ -452,8 +458,12 @@ def apply_reads(doc: pymupdf.Document, reads: list[PageRead], dpi: int = 300) ->
         if not r.lines:
             continue
         page = doc[r.page]
-        if page.rotation:            # สแกนที่หมุนไว้: ทำให้เป็น 0° (หน้าตาเดิม) พิกัดข้อความจึงตรงกับภาพ
-            page.remove_rotation()
+        if page.rotation:            # สแกนที่หมุนไว้: ทำให้เป็น 0° (หน้าตาเดิม) พิกัดข้อความจึงตรงกับภาพที่อ่าน
+            try:
+                upright(page)
+            except ValueError as e:
+                r.kind, r.error, r.lines = "error", str(e), []
+                continue
             page = doc[r.page]
         _add_invisible_text(page, r.lines, 72 / dpi)
         changed.append(r.page)

@@ -7,10 +7,11 @@ from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPen
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSpinBox,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton,
     QVBoxLayout, QWidget,
 )
 
+from .chrome import IntBox
 from .printjob import ACTUAL, FIT, SHRINK, PrintOptions, parse_range, place, render_page
 
 PAPERS = [("A4", QPageSize.A4), ("A3", QPageSize.A3), ("A5", QPageSize.A5),
@@ -43,7 +44,7 @@ class PrintDialog(QDialog):
         self.btn_props = QPushButton("ตั้งค่าขั้นสูงของเครื่องพิมพ์…")
         self.btn_props.clicked.connect(self._native_dialog)
         f.addRow("", self.btn_props)
-        self.sp_copies = QSpinBox(); self.sp_copies.setRange(1, 999)
+        self.sp_copies = IntBox(); self.sp_copies.setRange(1, 999)
         f.addRow("จำนวนชุด:", self.sp_copies)
 
         # ช่วงหน้า

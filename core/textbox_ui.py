@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPen, QPixmap, QTextBlockFormat, QTextCursor,
                            QTextOption)
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
                                QVBoxLayout)
 
 import pymupdf
@@ -14,6 +14,7 @@ import pymupdf
 from . import fontstyle
 from . import formfield as FF
 from . import textbox as T
+from .chrome import NumBox, StyleRow
 from .i18n import tr
 
 _FAM: dict[str, str] = {}
@@ -95,7 +96,7 @@ class TextBoxEditor(QTextEdit):
         self.kind = kind          # "comment" = กล่องคอมเมนต์ | "text" = เพิ่มข้อความลงหน้า (เนื้อหา PDF จริง)
         self.autowidth = autowidth   # กว้างขึ้นเองตามข้อความ (ไม่ตัดบรรทัดจนชนขอบกระดาษ) แบบ Acrobat 'Add Text'
         self.capped = False          # กว้างจนชนขอบขวาของหน้า -> เริ่มตัดบรรทัด
-        self.closed = False
+        self.closed = self.emptied = False
         self.xref = None          # แก้กล่องเดิม = xref ของกล่องนั้น
         self.setAcceptRichText(False)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -161,11 +162,16 @@ class TextBoxEditor(QTextEdit):
         finally:
             self._fitting = False
 
+    def _box(self) -> QRectF:
+        """กล่องบนจอ (พิกเซล). rect_pt เป็นพิกัดตามที่ตาเห็น: หน้าที่หมุนไว้จะถูกปรับให้ตรงตอนวาง ข้อความจึงลงตรงที่พิมพ์."""
+        z, r = self.pw.viewer.zoom, self.rect_pt
+        return QRectF(r.x0 * z, r.y0 * z, r.width * z, r.height * z)
+
     def _fit_box(self):
         z = self.pw.viewer.zoom
         bw = max(1, round(self.st.bw * z)) if T.has_border(self.st) else 1
         if self.autowidth:
-            r = self.pw.disp_rect(self.rect_pt)
+            r = self._box()
             self.document().setTextWidth(-1)
             nat = self.document().size().width()
             ph = self.fontMetrics().horizontalAdvance(self.placeholderText()) + 2 * T.PAD * z
@@ -174,7 +180,7 @@ class TextBoxEditor(QTextEdit):
             self.capped = want > room
             w = max(10.0, min(want, room))
             self.rect_pt.x1 = self.rect_pt.x0 + w / z
-        r = self.pw.disp_rect(self.rect_pt)
+        r = self._box()
         self.document().setTextWidth(max(10.0, r.width() - 2 * bw))
         h = max(self.document().size().height(), self.fontMetrics().lineSpacing() + 2 * T.PAD * z) + 2 * bw
         self.setGeometry(round(r.x()), round(r.y()), round(r.width()), int(h + 1))
@@ -200,6 +206,7 @@ class TextBoxEditor(QTextEdit):
             return
         self.closed = True
         t = self.toPlainText().rstrip()
+        self.emptied = not t.strip()            # ลบจนหมดแล้วตกลง (ไม่ใช่ Esc)
         self.hide(); self.deleteLater()
         (self.done.emit(t) if t.strip() else self.cancelled.emit())
 
@@ -428,10 +435,9 @@ class TextBoxPanel(QFrame):
                     self.font_box.addItem(name, path)
         except Exception:
             pass
-        self.size_box = QDoubleSpinBox(); self.size_box.setRange(5, 96); self.size_box.setDecimals(1)
+        self.size_box = NumBox(); self.size_box.setRange(5, 96); self.size_box.setDecimals(1)
         self.size_box.setSingleStep(1); self.size_box.setPrefix(tr("ขนาด ")); self.size_box.setSuffix(" pt")
         self.color_box = _color_box(T.COLORS, "ตัวอักษร: ")
-        from .chrome import StyleRow
         self.style_row = StyleRow()
         self.width_box = QComboBox()
         for name, w in T.WIDTHS:

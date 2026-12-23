@@ -101,7 +101,7 @@ class RecentPanel(QFrame):
         self.updateGeometry()
 
     def _menu(self, row, pos):
-        m = QMenu(self); m.addAction(tr("เอาออกจากรายการ"), lambda: (recent.remove(row.path), self.refresh()))
+        m = chrome.once_menu(self); m.addAction(tr("เอาออกจากรายการ"), lambda: (recent.remove(row.path), self.refresh()))
         m.exec(row.mapToGlobal(pos))
 
 
@@ -141,11 +141,12 @@ class RecoveryDialog(QDialog):
         self.setWindowTitle(tr("กู้คืนงานที่ยังไม่บันทึก")); self.resize(600, 340)
         v = QVBoxLayout(self); v.setContentsMargins(18, 16, 18, 14); v.setSpacing(10)
         t = QLabel(tr(f"[พบงานค้าง {len(items)} ไฟล์] ครั้งก่อนโปรแกรมปิดไปโดยยังไม่ได้บันทึก")); t.setObjectName("inspTitle"); t.setWordWrap(True); v.addWidget(t)
-        self.list = QListWidget(); self.list.setWordWrap(True); self.list.setSpacing(2); v.addWidget(self.list, 1)
+        self.list = QListWidget(); self.list.setWordWrap(True); self.list.setTextElideMode(Qt.ElideNone); self.list.setSpacing(2); v.addWidget(self.list, 1)
+        self.list.setItemDelegate(chrome.Rows(self.list))
         for o in items:
             m = o.meta; n = m.get("pages")
             x = QListWidgetItem(o.name + "\n" + tr(f"สำรองล่าสุด {recent.ago(o.when)}") + (f"  •  {tr(f'{n} หน้า')}" if n else "") + (f"  •  {recent.folder(m['path'])}" if m.get("path") else ""))
-            x.setFlags(x.flags() | Qt.ItemIsUserCheckable); x.setCheckState(Qt.Checked); x.setSizeHint(QSize(100, 46)); self.list.addItem(x)
+            x.setFlags(x.flags() | Qt.ItemIsUserCheckable); x.setCheckState(Qt.Checked); self.list.addItem(x)
         self.list.itemChanged.connect(self._sync)
         q = QLabel(tr("กู้คืนแล้วไฟล์จะเปิดเป็นแท็บให้ตรวจก่อน ยังไม่ทับไฟล์เดิมจนกว่าจะกดบันทึก")); q.setObjectName("sub"); q.setWordWrap(True); v.addWidget(q)
         h = QHBoxLayout(); v.addLayout(h)

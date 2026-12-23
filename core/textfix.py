@@ -109,15 +109,59 @@ def _known_font_map(basefont: str, buf: bytes, nglyphs: int, old: dict) -> dict:
             m = _glyph_unicode_map(data)
             both = [g for g in old if g in m and old[g] != chr(g)]
             same = sum(old[g] == m[g] for g in both)
-            if len(both) >= 5 and same >= 0.9 * len(both) and any(g not in old for g in m) and pymupdf.Font(fontbuffer=data).glyph_count == nglyphs:
+            if len(both) >= 5 and same >= 0.9 * len(both) and any(old.get(g) != u for g, u in m.items()) and pymupdf.Font(fontbuffer=data).glyph_count == nglyphs:
                 return m
         except Exception:
             continue
     return {}
 
 
+def _boxes(tt, gid: int) -> list[tuple[float, float, float, float]]:
+    """กรอบ (x0, y0, x1, y1) ของเส้นรอบรูปแต่ละเส้นในรูปอักษร."""
+    try:
+        gs = tt.getGlyphSet(); fl = _Flatten(gs); gs[tt.getGlyphName(gid)].draw(fl.pen)
+        return [(min(p[0] for p in c), min(p[1] for p in c), max(p[0] for p in c), max(p[1] for p in c)) for c in fl.polys if c]
+    except Exception:
+        return []
+
+
+def _is_ring(tt, gid: int) -> bool:
+    """วงกลมเปล่าลอยเหนือเส้นฐาน (ํ): เส้นนอกกับเส้นในศูนย์กลางเดียวกัน — ไม้โทก็มีห่วง แต่ห่วงอยู่มุมเดียว."""
+    b = sorted(_boxes(tt, gid), key=lambda r: r[0] - r[2])
+    if len(b) != 2 or b[0][1] <= 0:
+        return False
+    (x0, y0, x1, y1), (u0, v0, u1, v1) = b
+    w, h = x1 - x0, y1 - y0
+    return 0.75 < w / max(h, 1) < 1.33 and abs(x0 + x1 - u0 - u1) < 0.2 * w and abs(y0 + y1 - v0 - v1) < 0.2 * h
+
+
+_is_thai = lambda u: "\u0e00" < u <= "\u0e7f"
+
+
+def _misread(tt, old: dict, exact: dict) -> dict:
+    """รูปอักษรที่ตารางในไฟล์บอกค่าผิด -> ค่าที่ถูก ('' = ยังไม่รู้). Microsoft Word เขียนผิดเป็นประจำ: 'ำ' วาดด้วย ํ กับ า
+    แต่จดว่า า = 'ำ' และ ํ = ช่องว่างหรือ '้' -> 'ภาษา' อ่านได้ 'ภำษำ', 'สำเนา' อ่านได้ 'ส้าเนา' แก้แล้วเพี้ยนทั้งบรรทัด.
+    ตารางในฟอนต์ที่ฝังมา (exact) ถูกเสมอ ถ้าไม่มีดูจากรูปร่าง."""
+    out = {}
+    for g, u in old.items():
+        if g in exact:
+            if exact[g] != u and _is_thai(exact[g]) and (not u.strip() or _is_thai(u)) and {u, exact[g]} != {"\u0e32", "\u0e45"} and _boxes(tt, g):
+                out[g] = exact[g]
+        elif u == "\u0e33":                   # 'ำ' จริงต้องมีวงกลมลอยอยู่เหนือตัว
+            rows = _boxes(tt, g)
+            top = max(rows, key=lambda r: r[3] - r[1])[3] if rows else 0
+            if rows and not any(r[1] >= 0.85 * top for r in rows):
+                out[g] = "\u0e32"
+        elif not u.strip():
+            if _boxes(tt, g):                 # ช่องว่างที่มีรูป
+                out[g] = "\u0e4d" if _is_ring(tt, g) and any(map(_is_thai, old.values())) else ""
+        elif u in "\u0e48\u0e49\u0e4a\u0e4b\u0e4c" and _is_ring(tt, g):
+            out[g] = "\u0e4d"
+    return out
+
+
 def repair_text_layer(doc: pymupdf.Document) -> int:
-    """เติมค่าตัวอักษรที่หายไปใน ToUnicode. คืนจำนวนรูปอักษรที่ซ่อม."""
+    """เติมค่าตัวอักษรที่หายไป และแก้ค่าที่ผิดใน ToUnicode. คืนจำนวนรูปอักษรที่ซ่อม."""
     try:
         import logging
         from fontTools.ttLib import TTFont
@@ -159,16 +203,19 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
             # รูปอักษรที่ไม่มีค่า: MuPDF ให้รหัสรูปอักษรออกมาเป็นตัวอักษรตรงๆ
             unknown = sorted({ord(c) for c in chars if ord(c) not in old and c not in values
                               and 0x80 <= ord(c) < nglyphs and not (0x0E00 <= ord(c) <= 0x0E7F)})
-            if not unknown:
+            if not unknown and not any(map(_is_thai, old.values())):
                 continue
             exact = _known_font_map(basefont, buf, nglyphs, old)
+            wrong = _misread(tt, old, exact)
+            add = {g: u for g, u in wrong.items() if u}
+            if any(map(_is_thai, old.values())):
+                unknown += [g for g, u in wrong.items() if not u]
             refs = []
-            for gid, u in old.items():
+            for gid, u in ({**old, **add}.items() if unknown else ()):
                 if len(u) == 1 and not u.isspace():
                     shp = _glyph_shape(tt, gid)
                     if shp:
                         refs.append((u, shp))
-            add = {}
             for gid in unknown:
                 if gid in exact:                 # รู้แน่จากตารางในฟอนต์ ไม่ต้องเดาจากรูปร่าง
                     add[gid] = exact[gid]; continue
@@ -176,7 +223,7 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
                 if not shp:
                     continue
                 scores = []
-                thai = chr(gid) not in alone.get(key(basefont), ())      # อยู่หลังตัวไทยเสมอ -> เทียบกับตัวไทยเท่านั้น (ไม้เอก คล้าย ')
+                thai = gid in wrong or chr(gid) not in alone.get(key(basefont), ())      # อยู่หลังตัวไทยเสมอ -> เทียบกับตัวไทยเท่านั้น (ไม้เอก คล้าย ')
                 for u, (bits, w, h) in refs:
                     if thai and not "\u0e00" <= u <= "\u0e7f":
                         continue

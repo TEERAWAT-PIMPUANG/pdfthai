@@ -100,7 +100,7 @@ def _private_keys(doc):
 def _covered(page) -> str:
     """ข้อความที่มีกรอบทึบวาดทับทีหลัง (ดูเหมือนปิดไว้ แต่ยังคัดลอกได้)."""
     boxes = [(d["seqno"], tuple(pymupdf.Rect(d["rect"]))) for d in page.get_drawings()
-             if d["type"] in ("f", "fs") and (d.get("fill_opacity") is None or d["fill_opacity"] >= 0.99) and all(it[0] in ("re", "qu") for it in d["items"]) and len(d["items"]) == 1]
+             if d["type"] in ("f", "fs") and (d.get("fill_opacity") is None or d["fill_opacity"] >= 0.99) and all(it[0] in ("re", "qu") for it in d["items"]) and len({str(it[1]) for it in d["items"]}) == 1]
     if not boxes:
         return ""
     out = []

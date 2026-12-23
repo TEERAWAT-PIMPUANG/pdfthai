@@ -18,6 +18,7 @@ from pathlib import Path
 import pymupdf
 
 from . import fontstyle
+from .pagetree import flat_rect
 from .paths import app_dir
 from .thaitext import fix_new_fonts, thai_runs, wrap_text
 
@@ -42,8 +43,8 @@ WIDTHS = [("ไม่มีเส้นกรอบ", 0.0), ("บาง 0.5 pt",
 
 
 NAMES_EN = {"ดำ": "Black", "แดง": "Red", "ส้ม": "Orange", "เหลืองเข้ม": "Dark yellow", "เขียว": "Green",
-            "ฟ้า": "Blue", "น้ำเงิน": "Navy", "ม่วง": "Purple", "เทา": "Grey", "ขาว": "White",
-            "ไม่มีพื้น (โปร่งใส)": "None (transparent)", "ไม่มีเส้น (โปร่งใส)": "None (transparent)",
+            "ฟ้า": "Sky blue", "น้ำเงิน": "Blue", "ม่วง": "Purple", "เทา": "Grey", "ขาว": "White",
+            "ไม่มีพื้น (โปร่งใส)": "None", "ไม่มีเส้น (โปร่งใส)": "None",
             "เหลืองอ่อน": "Light yellow", "ฟ้าอ่อน": "Light blue", "เขียวอ่อน": "Light green", "ชมพูอ่อน": "Light pink",
             "เทาอ่อน": "Light grey", "ไม่มีเส้นกรอบ": "No border", "บาง 0.5 pt": "Thin 0.5 pt", "หนา 2 pt": "Thick 2 pt",
             "หนามาก 3 pt": "Extra thick 3 pt"}
@@ -294,10 +295,20 @@ def fit_height(text: str, width: float, st: TBStyle) -> float:
     return max(used, st.size * LINE_H) + 2 * pad + 1
 
 
-def _appearance(doc, rect: pymupdf.Rect, text: str, st: TBStyle) -> int:
+def turn_of(doc, xref: int) -> int:
+    """ข้อความในกล่องตะแคงไปกี่องศา (ทวนเข็ม) เทียบกับหน้า: กล่องที่วางไว้ก่อนหมุนหน้า."""
+    t, v = doc.xref_get_key(xref, "Rotate")
+    return int(v) % 360 if t == "int" else 0
+
+
+def reading_size(rect: pymupdf.Rect, turn: int) -> tuple[float, float]:
+    """(กว้าง, สูง) ตามแนวที่อ่านข้อความในกล่อง."""
+    return (rect.height, rect.width) if turn in (90, 270) else (rect.width, rect.height)
+
+
+def _appearance(doc, rect: pymupdf.Rect, text: str, st: TBStyle, turn: int = 0) -> int:
     """วาดกล่อง (พื้น + กรอบ + ข้อความ) เป็น Form XObject ในไฟล์ -> xref."""
-    w, h = rect.width, rect.height
-    fp = Path(st.usable_font())
+    w, h = reading_size(rect, turn)
     tmp = pymupdf.open(); tp = tmp.new_page(width=w, height=h)
     if st.fill is not None or has_border(st):
         hb = st.bw / 2 if has_border(st) else 0
@@ -311,7 +322,8 @@ def _appearance(doc, rect: pymupdf.Rect, text: str, st: TBStyle) -> int:
     memo: dict[int, int] = {}
     res_s = _remap(res[1], doc, tmp, memo) if res[0] in ("dict", "xref") else "<<>>"
     x = doc.get_new_xref()
-    doc.update_object(x, f"<< /Type /XObject /Subtype /Form /BBox [0 0 {w:.3f} {h:.3f}] /Resources {res_s} >>")
+    mat = {90: f"[0 1 -1 0 {h:.3f} 0]", 180: f"[-1 0 0 -1 {w:.3f} {h:.3f}]", 270: f"[0 -1 1 0 0 {w:.3f}]"}.get(turn)
+    doc.update_object(x, f"<< /Type /XObject /Subtype /Form /BBox [0 0 {w:.3f} {h:.3f}] {'/Matrix ' + mat if mat else ''} /Resources {res_s} >>")
     doc.update_stream(x, tp.read_contents())
     return x
 
@@ -360,18 +372,28 @@ def get_min_h(doc, xref: int) -> float:
         return 0.0
 
 
+def inside(page, r: pymupdf.Rect, turn: int = 0) -> pymupdf.Rect:
+    """กล่องล้นขอบหน้าทางท้ายข้อความ: เลื่อนกลับเข้ามา."""
+    lim = flat_rect(page)
+    dx = max(lim.x0 + 2 - r.x0, 0) if turn == 270 else min(lim.x1 - 2 - r.x1, 0) if turn == 90 else 0
+    dy = max(lim.y0 + 2 - r.y0, 0) if turn == 180 else min(lim.y1 - 2 - r.y1, 0) if turn == 0 else 0
+    return r + (dx, dy, dx, dy)
+
+
 def add_textbox(page, rect: pymupdf.Rect, text: str, st: TBStyle, title: str | None = None, fit: bool = True,
-                min_h: float = 0.0):
+                min_h: float = 0.0, turn: int = 0):
     """สร้างกล่องข้อความคอมเมนต์. fit = สูงพอดีข้อความ (ความกว้างคงตามที่ให้) แต่ไม่ต่ำกว่า min_h
     (ความสูงที่ผู้ใช้ลากขยายไว้ — ข้อความไม่มีวันถูกตัด)."""
     doc = page.parent
     r = pymupdf.Rect(rect)
-    if r.width < MIN_W:
-        r.x1 = r.x0 + MIN_W
+    w, h = reading_size(r, turn)
+    w = max(w, MIN_W)
     if fit:
-        r.y1 = r.y0 + max(min_h, fit_height(text, r.width, st))
-    if r.y1 > page.rect.y1 - 2:   # ล้นขอบล่าง: เลื่อนขึ้น
-        r = r + (0, page.rect.y1 - 2 - r.y1, 0, page.rect.y1 - 2 - r.y1)
+        h = max(min_h, fit_height(text, w, st))
+    # หัวข้อความอยู่กับที่ กล่องยืดไปทางท้ายข้อความ
+    r = {90: pymupdf.Rect(r.x0, r.y1 - w, r.x0 + h, r.y1), 180: pymupdf.Rect(r.x1 - w, r.y1 - h, r.x1, r.y1),
+         270: pymupdf.Rect(r.x1 - h, r.y0, r.x1, r.y0 + w)}.get(turn, pymupdf.Rect(r.x0, r.y0, r.x0 + w, r.y0 + h))
+    r = inside(page, r, turn)
     a = page.add_freetext_annot(r, text or " ", fontsize=st.size, text_color=st.color, fill_color=st.fill,
                                 border_width=st.bw if has_border(st) else 0)
     a.set_info(content=text, title=title or os.environ.get("USERNAME", "PDFThai"), subject="กล่องข้อความ")
@@ -382,9 +404,11 @@ def add_textbox(page, rect: pymupdf.Rect, text: str, st: TBStyle, title: str | N
     doc.xref_set_key(xref, "CL", "null")     # ไม่มีเส้นชี้
     if min_h > 0:
         doc.xref_set_key(xref, TBH_KEY, f"{min_h:.2f}")
+    if turn:
+        doc.xref_set_key(xref, "Rotate", str(turn))
     pr = r * ~page.transformation_matrix    # พิกัดในไฟล์ PDF (กรอบพอดีภาพที่วาด ไม่บวกความหนาเส้นเพิ่ม)
     doc.xref_set_key(xref, "Rect", f"[{pr.x0:.3f} {pr.y0:.3f} {pr.x1:.3f} {pr.y1:.3f}]")
-    ap = _appearance(doc, r, text, st)
+    ap = _appearance(doc, r, text, st, turn)
     doc.xref_set_key(xref, "AP", f"<</N {ap} 0 R>>")
     return next(x for x in page.annots() if x.xref == xref)
 
@@ -401,9 +425,9 @@ def restyle(page, xref: int, st: TBStyle | None = None, text: str | None = None,
     st = st or old
     txt = a.info.get("content", "") if text is None else text
     title = a.info.get("title") or None
-    r = pymupdf.Rect(rect) if rect is not None else pymupdf.Rect(a.rect)
+    r, turn = pymupdf.Rect(rect) if rect is not None else pymupdf.Rect(a.rect), turn_of(doc, xref)
     page.delete_annot(a)
-    return add_textbox(page, r, txt, st, title=title, min_h=mh).xref
+    return add_textbox(page, r, txt, st, title=title, min_h=mh, turn=turn).xref
 
 
 def expand_tabs(text: str, st: TBStyle) -> str:

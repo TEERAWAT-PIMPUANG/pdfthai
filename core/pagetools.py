@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pymupdf
 
+from .objects import photo_pixmap
 from .pagetree import insert_pages
 from .paths import app_dir
 from .thaitext import html_escape, insert_text_box
@@ -79,7 +80,7 @@ def add_watermark(doc: pymupdf.Document, pages: list[int], wm: Watermark) -> Non
         rect = pymupdf.Rect(c.x - bw * k / 2, c.y - bh * k / 2, c.x + bw * k / 2, c.y + bh * k / 2)
         rect = rect * page.derotation_matrix
         before = set(page.get_contents())
-        page.show_pdf_page(rect, src, 0, rotate=wm.angle - page.rotation, overlay=wm.on_top)
+        page.show_pdf_page(rect, src, 0, rotate=wm.angle + page.rotation, overlay=wm.on_top)      # หน้าหมุนตามเข็ม = ลายน้ำหมุนทวนเข็มเพิ่มเท่ากัน (ลบ = กลับหัวบนหน้า 90/270)
         _set_resource(page, "ExtGState", "PDFThaiWM", gs)
         for x in page.get_contents():
             if x not in before:  # ครอบเฉพาะคำสั่งวาดลายน้ำด้วยความโปร่งใส
@@ -143,28 +144,34 @@ def add_header_footer(doc: pymupdf.Document, pages: list[int], hf: HeaderFooter)
 PAGE_SIZES = {"A4": (595, 842), "Letter": (612, 792)}
 
 
-def images_to_pdf(files: list[str], page_size: str = "image", margin: float = 0) -> tuple[pymupdf.Document, list[str]]:
-    """page_size: 'image' = ขนาดเท่ารูป, 'A4'/'Letter' = วางรูปพอดีกระดาษ (หมุนแนวกระดาษตามรูป)."""
+def images_to_pdf(files: list[str], page_size: str = "image", margin: float = 0,
+                  skipped: list[str] | None = None) -> tuple[pymupdf.Document, list[str]]:
+    """page_size: 'image' = ขนาดเท่ารูป, 'A4'/'Letter' = วางรูปพอดีกระดาษ (หมุนแนวกระดาษตามรูป).
+    รูปที่อ่านไม่ได้ (หรืออ่านได้ไม่ครบทุกหน้า) ใส่ชื่อไว้ใน skipped ให้ผู้เรียกบอกผู้ใช้ — รูปอื่นทำต่อ."""
     out = pymupdf.open()
     log = []
     for f in files:
+        name, at, total = Path(f).name, out.page_count, 0
         try:
             img = pymupdf.open(f)
+            total = img.page_count
+            for k in range(total):       # TIFF หลายหน้า
+                pdf = pymupdf.open("pdf", img.convert_to_pdf(from_page=k, to_page=k))      # รูปเสียจะล้มตรงนี้ ไม่ใช่ตอน open
+                r = pdf[0].rect
+                if page_size == "image":
+                    insert_pages(out, pdf)
+                else:
+                    pw, ph = PAGE_SIZES[page_size]
+                    if r.width > r.height:
+                        pw, ph = ph, pw
+                    pg = out.new_page(width=pw, height=ph)
+                    pg.show_pdf_page(pymupdf.Rect(margin, margin, pw - margin, ph - margin), pdf, 0, keep_proportion=True)
+            log.append(f"{name}: {total} หน้า")
         except Exception as e:
-            log.append(f"ข้ามไฟล์ {Path(f).name}: เปิดไม่ได้ ({e})")
-            continue
-        for k in range(img.page_count):  # TIFF หลายหน้า
-            pdf = pymupdf.open("pdf", img.convert_to_pdf(from_page=k, to_page=k))
-            r = pdf[0].rect
-            if page_size == "image":
-                insert_pages(out, pdf)
-            else:
-                pw, ph = PAGE_SIZES[page_size]
-                if r.width > r.height:
-                    pw, ph = ph, pw
-                pg = out.new_page(width=pw, height=ph)
-                pg.show_pdf_page(pymupdf.Rect(margin, margin, pw - margin, ph - margin), pdf, 0, keep_proportion=True)
-        log.append(f"{Path(f).name}: {img.page_count} หน้า")
+            got = out.page_count - at
+            log.append(f"ข้ามไฟล์ {name}: เปิดไม่ได้ ({e})")
+            if skipped is not None:
+                skipped.append(f"{name} ({got}/{total})" if got else name)
     return out, log
 
 
@@ -191,7 +198,7 @@ def _safe_name(name: str) -> str:
 
 def add_stamp_from_image(path: str, name: str, remove_white: bool = True, threshold: int = 225) -> Path:
     """นำเข้ารูป (สแกนลายเซ็น/ตรายาง) -> PNG พื้นใส เก็บในคลัง."""
-    pix = pymupdf.Pixmap(path)
+    pix = photo_pixmap(Path(path).read_bytes())       # ถ่ายลายเซ็นด้วยมือถือ: ตั้งตรงตามที่ตาเห็น
     if pix.alpha:
         pix = pymupdf.Pixmap(pix, 0)
     if pix.colorspace and pix.colorspace.n != 3:

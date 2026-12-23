@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import time
 
-import pymupdf
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from . import find as F
+from .chrome import Rows
 from .i18n import tr
 
 LIMIT = 300            # แสดง/แทนที่ต่อไฟล์ต่อครั้งไม่เกินนี้
@@ -55,20 +54,6 @@ def pages_text(ps: list[int]) -> str:
             j += 1
         out.append(f"{ps[k] + 1}" if j == k else f"{ps[k] + 1}-{ps[j] + 1}"); k = j + 1
     return ", ".join(out)
-
-
-class Rows(QStyledItemDelegate):
-    """Qt ตัดท้ายข้อความ '…' เมื่อบรรทัดไทยสูงกว่าที่เผื่อไว้พอดี: เผื่อความสูงอีกนิด + ช่องที่ไม่ติ๊กมีกรอบชัดในธีมมืด."""
-
-    def sizeHint(self, opt, ix):
-        return super().sizeHint(opt, ix) + QSize(0, 6)
-
-    def paint(self, p, opt, ix):
-        super().paint(p, opt, ix)
-        if ix.data(Qt.CheckStateRole) is not None:
-            o = QStyleOptionViewItem(opt); self.initStyleOption(o, ix)
-            r = QRectF(opt.widget.style().subElementRect(QStyle.SE_ItemViewItemCheckIndicator, o, opt.widget)).adjusted(0.5, 0.5, -0.5, -0.5)
-            p.save(); p.setRenderHint(QPainter.Antialiasing); p.setPen(QPen(o.palette.text().color(), 1.2)); p.drawRoundedRect(r, 2, 2); p.restore()
 
 
 class FindPanel(QWidget):
@@ -409,7 +394,7 @@ class FindPanel(QWidget):
             except Exception as e:
                 finish()
                 if state["begun"]:                       # เขียนไปแล้วบางส่วน: คืนไฟล์ก่อนแทนที่ทั้งหมด
-                    st.doc = pymupdf.open("pdf", st.history.pop()["data"]); w._reload(st)
+                    w._rollback(st)
                 w.log("[ผิดพลาด]", f"แทนที่ไม่สำเร็จ: {e}")
                 self.search(self.query, fresh=False)
                 self.info.setText(tr("[แทนที่ไม่สำเร็จ] ไฟล์กลับเป็นเหมือนเดิม") + f": {e}")
@@ -444,6 +429,6 @@ class FindPanel(QWidget):
         self.info.setText(self.result)
         w.state_label.setText(self.result)
         if out.font:
-            w.log("[เตือน]", f"ฟอนต์ถูกแทนที่: ใช้ {out.font}")
+            w.log("[เตือน]", f"ฟอนต์ถูกแทนที่: ใช้ {out.font}", show=False)
         for h, why in out.skipped:
-            w.log("[เตือน]", f"ข้าม หน้า {h.page + 1} '{h.text}': {why}")
+            w.log("[เตือน]", f"ข้าม หน้า {h.page + 1} '{h.text}': {why}", show=False)

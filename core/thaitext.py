@@ -32,11 +32,21 @@ PUA_THAI = {
 _VOWEL, _TONE = "\u0e31\u0e34-\u0e3a", "\u0e48-\u0e4c"
 _SWAPPED = re.compile(f"([{_TONE}])([{_VOWEL}])")
 _TYPED = re.compile(f"([{_VOWEL}])([{_TONE}])")
+_AM = re.compile("\u0e4d([\u0e48-\u0e4b]?)\u0e32")     # สระอำที่ไฟล์เก็บแยก: ํ + (วรรณยุกต์) + า -> (วรรณยุกต์) + ำ ตามที่พิมพ์
 
 
 def normalize_thai(s: str) -> str:
-    s = s.translate(PUA_THAI).replace("\u0e4d\u0e32", "\u0e33")
+    s = _AM.sub("\\1\u0e33", s.translate(PUA_THAI))
     return _SWAPPED.sub(r"\2\1", s)
+
+
+def normal_index(s: str) -> list[int]:
+    """ตัวที่ k ของ normalize_thai(s) คือตัวที่เท่าไรของ s — ํ+า รวมเป็นตัวเดียว ตัวที่ตามมาต้องยังใช้ตำแหน่งของตัวเอง."""
+    out, last = [], 0
+    for m in _AM.finditer(s.translate(PUA_THAI)):
+        out += [*range(last, m.start()), *([m.start() + 1] if m[1] else []), m.end() - 1]
+        last = m.end()
+    return out + list(range(last, len(s)))
 
 
 def clip_text(s: str) -> str:
@@ -130,10 +140,16 @@ _CMAP_TAIL = b"endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\
 def _parse_cmap(data: bytes) -> dict[int, str]:
     m: dict[int, str] = {}
     for blk in re.findall(rb"beginbfrange(.*?)endbfrange", data, re.S):
-        for a, b, u in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk):
-            lo, hi, base = int(a, 16), int(b, 16), int(u, 16)
-            for i in range(lo, hi + 1):
-                m[i] = chr(base + i - lo)
+        for a, b, many, u in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:\[([^\]]*)\]|<([0-9A-Fa-f]+)>)", blk):
+            lo, hi = int(a, 16), min(int(b, 16), 0xFFFF)
+            try:
+                if many:                     # แบบรายตัว: <a> <b> [<u1> <u2> …]
+                    m.update((lo + i, bytes.fromhex(t.decode()).decode("utf-16-be")) for i, t in enumerate(re.findall(rb"<([0-9A-Fa-f]+)>", many)) if lo + i <= hi)
+                else:                        # ตัวสุดท้ายนับขึ้นทีละ 1
+                    s = bytes.fromhex(u.decode()).decode("utf-16-be")
+                    m.update((lo + i, s[:-1] + chr(ord(s[-1]) + i)) for i in range(hi - lo + 1))
+            except Exception:
+                pass
     for blk in re.findall(rb"beginbfchar(.*?)endbfchar", data, re.S):
         for g, u in _BFCHAR.findall(blk):
             try:

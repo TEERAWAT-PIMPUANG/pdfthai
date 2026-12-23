@@ -28,6 +28,7 @@ def _bad_tree(n: int, name: str) -> bytes:
 
 def _source_rules() -> tuple[bool, str]:
     """กฎใน docs/LESSONS.md: คำสั่ง PyMuPDF ที่เคยทำไฟล์เสีย ต้องเรียกผ่าน core/pagetree.py เท่านั้น."""
+    import ast
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
@@ -39,10 +40,31 @@ def _source_rules() -> tuple[bool, str]:
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if bad.search(line)]
     if hits:
         return False, "use insert_pages / select_pages / remove_pages: " + ", ".join(hits)
+    # apply_redactions() ลบคอมเมนต์/ลิงก์ที่ทับกรอบไปด้วย (ใช้ erase_rects / black_out), remove_rotation() ทิ้งกรอบครอบตัดและวาดช่องฟอร์มใหม่ (ใช้ core/upright.py)
+    hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name not in ("pagetree.py", "selftest.py")
+            for n in ast.walk(ast.parse(f.read_text(encoding="utf-8")))
+            if isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("apply_redactions", "remove_rotation")]
+    if hits:
+        return False, "use erase_rects / black_out / upright: " + ", ".join(hits)
+    twice = []            # คำแปลซ้ำคนละความหมาย: ตัวหลังทับตัวหน้าเงียบๆ (เคยทำชื่อสี "น้ำเงิน" กลายเป็น Navy ทั้งโปรแกรม)
+    for d in ast.walk(ast.parse((root / "core" / "i18n.py").read_text(encoding="utf-8"))):
+        if isinstance(d, ast.Dict):
+            seen: dict = {}
+            twice += [k.value for k, v in zip(d.keys, d.values) if isinstance(k, ast.Constant) and seen.setdefault(k.value, ast.dump(v)) != ast.dump(v)]
+    if twice:
+        return False, "translated twice with different words in core/i18n.py: " + ", ".join(map(str, twice))
     heavy = re.compile(r"^\s*(?:import|from)\s+(?:numpy|pandas)\b", re.M)      # ถูกตัดออกจากโปรแกรมที่ปล่อย: import แล้วพังบนเครื่องผู้ใช้
     hits = [f.name for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if heavy.search(f.read_text(encoding="utf-8"))]
     if hits:
         return False, "numpy/pandas are not in the build: " + ", ".join(hits)
+    from .selftest_lessons import untranslated
+    left = untranslated(root)
+    if left:
+        return False, "still Thai in the English version (add to core/i18n.py): " + "; ".join(left[:8])
+    app = ast.parse((root / "app.py").read_text(encoding="utf-8"))
+    start = next(n for n in app.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    if not any(isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "sys.excepthook" for n in ast.walk(start)):
+        return False, "main() in app.py must set sys.excepthook (otherwise errors on the user's PC are never shown)"
     bat = root / "build_windows.bat"
     if bat.exists():
         raw = bat.read_bytes()
@@ -294,7 +316,7 @@ def run() -> int:
                 wd = pymupdf.Font(fontfile=files[b][it]).text_length(txt, fontsize=8)
                 add_ocr_layer(pp, [{"text": txt, "bbox": (20 * k, 28.5 * k, (20 + wd) * k, 36.5 * k)}])
                 ed = _BE(pg, _pop(pp)[0]); f0 = ed.para.first
-                r1 = ed.commit(ed.para.text.replace("0", "8"), _BO())
+                r1 = ed.commit(ed.para.text.replace("0", "8").replace("9", "8"), _BO())      # ข้อความต้องเปลี่ยนจริงทั้งสองแบบ (ไม่เปลี่ยน = ไม่แตะไฟล์)
                 sty = pg[0].get_text("dict")["blocks"]
                 got_font = next((x["font"] for bl in sty for l in bl.get("lines", []) for x in l["spans"]), "")
                 want.append((bool(b), bool(it))); seen.append((f0.bold, f0.italic))
