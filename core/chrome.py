@@ -4,13 +4,16 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPixmap
-from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QComboBox, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
-                               QToolButton, QVBoxLayout, QWidget)
+import math
+import re
 
-from .i18n import _load, _settings_path, tr
+from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QTextLayout, QTextOption
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (QAbstractButton, QComboBox, QCheckBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QScrollArea,
+                               QSizePolicy, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
+
+from .i18n import DIGITS, _load, _settings_path, tr
 
 # ---------------------------------------------------------------- ธีม
 THEMES = {
@@ -53,6 +56,9 @@ def apply_palette(app) -> None:
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
         pal.setColor(QPalette.Disabled, role, c("dis"))
     app.setPalette(pal)
+    box = QPalette(pal); box.setColor(QPalette.Window, c("sub").lighter(140))     # Fusion วาดกรอบช่องติ๊กจากสี Window (เข้มลง 1.4 เท่า):
+    for cls in ("QCheckBox", "QRadioButton"):                                      # ธีมมืดกรอบกลืนกับพื้นจนมองไม่เห็นช่อง
+        app.setPalette(box, cls)
 
 
 def _arrow_files() -> dict:
@@ -107,7 +113,7 @@ QToolBar#tooltb { background:%(bar)s; border:none; border-bottom:1px solid %(lin
 QToolBar#tabtb { background:%(bg)s; border:none; padding:2px; spacing:6px; }
 QTabBar#docTabs { background:transparent; }
 QTabBar#docTabs::tab { width:200px; background:%(chip)s; border:1px solid %(line)s; border-bottom:none; padding:3px 6px 3px 12px;
-    margin:0px 1px 0px 0px; border-top-left-radius:8px; border-top-right-radius:8px; color:%(sub)s; }
+    margin:0px 1px 0px 0px; border-top-left-radius:8px; border-top-right-radius:8px; color:%(sub)s; font-weight:normal; }
 QTabBar#docTabs::tab:selected { background:%(bar)s; color:%(ink)s; font-weight:bold; border:1px solid %(line)s; border-bottom:none;
     border-top:3px solid %(accent)s; padding:1px 6px 3px 12px; }
 QTabBar#docTabs::tab:hover:!selected { background:%(hover)s; color:%(ink)s; }
@@ -127,7 +133,7 @@ QFrame#toolSep { background:%(line)s; }
 QToolButton#flat { border:none; border-radius:8px; padding:4px 6px; color:%(ink)s; background:transparent; }
 QToolButton#flat:hover { background:%(hover)s; }
 QToolButton#flat:disabled { color:%(dis)s; }
-QPushButton#pill { background:%(accent)s; color:#ffffff; border:none; border-radius:14px; padding:5px 18px; font-weight:bold; }
+QPushButton#pill { background:%(accent)s; color:#ffffff; border:none; border-radius:14px; padding:5px 18px; min-height:18px; font-weight:bold; }
 QPushButton#pill:disabled { background:%(hover)s; color:%(dis)s; }
 QLabel#docTitle { font-weight:bold; color:%(ink)s; }
 QLabel#docSub, QLabel#sub { color:%(sub)s; }
@@ -247,6 +253,98 @@ def icon(name: str, size: int = 22, tint: bool = False, menu: bool = False) -> Q
 
 
 # ---------------------------------------------------------------- หน้าต่าง "เครื่องมือทั้งหมด"
+def once_menu(parent) -> QMenu:
+    """เมนูคลิกขวา: ปิดแล้วทิ้ง (เดิมค้างใต้หน้าต่างหลักทุกครั้งที่คลิกขวา)."""
+    m = QMenu(parent); m.setAttribute(Qt.WA_DeleteOnClose)
+    return m
+
+
+# จุดที่ชื่อไฟล์ยาวๆ ไม่มีเว้นวรรคตัดบรรทัดได้: หลัง _ \ และจุดก่อนนามสกุล, คำติดกันเกิน 24 ตัว (ไม่แตะเลขทศนิยมและภาษาไทย)
+_BREAK = re.compile(r"(?<=[_\\])(?=\w)|(?<=\.)(?=[A-Za-z])|(?<=[A-Za-z0-9]{24})(?=[A-Za-z0-9])")
+
+
+class Rows(QStyledItemDelegate):
+    """แถวที่ข้อความยาวหลายบรรทัด (ค้นหา คอมเมนต์ ประวัติ กู้คืน): เห็นครบทุกบรรทัดเสมอ + ช่องติ๊กมีกรอบชัดในธีมมืด.
+
+    Qt ตัดบรรทัดท้ายทิ้งเงียบๆ เพราะ (1) ตอนวาดเดาว่าบรรทัดถัดไปสูงเท่าบรรทัดนี้ — บรรทัดไทยสูงกว่าบรรทัดอังกฤษ
+    (2) ความกว้างที่ส่งมาให้คิดความสูง (opt.rect) ไม่เท่ากับที่ใช้วาด. ที่นี่จึงจัดบรรทัดเองด้วยความกว้างที่ใช้วาดจริง."""
+
+    def __init__(self, parent, pad=6):
+        super().__init__(parent); self.pad = pad       # pad = ที่ว่างเพิ่มต่อแถว
+
+    def displayText(self, value, locale):
+        return _BREAK.sub("\u200b", super().displayText(value, locale))      # เดิมล้นขอบขวาหายไปเงียบๆ
+
+    def sizeHint(self, opt, ix):
+        s = super().sizeHint(opt, ix)
+        if ix.data(Qt.SizeHintRole) is not None or opt.widget is None:
+            return s
+        o = QStyleOptionViewItem(opt); self.initStyleOption(o, ix); st = o.widget.style()
+        o.rect = QRect(0, 0, o.widget.viewport().width() - 2 * o.widget.spacing(), 9999)
+        w = st.subElementRect(QStyle.SE_ItemViewItemText, o, o.widget).width() - 2 * (st.pixelMetric(QStyle.PM_FocusFrameHMargin, o, o.widget) + 1)
+        lay, wrap = QTextLayout(o.text, o.font), QTextOption(); wrap.setWrapMode(QTextOption.WordWrap); lay.setTextOption(wrap)
+        y = need = last = 0
+        lay.beginLayout()
+        while (ln := lay.createLine()).isValid():
+            ln.setLineWidth(w); need = max(need, y + max(last, ln.height())); y += ln.height(); last = ln.height()
+        lay.endLayout()
+        return QSize(s.width(), max(st.pixelMetric(QStyle.PM_IndicatorHeight, o, o.widget), math.ceil(need)) + self.pad)
+
+    def paint(self, p, opt, ix):
+        super().paint(p, opt, ix)
+        if ix.data(Qt.CheckStateRole) is not None:
+            o = QStyleOptionViewItem(opt); self.initStyleOption(o, ix)
+            r = QRectF(opt.widget.style().subElementRect(QStyle.SE_ItemViewItemCheckIndicator, o, opt.widget)).adjusted(0.5, 0.5, -0.5, -0.5)
+            p.save(); p.setRenderHint(QPainter.Antialiasing); p.setPen(QPen(o.palette.text().color(), 1.2)); p.drawRoundedRect(r, 2, 2); p.restore()
+
+
+class _Digits:
+    """พิมพ์หรือวางเลขไทยในช่องตัวเลข (แป้นไทย Shift+เลข) = ได้เลขอารบิก ไม่ใช่กดแล้วเงียบ. ใช้แทน QSpinBox/QDoubleSpinBox ทุกช่อง."""
+    def validate(self, text, pos):
+        return super().validate(text.translate(DIGITS), pos)
+
+
+class IntBox(_Digits, QSpinBox):
+    pass
+
+
+class NumBox(_Digits, QDoubleSpinBox):
+    pass
+
+
+class StatusLabel(QLabel):
+    """ข้อความแถบล่าง (บรรทัดเดียวเสมอ). ยาวเกินที่ = จบด้วย "…" และเอาเมาส์ชี้อ่านเต็มได้ — เดิมขาดกลางคำเงียบๆ
+    ผลของคำสั่งและข้อผิดพลาดขึ้นที่นี่ จึงต้องอ่านได้ครบ. text() คืนข้อความเต็มเสมอ."""
+    def __init__(self):
+        super().__init__()
+        self._full = ""
+        self.setTextFormat(Qt.PlainText)      # ชื่อไฟล์ที่มี < > ไม่ถูกอ่านเป็น HTML
+
+    def setText(self, t):
+        self._full = " ".join(tr(str(t)).split())
+        self.updateGeometry()
+        self._fit()
+
+    def text(self) -> str:
+        return self._full
+
+    def _fit(self):
+        shown = self.fontMetrics().elidedText(self._full, Qt.ElideRight, self.contentsRect().width())
+        QLabel.setText(self, shown)
+        self.setToolTip(self._full if shown != self._full else "")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+    def sizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        return QSize(fm.horizontalAdvance(self._full) + 6 if self._full else 0, max(super().sizeHint().height(), fm.height()))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, self.fontMetrics().height())
+
+
 class AllTools(QFrame):
     """ทุกคำสั่งของโปรแกรม (Ctrl+K): 5 คอลัมน์กว้าง-สูงเท่ากัน เห็นครบโดยไม่ต้องเลื่อน, การตั้งค่าโปรแกรมแยกไว้แถบล่าง.
     พิมพ์ค้นหาได้ (Enter = คำสั่งแรกที่มีกรอบ + คำว่า Enter, ↓ = เลื่อนไปเลือกเอง). คลิก = ใช้คำสั่งแล้วปิด.

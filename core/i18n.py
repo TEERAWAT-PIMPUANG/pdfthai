@@ -95,7 +95,6 @@ EN: dict[str, str] = {
     "ลบข้อความ หน้า {}: \"{}\" (Ctrl+Z = คืน)": "Deleted text, page {}: \"{}\" (Ctrl+Z = undo)",
     "ลบข้อความจากภาพสแกน หน้า {}: \"{}\" (Ctrl+Z = คืน)": "Deleted scanned text, page {}: \"{}\" (Ctrl+Z = undo)",
     "ลบข้อความไม่สำเร็จ หน้า {}: {}": "Could not delete text, page {}: {}",
-    "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนเพิ่มข้อความ": "This page is rotated — rotate it back to 0° before adding text",
     "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนลบข้อความ": "This page is rotated — rotate it back to 0° before deleting text",
     "เพิ่มข้อความ หน้า {}: \"{}\" ({} {} pt) — ย้าย/ลบทีหลัง: เครื่องมือแก้ไข → ลากขอบกรอบ / Delete":
         "Added text, page {}: \"{}\" ({} {} pt) — move/delete later: Edit tool → drag the frame edge / Delete",
@@ -163,7 +162,6 @@ EN: dict[str, str] = {
     "ไฟล์ {}/{}: {} • หน้า {}/{} • {} วินาที": "File {}/{}: {} • page {}/{} • {} s",
     "อ่านแล้ว {} จาก {} ไฟล์ — ยังไม่ได้บันทึกลงไฟล์": "Read {} of {} files — not saved to disk yet",
     "ผล": "Result", "[สำเร็จ] อ่านได้ {} หน้า": "[Done] {} pages read",
-    "[ควรตรวจ] อ่านได้ {} หน้า บางหน้าล้มเหลว": "[Check] {} pages read, some pages failed",
     "[ข้าม] มีข้อความอยู่แล้ว ไฟล์ไม่ถูกแก้": "[Skipped] already has text, file not changed",
     "[ยกเลิก] ยังไม่ได้อ่านให้ครบ ไฟล์ไม่ถูกแก้": "[Cancelled] not fully read, file not changed",
     "[ล้มเหลว] อ่านไม่ได้ ไฟล์ไม่ถูกแก้": "[Failed] could not be read, file not changed",
@@ -208,7 +206,7 @@ EN: dict[str, str] = {
     # v0.6.43: แถบแท็บไฟล์ด้านล่าง / ค้นหาแบบย่อ / ยืนยันลบหน้า / ตรวจอัปเดต
     "ไฟล์ทั้งหมด ({})": "All files ({})", "ไฟล์ที่เปิด": "Open files",
     "รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น": "All open files — click to switch to that file",
-    "ค้นหา — Enter = ค้นหา/ถัดไป, Esc = ปิด": "Find — Enter = find/next, Esc = close", "ค้นหา (Ctrl+F)": "Find (Ctrl+F)",
+    "ค้นหา — Enter = ค้นหา/ถัดไป, Esc = ปิด": "Find — Enter = find/next, Esc = close",
     "ลบหน้า {} ({} หน้า) ออกจากไฟล์นี้?": "Delete page {} ({} pages) from this file?",
     "เลิกทำได้ด้วย Ctrl+Z (ก่อนบันทึก)": "You can undo with Ctrl+Z (before saving)",
     "[กำลังตรวจ] ตรวจสอบเวอร์ชันล่าสุด… (ตอนนี้ v{})": "[Checking] Looking for the latest version… (current v{})",
@@ -260,8 +258,8 @@ EN: dict[str, str] = {
     "พิมพ์คำแล้วกด Enter": "Type and press Enter", "แก้ไขและคอมเมนต์": "Edit and comment",
     "ลายเซ็นและฟอร์ม": "Sign and forms", "ปกป้องข้อมูล": "Protect", "หน้ากระดาษ": "Pages", "สแกนและ OCR": "Scan and OCR",
     "ปรับแต่งไฟล์": "Optimize", "ส่งออก": "Export", "เลือก": "Select", "ไฮไลต์": "Highlight", "โน้ต": "Note",
-    "เพิ่มข้อความ": "Add text", "ปิดทับข้อมูล": "Redact", "แก้ข้อความ": "Edit", "รูปภาพ": "Images", "อัปเดต": "Update",
-    "อัปเดตเลย": "Update now", "ดูว่ามีอะไรใหม่": "What's new", "ไว้ทีหลัง": "Later", "  แก้ข้อความ:  ": "  Edit text:  ",
+    "เพิ่มข้อความ": "Add text", "ปิดทับข้อมูล": "Redact", "แก้ข้อความ": "Edit", "อัปเดต": "Update",
+    "อัปเดตเลย": "Update now", "ดูว่ามีอะไรใหม่": "What's new", "  แก้ข้อความ:  ": "  Edit text:  ",
     "ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)": "Drop a PDF here, or press Open (Ctrl+O)",
     "ไม่มีชื่อ": "Untitled", "ช่อง": "Field", "ยังไม่ได้บันทึก": "Not saved",
     # ---- รูปภาพในโหมดแก้ไข
@@ -300,7 +298,7 @@ EN: dict[str, str] = {
     "บาง 1 pt": "Thin 1 pt", "กลาง 2 pt": "Medium 2 pt", "หนา 3 pt": "Thick 3 pt", "รายการคอมเมนต์": "Comment list",
     "ดูคอมเมนต์ทั้งหมดในไฟล์ — ไปที่หน้า, แก้ข้อความ, ลบ": "See all comments in the file — go to page, edit text, delete",
     "เส้นหยัก": "Squiggly", "กล่องข้อความ": "Text box", "เส้น/ลูกศร": "Line/arrow", "รูปหลายเหลี่ยม": "Polygon",
-    "เส้นหลายช่วง": "Polyline", "ตรา": "Stamp", "ไฟล์แนบ": "Attachment", "แทรกข้อความ": "Insert text", "เสียง": "Sound",
+    "เส้นหลายช่วง": "Polyline", "ตรา": "Stamp", "แทรกข้อความ": "Insert text", "เสียง": "Sound",
     "แก้ข้อความคอมเมนต์": "Edit comment text", "ลบคอมเมนต์": "Delete comment", "ข้อความคอมเมนต์:": "Comment text:",
     "{} {} คำ หน้า {}": "{}: {} words, page {}", "{} หน้า {}": "{}, page {}",
     "สี": "colour ", "เหลือง": "Yellow", "ส้ม": "Orange",
@@ -392,7 +390,8 @@ EN: dict[str, str] = {
     "ขนาดหน้าแรก: {} × {} มม.": "First page size: {} × {} mm", "ชื่อเรื่อง: {}": "Title: {}", "ผู้สร้าง: {}": "Author: {}",
     "สร้างด้วย: {} / {}": "Created with: {} / {}", "PDF เวอร์ชัน: {}": "PDF version: {}", "เข้ารหัส: {}": "Encryption: {}",
     "ข้ามไฟล์ {}: เปิดไม่ได้": "Skipped {}: cannot open", "{} เสีย — ซ่อมก่อนรวม": "{} is damaged — repaired before combining",
-    "ฟอนต์: {} (ฟอนต์เดิมไม่มีอักษรไทย)": "Font: {} (the original font has no Thai characters)", "ฟอนต์: {}": "Font: {}",
+    "ฟอนต์: {} (ฟอนต์เดิมไม่มีอักษรไทย)": "Font: {} (the original font has no Thai characters)", "ฟอนต์: {} (ฟอนต์เดิมไม่มีตัวนี้)": "Font: {} (missing in the original font)",
+    "{} (ฟอนต์เดิมในไฟล์) + {} เฉพาะ {}": "{} (font in the file) + {} only for {}", "ฟอนต์: {}": "Font: {}",
     "ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{})": "You have the latest version (v{})",
     "พิมพ์ไม่สำเร็จ: {}": "Printing failed: {}", "พิมพ์ไม่สำเร็จ:\n{}": "Printing failed:\n{}",
     "ลดขนาดไม่สำเร็จ: {}": "Size reduction failed: {}",
@@ -455,8 +454,10 @@ EN: dict[str, str] = {
     "ข้อความ (รองรับภาษาไทย):": "Text (Thai supported):", "ขนาดตัวอักษร (pt):": "Font size (pt):",
     " (กรอบเล็กเกินไป — ข้อความไม่ถูกใส่)": " (box too small — text not added)", "ยกเลิกการแก้ข้อความ": "Text edit cancelled",
     "ไม่เลือก": "None", "ข้าม": "Skip", "ใช่": "Yes", "ไม่": "No",
-    "ข้อความ/ภาพใต้กรอบจะถูกลบออกจากไฟล์อย่างถาวร (ไม่ใช่แค่ทับสีดำ)\nดำเนินการต่อ?":
-        "Text/images under the box will be removed from the file permanently (not just covered in black)\nContinue?",
+    "ข้อความ/ภาพใต้กรอบจะถูกลบออกจากไฟล์อย่างถาวร (ไม่ใช่แค่ทับสีดำ)\nช่องฟอร์ม คอมเมนต์ และลิงก์ที่แตะกรอบถูกเอาออกด้วย\nดำเนินการต่อ?":
+        "Text/images under the box will be removed from the file permanently (not just covered in black)\n"
+        "Form fields, comments and links that touch the box are removed too\nContinue?",
+    "(เอาออกด้วยเพราะแตะกรอบ: {})": "(also removed, touching the box: {})", "ยังมีข้อความเหลืออยู่ใต้กรอบ {} ตัวอักษร": "{} letters are still there under the box",
     "กรอกข้อมูล": "Fill in", "ช่องลายเซ็นดิจิทัล — ใช้ 'ลายเซ็น/ตรายาง' วางรูปลายเซ็นแทน":
         "Digital signature field — use 'Signature / stamp' to place a signature image instead",
     # ---- dialogs.py
@@ -582,7 +583,7 @@ EN: dict[str, str] = {
         "Select text — drag over text, then pick a command from the bar that appears (Ctrl+C = copy, double-click = word)",
     "คอมเมนต์ — ลากคลุมข้อความ: ขีดฆ่า + กล่องให้พิมพ์ข้อความ": "Comment — drag over text: strikethrough + a box to type in",
     "เลือกพื้นที่": "Select area", "เลือกข้อความ": "Select text", "เลือกและแก้ไข": "Select and edit",
-    "เหลือง": "yellow", "เขียว": "green", "ฟ้า": "light blue", "ชมพู": "pink", "ม่วง": "purple",
+    "ฟ้า": "Sky blue", "ชมพู": "Pink",
     "คัดลอก": "Copy", "คัดลอกเป็นรูป": "Copy as image", "ไฮไลต์ ({})": "Highlight ({})",
     "ไฮไลต์สี{} — กดลูกศรเพื่อเลือกสีอื่น": "Highlight in {} — click the arrow for other colors",
     "ไฮไลต์ สีอื่น": "Highlight, other color", "สีไฮไลต์": "Highlight color", "วาด": "Draw", "หมุน": "Rotate",
@@ -626,8 +627,8 @@ EN: dict[str, str] = {
     "ฟอนต์ในเครื่อง (พิมพ์ชื่อเพื่อค้นหา)": "Installed fonts (type a name to search)", "Sarabun (มากับโปรแกรม)": "Sarabun (bundled)",
     "ตัวอักษร:": "Text:", "เส้นกรอบ:": "Border:", "สีกรอบ:": "Border colour:", "พื้นหลัง:": "Background:",
     "ไม่มีเส้นกรอบ": "No border", "บาง 0.5 pt": "Thin 0.5 pt", "หนา 2 pt": "Thick 2 pt", "หนามาก 3 pt": "Extra thick 3 pt",
-    "ไม่มีพื้น (โปร่งใส)": "None (transparent)", "เหลืองอ่อน": "Light yellow", "ฟ้าอ่อน": "Light blue", "เขียวอ่อน": "Light green",
-    "ชมพูอ่อน": "Light pink", "เทาอ่อน": "Light grey", "เหลืองเข้ม": "Dark yellow", "น้ำเงิน": "Navy", "ฟ้า": "Blue",
+    "ไม่มีพื้น (โปร่งใส)": "None", "เหลืองอ่อน": "Light yellow", "ฟ้าอ่อน": "Light blue", "เขียวอ่อน": "Light green",
+    "ชมพูอ่อน": "Light pink", "เทาอ่อน": "Light grey", "เหลืองเข้ม": "Dark yellow",
     "ลบกล่องนี้": "Delete this box",
     "คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยายกล่อง • คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย":
         "Click on the page = new box (drag = set width) • drag a box = move • drag a corner/edge handle = resize • click a box = edit text • Delete = delete the selected box • settings carry over to the next box",
@@ -659,12 +660,12 @@ EN: dict[str, str] = {
     "แทรกรูปจากไฟล์ (PNG, JPG ฯลฯ) ลงหน้านี้ แล้วลาก/ปรับขนาดได้": "Insert an image file (PNG, JPG…) on this page, then drag/resize it",
     "วางรูปที่คัดลอกไว้ (จากโปรแกรมอื่น หรือไฟล์รูปที่กด Ctrl+C ใน File Explorer)": "Paste a copied image (from another app, or an image file copied in File Explorer)",
     "แทรกรูปจากไฟล์… (Ctrl+Shift+I)": "Insert image from file… (Ctrl+Shift+I)",
-    "รูปภาพ": "Image", "รูปที่เลือก หน้า {}": "Selected image, page {}", "ตำแหน่ง/ขนาด (วัดจากมุมซ้ายบนของหน้า)": "Position/size (from the page's top-left corner)",
+    "รูปภาพ": "Image", "รูปที่เลือก หน้า {}": "Selected image, page {}", "ตำแหน่ง/ขนาด เป็นมิลลิเมตร (วัดจากมุมซ้ายบนของหน้า)": "Position/size in mm (from the page's top-left corner)",
     "กว้าง ": "Width ", "สูง ": "Height ", " มม.": " mm", "คงสัดส่วนรูป": "Keep aspect ratio",
-    "ลดเหลือ": "Reduce to", "300 dpi — พิมพ์คมชัด": "300 dpi — sharp print", "200 dpi — พิมพ์ทั่วไป": "200 dpi — normal print",
+    "300 dpi — พิมพ์คมชัด": "300 dpi — sharp print", "200 dpi — พิมพ์ทั่วไป": "200 dpi — normal print",
     "150 dpi — ดูบนจอชัด ไฟล์เล็ก": "150 dpi — screen, small file", "96 dpi — ไฟล์เล็กสุด": "96 dpi — smallest file",
-    "ใช้ความละเอียดนี้": "Apply resolution", "ไว้หน้าข้อความ": "In front of text", "ไว้หลังข้อความ": "Behind text",
-    "แทนที่รูป…": "Replace image…", "แทรกรูปใหม่…": "Insert new image…", "ลบรูป": "Delete image",
+    "ลดความละเอียดเหลือเท่านี้": "Reduce to this resolution", "ไว้หน้าข้อความ": "In front of text", "ไว้หลังข้อความ": "Behind text",
+    "แทนที่รูป…": "Replace image…", "แทรกรูปใหม่…": "New image…", "ลบรูป": "Delete image",
     "ความละเอียดตอนนี้ ≈ {} dpi ({}×{} พิกเซล)": "Current resolution ≈ {} dpi ({}×{} px)",
     "ความละเอียดตอนนี้: — (รูปนี้ประกอบจากหลายชิ้น)": "Current resolution: — (image made of several pieces)",
     "[เลือกอยู่] พิมพ์ตัวเลขแล้วกด Enter = ย้าย/ปรับขนาดทันที": "[Selected] Type a number and press Enter = move/resize now",
@@ -751,7 +752,7 @@ EN: dict[str, str] = {
     "แก้ข้อความคอมเมนต์ (ดับเบิลคลิก)": "Edit comment text (double-click)",
     "แก้คอมเมนต์ — พิมพ์แล้วกด ตกลง (Ctrl+Enter)": "Edit comment — type, then press OK (Ctrl+Enter)",
     "แก้คอมเมนต์ หน้า {}: \"{}\"": "Edited comment, page {}: \"{}\"",
-    "ข้อความว่าง — ถ้าจะลบคอมเมนต์ ให้เลือกแล้วกด Delete": "Empty text — to remove the comment, select it and press Delete",
+    "ข้อความว่าง: กล่องเดิมยังอยู่และเลือกไว้ให้แล้ว — กด Delete ถ้าจะลบ": "Empty text: the box is still there and is selected — press Delete to remove it",
     "ย้ายคอมเมนต์ ({}) หน้า {}": "Moved comment ({}), page {}", "ย้ายคอมเมนต์ไม่สำเร็จ: {}": "Could not move comment: {}",
     "ตั้งเป็นโปรแกรมเปิดไฟล์ PDF…": "Set as default PDF app…",
     "ให้ไฟล์ PDF ในเครื่องแสดงไอคอน PDFThai และดับเบิลคลิกแล้วเปิดด้วย PDFThai":
@@ -856,6 +857,68 @@ EN: dict[str, str] = {
     "[อ่านไม่ได้] ไฟล์ใหม่ หน้า {} เป็นภาพที่ไม่มีข้อความให้เทียบ": "[Not readable] New file, page {} is a picture with no text to compare",
     "[ไม่ได้เทียบภาพ] หน้า {}: เทียบเฉพาะข้อความ (เป็นภาพสแกน หรือขนาดกระดาษต่างกัน)": "[Pictures not compared] Page {}: text only (scanned page or different paper size)",
     "ผลเปรียบเทียบไฟล์": "File comparison", "OCR ไม่พบคำนี้ในภาพสแกน อาจยังอยู่ — ดูภาพ": "OCR did not find this in the scan; it may still be there — check the image",
+    # ---- ตรวจทั้งระบบ v0.6.76: ผลของคำสั่งที่ไม่สำเร็จ / ไฟล์เสีย / รหัสผ่าน
+    "[ยังไม่ได้เปิดไฟล์] เปิดไฟล์ก่อน แล้วค่อยค้นหา": "[No file open] Open a file first, then search",
+    "{}ไม่สำเร็จ: {}": "{} failed: {}", "{}ไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม": "{} failed — the file is back as it was",
+    "แปลงเป็นข้อความไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม": "Could not convert to text — the file is back as it was",
+    "[ผิดพลาด] คำสั่งทำงานไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม: {}": "[Error] The command failed — the file is back as it was: {}",
+    "ใส่หัว-ท้ายกระดาษ": "Add header/footer", "ลดขนาด": "Reduce file size", "หมุนหน้า": "Rotate pages", "เรียงหน้า": "Reorder pages", "วางหน้า": "Paste pages",
+    "แก้คอมเมนต์": "Edit comment", "เพิ่มคอมเมนต์": "Add comment", "ลงกล่องข้อความ": "Save the text box", "กรอกช่อง": "Fill the field",
+    "ได้ {} หน้า แต่ควรได้ {} หน้า": "got {} pages but expected {}",
+    "ข้อความที่พิมพ์คัดลอกไว้ให้แล้ว วางใหม่ได้ด้วย Ctrl+V": "The text you typed was copied for you — paste it again with Ctrl+V",
+    "บันทึกไม่สำเร็จ (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น):": "Could not save (the file may be open in another program):",
+    "เปิดไฟล์ไม่ได้: {}": "Could not open the file: {}", "ไฟล์เสียเกินกว่าจะกู้": "the file is too damaged to recover", "ไฟล์นี้ไม่ใช่ PDF": "this file is not a PDF",
+    "ไฟล์ว่าง ไม่มีข้อมูล — ดาวน์โหลดหรือคัดลอกไม่สำเร็จ": "the file is empty — the download or copy did not finish",
+    "ไฟล์นี้เป็นหน้าเว็บ ไม่ใช่ PDF — มักเกิดจากดาวน์โหลดตอนยังไม่ได้เข้าสู่ระบบ ให้ดาวน์โหลดใหม่": "this file is a web page, not a PDF — usually downloaded while not signed in; download it again",
+    "ไฟล์นี้เป็นรูปภาพ ไม่ใช่ PDF — แปลงเป็น PDF ให้แล้ว": "This file is a picture, not a PDF — converted to PDF",
+    "ไฟล์นี้เป็นรูปภาพ ไม่ใช่ PDF — แปลงเป็น PDF ให้แล้ว ยังไม่ได้บันทึก": "This file is a picture, not a PDF — converted to PDF, not saved yet",
+    "กู้ได้ {} จาก {} หน้า": "recovered {} of {} pages", "[ไฟล์เสีย] กู้ได้ {} จาก {} หน้า": "[Damaged file] Recovered {} of {} pages",
+    "[ไฟล์เสีย] กู้ได้ {} จาก {} หน้า — ยังไม่ได้บันทึก": "[Damaged file] Recovered {} of {} pages — not saved yet",
+    "[ไฟล์เสียหนัก] กู้ได้ {} หน้า แต่ไม่รู้ว่าเดิมมีกี่หน้า": "[Badly damaged file] Recovered {} pages, but the original number of pages is unknown",
+    "[ไฟล์เสียหนัก] กู้ได้ {} หน้า ไม่รู้ว่าเดิมมีกี่หน้า — ยังไม่ได้บันทึก": "[Badly damaged file] Recovered {} pages, original count unknown — not saved yet", "กู้ได้ {} หน้า ไม่รู้ว่าเดิมมีกี่หน้า": "recovered {} pages, original count unknown",
+    "หน้าที่กู้ได้ก็อาจมีรูปหรือข้อความหายไป — เทียบกับต้นฉบับก่อนใช้": "The recovered pages may also have lost pictures or text — compare with the original before use",
+    "มักเกิดจากดาวน์โหลดหรือคัดลอกไม่ครบ: ขอไฟล์ใหม่จากต้นทาง\nไฟล์เดิมในเครื่องยังไม่ถูกแก้": "Usually an unfinished download or copy: ask for the file again.\nThe file on your computer was not changed.",
+    "[เตือน] ไฟล์นี้ถูกซ่อม บางหน้าอาจมีรูปหรือข้อความหายไป ตรวจก่อนใช้ — ยังไม่ได้บันทึก": "[Warning] This file was repaired; some pages may have lost pictures or text, check before use — not saved yet",
+    "[หน้าไม่ครบ] ไฟล์เสีย หน้าที่เหลือกู้ไม่ได้ ตรวจกับต้นฉบับ:": "[Pages missing] Damaged files, the other pages cannot be recovered; check against the originals:",
+    "[ไม่ได้เพิ่มหน้า] เปิดไฟล์ที่เลือกไม่ได้": "[No pages added] The chosen files could not be opened",
+    "[ไม่ได้ใส่ {} รูป] เปิดไม่ได้หรือเปิดได้ไม่ครบ:": "[{} pictures not added] They could not be opened, or only in part:",
+    "[เตือน] เปิดไม่ได้ {} รูป": "[Warning] {} pictures could not be opened",
+    "[เปิดไม่ได้] รองรับเฉพาะไฟล์ PDF และรูปภาพ": "[Cannot open] Only PDF files and pictures are supported",
+    "[รหัสผ่านไม่ถูกต้อง] ลองอีกครั้ง": "[Wrong password] Try again", "ยังไม่ได้เปิด {} — ไม่ได้ใส่รหัสผ่านที่ถูกต้อง": "{} was not opened — no correct password was given",
+    "[ยังไม่ได้กู้คืน] {} — สำเนายังอยู่ จะถามใหม่ครั้งหน้า": "[Not recovered] {} — the copy is kept, you will be asked again next time",
+    "แยกหน้า {} ไปที่ {} — ไฟล์ใหม่ไม่มีรหัสผ่าน": "Extracted pages {} to {} — the new file has no password",
+    "[ทำไม่ได้] รายการคอมเมนต์เปลี่ยนไปแล้ว — โหลดรายการใหม่ให้แล้ว เลือกอีกครั้ง": "[Not done] The comment list had changed — it was reloaded, please select again",
+    "[ยังไม่มีคำค้น] พิมพ์คำในช่องค้นหาแล้วกด Enter": "[Nothing to search for] Type a word in the search box and press Enter",
+    "[ใช้ไม่ได้] ช่อง '{}' ไม่มีตัวเลือกให้เลือก": "[Not available] Field '{}' has no choices",
+    "[ใช้ไม่ได้] '{}' เป็นปุ่มสั่งงานในฟอร์ม โปรแกรมนี้ไม่รันคำสั่งในไฟล์": "[Not available] '{}' is an action button of the form; this program does not run commands inside files",
+    "[ควรตรวจ] อ่านได้ {} หน้า บางหน้าล้มเหลว": "[Please check] Read {} pages, some pages failed",
+    "[หน้าแรก] ไม่มีหน้าก่อนหน้านี้แล้ว": "[First page] There is no earlier page", "[หน้าสุดท้าย] ไม่มีหน้าถัดไปแล้ว": "[Last page] There is no next page",
+    "[ไม่ได้ลด] ไฟล์นี้เล็กอยู่แล้ว ({} KB) — ไฟล์ไม่ถูกแก้": "[Not reduced] This file is already small ({} KB) — nothing was changed",
+    "[เส้นที่ใช้วาด] สี{} หนา {} pt — ใช้กับชิ้นต่อไป": "[Pen] {}, {} pt — used for the next item", "ล้างข้อมูลแฝงแล้ว: {} ({})": "Hidden information removed: {} ({})",
+    "ปิด": "Close", "หาคำสั่งวาดรูปนี้ในหน้าไม่พบ": "the command that draws this picture was not found on the page",
+    "ไม่พบคอมเมนต์": "comment not found", "ไม่พบช่องฟอร์ม": "form field not found", "ไม่พบกล่องข้อความ": "text box not found",
+    " (ตั้งไว้: หน้าข้อความ เมื่อย้ายไปทับ)": " (set: in front of text once moved over it)", " (ตั้งไว้: หลังข้อความ เมื่อย้ายไปทับ)": " (set: behind text once moved over it)",
+    # ---- v0.6.76: หน้าที่หมุนไว้, รูปหลายรูป, ปิดทับข้อมูล
+    "ลิงก์": "link", "วางลายเซ็น/ตรายาง": "Place signature / stamp", "วางกล่องข้อความ": "Paste text box", "ปรับหน้าให้ตรง": "Straighten the page",
+    "ปรับหน้าให้ตรงแล้วภาพไม่เหมือนเดิม": "the page would look different after straightening",
+    "ปรับหน้า {} ที่หมุนไว้ให้ตรงเพื่อแก้ไข (หน้าตาเหมือนเดิม)": "Straightened rotated page {} for editing (looks the same)",
+    "[ทำไม่ได้] ปรับหน้าให้ตรงแล้ว แต่หาข้อความ/รูปเดิมไม่พบ — คลิกเลือกใหม่อีกครั้ง":
+        "[Not done] The page is straight now, but the text/image was not found again — click it once more",
+    "[แก้ตรงนี้ไม่ได้] ข้อความตรงนี้ตะแคงอยู่ — กดปุ่มหมุนหน้าให้อ่านตรงก่อน แล้วคลิกแก้ (เสร็จแล้วหมุนกลับได้)":
+        "[Cannot edit here] This text is sideways — rotate the page so it reads upright, then click to edit (you can rotate it back after)",
+    "ใส่ได้ครั้งละ {} รูป — ยังไม่ได้ใส่อีก {} รูป": "Up to {} images at a time — {} more were not placed",
+    "วางรูป หน้า {}: {}×{} มม. ({} รูป)": "Pasted image, page {}: {}×{} mm ({} images)",
+    "แทรกรูป หน้า {}: {}×{} มม. ({} รูป)": "Inserted image, page {}: {}×{} mm ({} images)",
+    # ---- v0.6.76: ข้อความที่โหมด English ยังขึ้นเป็นไทย (core/selftest_lessons.py untranslated() ไล่ครบทุกข้อความในโค้ด)
+    "[ไม่พบไฟล์] {}": "[File not found] {}", "[ไฟล์เสีย] {} — ยังไม่ได้บันทึก": "[Damaged file] {} — not saved yet",
+    "ตรวจข้อมูลแฝงไม่สำเร็จ: {}": "Could not check for hidden information: {}", "ล้างข้อมูลแฝงไม่สำเร็จ: {}": "Could not remove hidden information: {}",
+    "ฟอนต์ ({}): {}": "Fonts ({}): {}", "วางข้อความ OCR ไม่สำเร็จ {}: {}": "Could not add the OCR text to {}: {}", "มีภาพ/เส้น": "picture or lines",
+    "ฟอนต์ถูกแทนที่: ใช้ {}": "Font substituted: {} is used", "[ฟอนต์แทน]": "[Substitute font]",
+    "{} ปรับขนาด {} ให้กว้างเท่าเดิม": "{}, scaled to {} to keep the width", "{} (ไทย {})": "{} (Thai text at {})", "{} + Sarabun เฉพาะคำไทย": "{} + Sarabun for Thai words only",
+    "เปลี่ยนรูปแบบกล่องข้อความ หน้า {}: {} pt, เส้นกรอบ {} {} pt, พื้น {}": "Text box style, page {}: {} pt, border {} {} pt, background {}",
+    "ขาว": "White", "ไม่มีเส้น (โปร่งใส)": "None",
+    "[ผิดพลาด] จัดบรรทัดไม่ได้: {}": "[Error] Could not lay out the lines: {}", "[ผิดพลาด] วาดข้อความไม่ได้: {}": "[Error] Could not draw the text: {}",
+    "วางข้อความไม่สำเร็จ": "the text could not be placed", "อ่านหน้าไม่ได้": "the page could not be read", "หยุดอ่านแล้ว": "reading was stopped",
 }
 
 _templates: list = []
@@ -915,8 +978,15 @@ def tr(s, _depth: int = 0):
 
 
 # ------------------------------------------------------------------ ติดตั้งกับ Qt
+DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+
+
 def install(app):
-    """แปลหน้าจอทั้งหมดตอนแสดงผล (ทำเฉพาะเมื่อเลือก English)."""
+    """เรียกก่อนสร้างหน้าต่างแรก: ตัวเลขเป็น 0-9 ทั้งสองภาษา แล้วแปลหน้าจอทั้งหมดตอนแสดงผล (เฉพาะเมื่อเลือก English)."""
+    # Windows ที่ตั้ง Region เป็นไทย: Qt ใช้เลขไทย (LOCALE_SNATIVEDIGITS) ในช่องตัวเลขและแถบความคืบหน้าเสมอ
+    # ไม่ว่าโปรแกรมเลือกภาษาอะไร และแม้ Windows เองแสดง 0-9. หน้าต่างที่สร้างแล้วไม่เปลี่ยนตาม
+    from PySide6.QtCore import QLocale
+    QLocale.setDefault(QLocale(QLocale.English, QLocale.UnitedStates))
     if LANG != "en":
         return
     from PySide6.QtCore import QEvent, QObject

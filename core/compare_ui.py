@@ -12,12 +12,13 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
-from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from . import chrome
 from . import compare as C
 from .i18n import tr
+from .upright import upright
 from .ocr import OcrJob, _group_lines, _run_tesseract_tsv, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
 
 GAP, HEAD = 14, 22
@@ -369,15 +370,14 @@ class CompareWindow(QMainWindow):
             return pymupdf.open("pdf", src.doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE))
         from .repair import open_pdf
         from .textfix import fix_document
-        doc = open_pdf(src).doc
-        if doc is not None and doc.needs_pass:
-            pw, ok = QInputDialog.getText(self, tr("รหัสผ่าน"), f"{name}\n" + tr("ไฟล์นี้มีรหัสผ่าน:"), QLineEdit.Password)
-            if not ok:
-                return None
-            if not doc.authenticate(pw):
-                raise ValueError(tr("รหัสผ่านไม่ถูกต้อง"))
+        from .dialogs import ask_password, lost_note
+        res = open_pdf(src); doc = res.doc
+        if doc is not None and doc.needs_pass and ask_password(self, doc, name) is None:
+            return None
         if doc is None or not doc.page_count:
-            raise ValueError(tr("เปิดไฟล์ไม่ได้"))
+            raise ValueError(tr(res.why or "เปิดไฟล์ไม่ได้"))
+        if res.lost or res.unsure:
+            QMessageBox.warning(self, tr("เปรียบเทียบไฟล์"), f"{name}\n\n" + lost_note(res))
         doc = pymupdf.open("pdf", doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE))
         try:
             if any(fix_document(doc)):
@@ -473,7 +473,7 @@ class CompareWindow(QMainWindow):
                 yield share * n / len(need), f"อ่าน OCR ไฟล์{'ใหม่' if s else 'เดิม'} หน้า {i + 1} ({n + 1}/{len(need)})"
                 page = docs[s][i]
                 if page.rotation:
-                    page.remove_rotation(); page = docs[s][i]
+                    upright(page, check=False); page = docs[s][i]
                 png = page_scan_png(page); key = hashlib.md5(png).hexdigest()
                 if key not in seen:            # ภาพเดียวกันทั้งสองไฟล์ อ่านครั้งเดียว
                     seen[key] = pool.submit(read, png)
@@ -643,3 +643,4 @@ class CompareWindow(QMainWindow):
 
     def closeEvent(self, e):
         self._stop(); e.accept(); self.closed.emit(self)
+        self.deleteLater()               # ปิด = คืนแรมของไฟล์คู่นั้น (ไม่ใช่แค่ซ่อน)

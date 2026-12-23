@@ -7,10 +7,11 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import pymupdf
-from .pagetree import insert_pages
+from .pagetree import content_only, erase_rects, flat_rect, insert_pages
 
 TILE = 6.0  # ด้านสั้นกว่านี้ = ชิ้นส่วนของรูป
 
@@ -21,10 +22,16 @@ class ImgObj:
     parts: list = field(default_factory=list)   # กรอบของรูปย่อยแต่ละชิ้น
     xref: int = 0                                # รูปเดี่ยว: xref ของรูป (ใช้ซ้ำตอนย้าย ไม่ต้องสร้างใหม่)
     layer: str | None = None                     # "front" หน้าข้อความ / "back" หลังข้อความ / None ไม่ทับข้อความ
+    matrix: tuple = ()                           # รูปเดี่ยว: การวางจริง (หมุน/กลับด้าน/เอียง) จากกรอบ 1x1 ไปพิกัดหน้า
 
 
 def image_objects(page: pymupdf.Page, gap: float = 1.5) -> list[ImgObj]:
-    pr = page.rect
+    with content_only(page):           # รูปในตราประทับ/คอมเมนต์ ไม่ใช่รูปของหน้า
+        return _image_objects(page, gap)
+
+
+def _image_objects(page: pymupdf.Page, gap: float) -> list[ImgObj]:
+    pr = flat_rect(page)
     singles, tiles = [], []
     for info in page.get_image_info(xrefs=True):
         r = pymupdf.Rect(info["bbox"])
@@ -34,7 +41,7 @@ def image_objects(page: pymupdf.Page, gap: float = 1.5) -> list[ImgObj]:
         if min(r.width, r.height) < TILE:
             tiles.append(r)
         else:
-            singles.append(ImgObj(pymupdf.Rect(r), [pymupdf.Rect(r)], info.get("xref") or 0))
+            singles.append(ImgObj(pymupdf.Rect(r), [pymupdf.Rect(r)], info.get("xref") or 0, matrix=tuple(info["transform"])))
     groups: list[list] = []   # [rect รวม, ชิ้นส่วน]
     for r in sorted(tiles, key=lambda r: (r.y0, r.x0)):
         grown = pymupdf.Rect(r.x0 - gap, r.y0 - gap, r.x1 + gap, r.y1 + gap)
@@ -121,7 +128,6 @@ def _gs_blocks(doc, page, name) -> bool:
         kind, val = doc.xref_get_key(page.xref, f"Resources/ExtGState/{name}")
         if kind == "xref":
             val = doc.xref_object(int(val.split()[0]))
-        import re
         return bool(re.search(r"/ca\s+0?\.\d|/SMask\s*<<|/SMask\s+\d|/BM\s*/(?!Normal)", val or ""))
     except Exception:
         return True
@@ -229,22 +235,48 @@ def _reload(page):
         return doc[n]
 
 
-def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300, alpha: bool = True) -> pymupdf.Pixmap:
-    """ภาพของรูปที่ประกอบจากหลายชิ้น — เฉพาะชิ้นของรูปนี้ พื้นโปร่งใส."""
+def _solo(page: pymupdf.Page, obj: ImgObj) -> pymupdf.Page:
+    """สำเนาหน้าที่เหลือแต่รูปนี้ (ไม่มีข้อความ เส้น คอมเมนต์ รูปอื่น): หน้าตาตามที่ตาเห็นจริง รวมส่วนที่ถูกตัด/จาง."""
     tmp = pymupdf.open()
     insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
     tp = tmp[0]
-    tp.add_redact_annot(tp.rect, fill=False)  # ลบข้อความและเส้นในสำเนา
-    tp.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
-                        graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED,
-                        text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    erase_rects(tp, [tp.rect], images=pymupdf.PDF_REDACT_IMAGE_NONE,         # ลบข้อความและเส้นในสำเนา
+                graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED, text=pymupdf.PDF_REDACT_TEXT_REMOVE)
     own = {(round(r.x0, 1), round(r.y0, 1), round(r.x1, 1), round(r.y1, 1)) for r in obj.parts}
     others = [pymupdf.Rect(i["bbox"]) for i in tp.get_image_info()
               if (round(i["bbox"][0], 1), round(i["bbox"][1], 1), round(i["bbox"][2], 1), round(i["bbox"][3], 1)) not in own
               and pymupdf.Rect(i["bbox"]).intersects(obj.rect)]
     if others and remove_images(tp, others):
         tp = _reload(tp)
-    return tp.get_pixmap(clip=obj.rect, dpi=dpi, alpha=alpha, annots=False)
+    tp._keep = tmp                     # หน้าอยู่ได้เท่าที่เอกสารสำเนายังเปิด
+    return tp
+
+
+def _render_parts(page: pymupdf.Page, obj: ImgObj, dpi: int = 300, alpha: bool = True) -> pymupdf.Pixmap:
+    """ภาพของรูปที่ประกอบจากหลายชิ้น — เฉพาะชิ้นของรูปนี้ พื้นโปร่งใส."""
+    return _solo(page, obj).get_pixmap(clip=obj.rect, dpi=dpi, alpha=alpha, annots=False)
+
+
+def _face(page: pymupdf.Page, r: pymupdf.Rect) -> bytes:
+    """ภาพย่อ 12x12 ของกรอบ r (ใช้เทียบหน้าตารูปก่อน-หลังย้าย ขนาดต่างกันได้)."""
+    kx, ky = 48 / max(r.width, 1e-3), 48 / max(r.height, 1e-3)
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(kx, 0, 0, ky, -r.x0 * kx, -r.y0 * ky), clip=r, alpha=False, annots=False)
+    pix.shrink(2)
+    return pix.samples
+
+
+def _put_image(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect):
+    """วางรูปเดี่ยวที่กรอบ dst โดยคงการหมุน/กลับด้าน/เอียงเดิม (insert_image วางตรงเสมอ รูปที่เคยหมุนจะหมุนกลับ). คืนหน้าที่โหลดใหม่."""
+    page.insert_image(dst, xref=obj.xref, keep_proportion=False)
+    if obj.matrix:
+        a, b, c, d, e, f = obj.matrix
+        if a <= 0 or d <= 0 or abs(b) > 1e-3 * a or abs(c) > 1e-3 * d:      # ไม่ได้วางตรงๆ
+            m = (pymupdf.Matrix(1, 0, 0, -1, 0, 1) * pymupdf.Matrix(*obj.matrix) * obj.rect.torect(dst)
+                 * ~page.transformation_matrix)                              # กรอบ 1x1 ของ PDF มีแถวบนของรูปอยู่ที่ y = 1
+            x = page.get_contents()[-1]
+            old = page.parent.xref_stream(x)
+            page.parent.update_stream(x, re.sub(rb"[-\d.e ]+ cm", " ".join(f"{v:.5f}" for v in m).encode() + b" cm", old, count=1))
+    return _reload(page)
 
 
 def _send_back(page, dst):
@@ -310,18 +342,22 @@ def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool
     if front is None:
         front = obj.layer != "back"
     if stream is not None:
-        im = pymupdf.Pixmap(stream)
-        dst = fit_rect(dst, im.width, im.height)
-    pix = None if (obj.xref or stream is not None) else _render_parts(page, obj)
+        stream, turn, w, h, _dpi = photo(stream)
+        dst = fit_rect(dst, w, h)
+    was = _solo(page, obj) if stream is None else None
     if remove_images(page, obj.parts) == 0:
         return None, None
     page = _reload(page)
     if stream is not None:
-        page.insert_image(dst, stream=stream, keep_proportion=False)
+        page.insert_image(dst, stream=stream, keep_proportion=False, rotate=turn)
     elif obj.xref:
-        page.insert_image(dst, xref=obj.xref, keep_proportion=False)
-    else:
-        page.insert_image(dst, pixmap=pix, keep_proportion=False)
+        page = _put_image(page, obj, dst)
+        new = _face(_solo(page, ImgObj(dst, [dst], obj.xref)), dst)
+        if max(abs(p - q) for p, q in zip(_face(was, obj.rect), new)) > 24:      # รูปถูกตัดขอบ/จาง/เป็นแม่พิมพ์สี: วางตามภาพที่ตาเห็นแทน
+            remove_images(page, [dst], tol=0.5)
+            page, obj = _reload(page), ImgObj(obj.rect, obj.parts)
+    if stream is None and not obj.xref:
+        page.insert_image(dst, pixmap=was.get_pixmap(clip=obj.rect, dpi=300, alpha=True, annots=False), keep_proportion=False)
     page = _reload(page)
     if not front:
         page = _send_back(page, dst)
@@ -337,9 +373,37 @@ def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool
     return page, me.layer if me else None
 
 
-def paste_image(page: pymupdf.Page, stream: bytes, dst: pymupdf.Rect):
-    """วางรูปใหม่ (หน้าข้อความ). คืนหน้าที่โหลดใหม่."""
-    page.insert_image(dst, stream=stream, keep_proportion=False)
+def _camera_turn(data: bytes) -> int:
+    """ทิศที่มือถือ/กล้องเขียนไว้ในไฟล์รูป (EXIF) เป็นเลขของ MuPDF: 1 ตรง, 2-4 หมุน 90/180/270, 5-8 กลับซ้ายขวาด้วย."""
+    mu = pymupdf.mupdf
+    return max(1, mu.fz_image_orientation(mu.fz_new_image_from_buffer(mu.fz_new_buffer_from_copied_data(data))))
+
+
+def photo_pixmap(data: bytes) -> pymupdf.Pixmap:
+    """ภาพตามที่ตาเห็นในโปรแกรมดูรูป (หมุนตาม EXIF แล้ว) ขนาดพิกเซลเท่าเดิม."""
+    im, turn = pymupdf.Pixmap(data), _camera_turn(data)
+    if turn == 1:
+        return im
+    w, h = (im.width, im.height) if turn in (3, 5, 7) else (im.height, im.width)
+    d = pymupdf.open(stream=data, filetype="jpg"); r = d[0].rect
+    out = d[0].get_pixmap(matrix=pymupdf.Matrix(w / r.width, h / r.height), alpha=False)
+    out.set_dpi(im.xres or 96, im.yres or 96)
+    return out
+
+
+def photo(data: bytes) -> tuple[bytes, int, int, int, int]:
+    """(ข้อมูล, องศาที่ต้องหมุนตอนวาง, กว้าง, สูง, dpi) ตามที่ตาเห็น. รูปจากมือถือเก็บพิกเซลตะแคงแล้วบอกทิศไว้ใน EXIF:
+    PDF ไม่รู้จัก EXIF วางตรง ๆ จะตะแคง. ข้อมูลรูปเดิมใช้ต่อทั้งก้อน (ไฟล์ไม่บวม) ยกเว้นรูปกลับซ้ายขวา (พบน้อยมาก)."""
+    im, turn = pymupdf.Pixmap(data), _camera_turn(data)
+    if turn > 4:
+        im = photo_pixmap(data); data, turn = im.tobytes("jpg", jpg_quality=95), 1
+    w, h = (im.height, im.width) if turn in (2, 4) else (im.width, im.height)
+    return data, (turn - 1) * 90, w, h, im.xres or 0
+
+
+def paste_image(page: pymupdf.Page, stream: bytes, dst: pymupdf.Rect, turn: int = 0):
+    """วางรูปใหม่ (หน้าข้อความ). turn = องศาจาก photo(). คืนหน้าที่โหลดใหม่."""
+    page.insert_image(dst, stream=stream, keep_proportion=False, rotate=turn)
     return _reload(page)
 
 
@@ -376,8 +440,8 @@ def pixel_size(page: pymupdf.Page, obj: ImgObj) -> tuple[int, int] | None:
         return None
     try:
         doc = page.parent
-        w, h = doc.xref_get_key(obj.xref, "Width"), doc.xref_get_key(obj.xref, "Height")
-        return int(w[1]), int(h[1])
+        w, h = (int(doc.xref_get_key(obj.xref, k)[1]) for k in ("Width", "Height"))
+        return (h, w) if obj.matrix and abs(obj.matrix[1]) > abs(obj.matrix[0]) else (w, h)       # วางแบบหมุน 90°: นับตามแนวที่เห็น
     except Exception:
         return None
 

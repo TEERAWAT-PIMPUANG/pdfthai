@@ -9,12 +9,13 @@ from .i18n import tr
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+    QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
 from . import pagetools as pt
+from .chrome import IntBox, NumBox, StatusLabel
 from .printjob import parse_range
 
 
@@ -269,7 +270,7 @@ class WatermarkDialog(QDialog):
         f = QFormLayout(self)
         self.ed = QLineEdit("สำเนา"); f.addRow("ข้อความ:", self.ed)
         f.addRow("", QLabel("ขึ้นบรรทัดใหม่ด้วย \\n เช่น สำเนา\\nห้ามเผยแพร่"))
-        self.sp_size = QSpinBox(); self.sp_size.setRange(10, 200); self.sp_size.setValue(72); f.addRow("ขนาดตัวอักษร:", self.sp_size)
+        self.sp_size = IntBox(); self.sp_size.setRange(10, 200); self.sp_size.setValue(72); f.addRow("ขนาดตัวอักษร:", self.sp_size)
         self.color = ColorButton((0.75, 0.0, 0.0)); f.addRow("สี:", self.color)
         self.sl = QSlider(Qt.Horizontal); self.sl.setRange(5, 100); self.sl.setValue(25)
         self.lb = QLabel("25%"); self.sl.valueChanged.connect(lambda v: self.lb.setText(f"{v}%"))
@@ -313,18 +314,18 @@ class HeaderFooterDialog(QDialog):
             b = QPushButton("+ " + tr(text)); b.clicked.connect(lambda _=False, s=slot, x=val: self.eds[s].setText(x))
             quick.addWidget(b)
         f = QFormLayout(); v.addLayout(f)
-        self.sp_size = QSpinBox(); self.sp_size.setRange(6, 36); self.sp_size.setValue(10); f.addRow("ขนาดตัวอักษร:", self.sp_size)
+        self.sp_size = IntBox(); self.sp_size.setRange(6, 36); self.sp_size.setValue(10); f.addRow("ขนาดตัวอักษร:", self.sp_size)
         self.color = ColorButton((0, 0, 0)); f.addRow("สี:", self.color)
-        self.sp_mx = QDoubleSpinBox(); self.sp_mx.setRange(0, 50); self.sp_mx.setValue(12.7); self.sp_mx.setSuffix(" มม.")
-        self.sp_my = QDoubleSpinBox(); self.sp_my.setRange(0, 50); self.sp_my.setValue(8.5); self.sp_my.setSuffix(" มม.")
+        self.sp_mx = NumBox(); self.sp_mx.setRange(0, 50); self.sp_mx.setValue(12.7); self.sp_mx.setSuffix(" มม.")
+        self.sp_my = NumBox(); self.sp_my.setRange(0, 50); self.sp_my.setValue(8.5); self.sp_my.setSuffix(" มม.")
         f.addRow("ระยะขอบซ้าย-ขวา:", self.sp_mx); f.addRow("ระยะขอบบน-ล่าง:", self.sp_my)
-        self.sp_start = QSpinBox(); self.sp_start.setRange(0, 99999); self.sp_start.setValue(1); f.addRow("เลขหน้าเริ่มที่:", self.sp_start)
+        self.sp_start = IntBox(); self.sp_start.setRange(0, 99999); self.sp_start.setValue(1); f.addRow("เลขหน้าเริ่มที่:", self.sp_start)
         g = QGroupBox("เลข Bates"); bf = QFormLayout(g); v.addWidget(g)
         self.ed_prefix = QLineEdit(placeholderText="เช่น RCL-"); bf.addRow("คำนำหน้า:", self.ed_prefix)
-        self.sp_bstart = QSpinBox(); self.sp_bstart.setRange(0, 99999999); self.sp_bstart.setValue(1); bf.addRow("เริ่มที่:", self.sp_bstart)
-        self.sp_digits = QSpinBox(); self.sp_digits.setRange(1, 12); self.sp_digits.setValue(6); bf.addRow("จำนวนหลัก:", self.sp_digits)
+        self.sp_bstart = IntBox(); self.sp_bstart.setRange(0, 99999999); self.sp_bstart.setValue(1); bf.addRow("เริ่มที่:", self.sp_bstart)
+        self.sp_digits = IntBox(); self.sp_digits.setRange(1, 12); self.sp_digits.setValue(6); bf.addRow("จำนวนหลัก:", self.sp_digits)
         self.rng = PageRangeBox(page_count); v.addWidget(self.rng)
-        self.preview = QLabel(""); self.preview.setStyleSheet("color:#333;"); v.addWidget(self.preview)
+        self.preview = StatusLabel(); v.addWidget(self.preview)      # ข้อความยาว = "…" + เต็มใน tooltip (หน้าต่างไม่ยืดจนเลยจอ)
         for w in list(self.eds.values()) + [self.ed_prefix]:
             w.textChanged.connect(self._prev)
         for w in (self.sp_start, self.sp_bstart, self.sp_digits):
@@ -352,6 +353,27 @@ class HeaderFooterDialog(QDialog):
 
 
 # ------------------------------------------------------------------ รูปภาพ -> PDF
+def ask_password(parent, doc, name: str) -> str | None:
+    """ถามรหัสผ่านของไฟล์จนกว่าจะถูก (ไม่เกิน 5 ครั้ง). คืนรหัส หรือ None = ยกเลิก/ผิดครบ. ใส่ผิดต้องบอกว่าผิด ไม่ใช่ปิดไปเงียบๆ."""
+    note = ""
+    for _ in range(5):
+        pw, ok = QInputDialog.getText(parent, tr("รหัสผ่าน"), f"{name}\n" + note + tr("ไฟล์นี้มีรหัสผ่าน:"), QLineEdit.Password)
+        if not ok:
+            return None
+        if doc.authenticate(pw):
+            return pw
+        note = tr("[รหัสผ่านไม่ถูกต้อง] ลองอีกครั้ง") + "\n"
+    return None
+
+
+def lost_note(res) -> str:
+    """ข้อความเตือนเมื่อไฟล์เสียจนหน้าหาย (เปิดไฟล์ / เทียบไฟล์ ใช้ข้อความเดียวกัน)."""
+    return "\n\n".join(tr(x) for x in (
+        f"[ไฟล์เสีย] กู้ได้ {res.pages} จาก {res.pages + res.lost} หน้า" if res.lost else f"[ไฟล์เสียหนัก] กู้ได้ {res.pages} หน้า แต่ไม่รู้ว่าเดิมมีกี่หน้า",
+        "หน้าที่กู้ได้ก็อาจมีรูปหรือข้อความหายไป — เทียบกับต้นฉบับก่อนใช้" if res.holes else "",
+        "มักเกิดจากดาวน์โหลดหรือคัดลอกไม่ครบ: ขอไฟล์ใหม่จากต้นทาง\nไฟล์เดิมในเครื่องยังไม่ถูกแก้") if x)
+
+
 class ImagesDialog(QDialog):
     def __init__(self, parent, files: list[str]):
         super().__init__(parent)
@@ -369,7 +391,7 @@ class ImagesDialog(QDialog):
         h.addStretch(1)
         f = QFormLayout(); v.addLayout(f)
         self.cb = QComboBox(); self.cb.addItems(["A4 (วางรูปพอดีกระดาษ)", "Letter", "ขนาดเท่ารูป"]); f.addRow("ขนาดหน้า:", self.cb)
-        self.sp_m = QDoubleSpinBox(); self.sp_m.setRange(0, 30); self.sp_m.setValue(5); self.sp_m.setSuffix(" มม."); f.addRow("ขอบ:", self.sp_m)
+        self.sp_m = NumBox(); self.sp_m.setRange(0, 30); self.sp_m.setValue(5); self.sp_m.setSuffix(" มม."); f.addRow("ขอบ:", self.sp_m)
         self.ck_ocr = QCheckBox("ทำ OCR ภาษาไทยต่อเลย (ให้ค้นหาข้อความได้)"); f.addRow("", self.ck_ocr)
         v.addWidget(_buttons(self, "สร้าง PDF"))
 

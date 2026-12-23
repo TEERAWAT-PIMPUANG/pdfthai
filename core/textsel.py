@@ -26,25 +26,31 @@ class TLine:
 
 @dataclass
 class PageText:
+    """กรอบตัวอักษร/บรรทัดเป็นพิกัดตามที่ตาเห็น; จุด/กรอบที่รับเข้าและคืนออกเป็นพิกัดก่อนหมุนเหมือนของอื่นบนหน้า."""
     chars: list = field(default_factory=list)    # [(ตัวอักษร, Rect, เลขบรรทัด)]
     lines: list = field(default_factory=list)    # [TLine]
+    m: pymupdf.Matrix = field(default_factory=lambda: pymupdf.Matrix(1, 1))      # ก่อนหมุน -> ตามที่ตาเห็น
 
     def __bool__(self):
         return bool(self.chars)
 
 
 def page_text(page: pymupdf.Page) -> PageText:
-    pt = PageText()
-    d = page.get_text("rawdict", flags=FLAGS_TEXT, sort=True)
-    for bi, b in enumerate(d.get("blocks", [])):
+    m = pymupdf.Matrix(page.rotation_matrix)
+    pt, spin, see = PageText(m=m), pymupdf.Matrix(m.a, m.b, m.c, m.d, 0, 0), lambda r: (pymupdf.Rect(r) * m).normalize()
+    blocks = page.get_text("rawdict", flags=FLAGS_TEXT, sort=True).get("blocks", [])
+    if page.rotation:                     # หน้าที่หมุนไว้: เรียงบนลงล่างตามที่ตาเห็น
+        blocks.sort(key=lambda b: (see(b["bbox"]).y1, see(b["bbox"]).x0))
+    for bi, b in enumerate(blocks):
         for ln in b.get("lines", []):
-            if abs(ln["dir"][1]) > 0.2:   # ข้อความแนวตั้ง: ข้าม
+            d = pymupdf.Point(ln["dir"]) * spin
+            if abs(d.y) > 0.2 or d.x < 0 and page.rotation:      # ตาเห็นเป็นแนวตั้ง/กลับหัว: ข้าม
                 continue
             start = len(pt.chars)
-            lr = pymupdf.Rect(ln["bbox"])
+            lr = see(ln["bbox"])
             for sp in ln["spans"]:
                 for ch in sp["chars"]:
-                    r = pymupdf.Rect(ch["bbox"])
+                    r = see(ch["bbox"])
                     r.y0, r.y1 = lr.y0, lr.y1
                     pt.chars.append((ch["c"], r, len(pt.lines)))
             if len(pt.chars) > start:
@@ -69,6 +75,8 @@ def caret_at(pt: PageText, p: pymupdf.Point) -> int | None:
     """ตำแหน่งเคอร์เซอร์ (ก่อนตัวที่ i) ที่ใกล้จุด p ที่สุด."""
     if not pt.lines:
         return None
+    p = pymupdf.Point(p) * pt.m
+
     def dist(ln):
         dx, dy = _rect_dist(ln.rect, p)
         return math.hypot(dx * 0.5, dy)   # ห่างแนวตั้งสำคัญกว่าแนวนอน
@@ -81,6 +89,7 @@ def caret_at(pt: PageText, p: pymupdf.Point) -> int | None:
 
 
 def on_text(pt: PageText, p: pymupdf.Point, pad: float = 2) -> bool:
+    p = pymupdf.Point(p) * pt.m
     return any(pymupdf.Rect(ln.rect.x0 - pad, ln.rect.y0 - pad, ln.rect.x1 + pad, ln.rect.y1 + pad).contains(p)
                for ln in pt.lines)
 
@@ -92,7 +101,7 @@ def range_sel(pt: PageText, a: int, b: int) -> list[int]:
 
 def area_sel(pt: PageText, rect: pymupdf.Rect) -> list[int]:
     """ตัวอักษรที่จุดกึ่งกลางอยู่ในกรอบ."""
-    out = []
+    out, rect = [], (pymupdf.Rect(rect) * pt.m).normalize()
     for i, (_c, r, _l) in enumerate(pt.chars):
         if rect.contains(pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
             out.append(i)
@@ -141,8 +150,18 @@ def line_rects(pt: PageText, idx: list[int]) -> list[pymupdf.Rect]:
         rr = pymupdf.Rect(pt.chars[ks[0]][1])
         for k in ks[1:]:
             rr |= pt.chars[k][1]
-        out.append(rr)
+        out.append((rr * ~pt.m).normalize())
     return out
+
+
+def reading_quad(r: pymupdf.Rect, page: pymupdf.Page, to=(1, 0)) -> pymupdf.Quad:
+    """มุมของแถบข้อความเรียงตามทิศที่อ่าน (to = ทิศตามที่ตาเห็น): เส้นใต้/ขีดฆ่าบนหน้าที่หมุนไว้จึงอยู่ใต้/กลางตัวอักษร."""
+    m = page.rotation_matrix
+    d = pymupdf.Point(to) * ~pymupdf.Matrix(m.a, m.b, m.c, m.d, 0, 0)
+    r = pymupdf.Rect(r)
+    tl, tr, bl, br = r.tl, r.tr, r.bl, r.br
+    return pymupdf.Quad(*((tl, tr, bl, br) if d.x > 0.7 else (br, bl, tr, tl) if d.x < -0.7
+                          else (tr, br, tl, bl) if d.y > 0 else (bl, tl, br, tr)))
 
 
 def sel_text(pt: PageText, idx: list[int]) -> str:

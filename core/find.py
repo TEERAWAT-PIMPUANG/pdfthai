@@ -18,6 +18,7 @@ import pymupdf
 
 from . import formfield as FF
 from . import textbox as TB
+from .pagetree import content_only
 from .thaitext import FLAGS_TEXT, PUA_THAI, normalize_thai
 
 PART, FORM = "part", "form"            # เป็นส่วนของเลข/คำที่ยาวกว่า, เลขค่าเดียวกันแต่เขียนต่างกัน
@@ -111,6 +112,7 @@ class Index:
     boxes: array                  # x0, y0, x1, y1 ของแต่ละตัว
     line: array                   # เลขบรรทัดของแต่ละตัว
     unread: bool = False          # เป็นภาพ/ลายเส้นที่ยังไม่ได้ OCR หรือถอดตัวอักษรไม่ได้: 'ไม่พบ' ไม่ได้แปลว่าไม่มี
+    turn: int = 0                 # หน้าถูกหมุนไว้กี่องศา (ผลเรียงตามที่ตาเห็น)
 
 
 def read_page(page: pymupdf.Page) -> Index:
@@ -126,8 +128,12 @@ def read_page(page: pymupdf.Page) -> Index:
                 x = c["bbox"]
                 chars.append(c["c"][:1] or " "); boxes.extend((x[0], y0, x[2], y1) if flat else x); line.append(n)
             chars.append("\n"); boxes.extend((0, 0, 0, 0)); line.append(n); n += 1
-    seen = [c for c in chars if not c.isspace()]
-    ix = Index("".join(chars), boxes, line)
+    if page.first_annot or page.first_widget:       # กล่องคอมเมนต์/ช่องฟอร์มบนหน้าสแกน: ค้นเจอได้ แต่ตัวหน้ายังไม่ได้ OCR
+        with content_only(page):
+            seen = [c for c in page.get_text("text", flags=FLAGS_TEXT) if not c.isspace()]
+    else:
+        seen = [c for c in chars if not c.isspace()]
+    ix = Index("".join(chars), boxes, line, turn=page.rotation % 360)
     if len(seen) < 20:
         ix.unread = bool(page.get_images()) or len(seen) < 5 and len(page.get_drawings()) > 50
     else:
@@ -158,11 +164,23 @@ def _clean(s: str) -> str:
 
 
 def _lead(s: str, cut: bool) -> str:
-    """บริบทหน้าคำ: เริ่มที่ต้นคำ (ไม่ขึ้นต้นด้วยเศษคำ)."""
+    """บริบทหน้าคำ: เริ่มที่ต้นคำ (ไม่ขึ้นต้นด้วยเศษคำ). … = ยังมีข้อความก่อนหน้านี้."""
     s = _clean(s)
     if cut:
-        s = s[1:] if " " not in s[:-1] else s.split(" ", 1)[1]
+        s = "…" + (s[1:] if " " not in s[:-1] else s.split(" ", 1)[1]).lstrip()
     return s.lstrip()
+
+
+def _trail(s: str, rest: str) -> str:
+    """บริบทหลังคำ: จบที่ท้ายคำ ไม่ตัดกลางเลข (เดิม 1,250.00 เห็นเป็น 1,250.0). … = ยังมีข้อความต่อจากนี้."""
+    half = s[-1:].strip() and rest[:1].strip()
+    s = _clean(s).rstrip()
+    if half and " " in s.strip():
+        s = s.rsplit(" ", 1)[0].rstrip()
+    return s + "…" if rest.strip() else s
+
+
+_EYE = {0: lambda r: (r.y0, r.x0), 90: lambda r: (r.x0, -r.y1), 180: lambda r: (-r.y1, -r.x1), 270: lambda r: (-r.x1, r.y0)}    # (บนลงล่าง, ซ้ายไปขวา) ของหน้าที่หมุนไว้
 
 
 def find(ix: Index, pno: int, query: str, case: bool = False, word: bool = False, around: int = 18) -> list[Hit]:
@@ -174,8 +192,9 @@ def find(ix: Index, pno: int, query: str, case: bool = False, word: bool = False
                 r = pymupdf.Rect(tuple(ix.boxes[4 * i:4 * i + 4])); by[ix.line[i]] = by[ix.line[i]] | r if ix.line[i] in by else r
         if by:
             out.append(Hit(pno, a, b, kind, list(by.values()), _lead(ix.chars[max(0, a - around - 1):a], a > around),
-                           _clean(ix.chars[a:b]), _clean(ix.chars[b:b + around]).rstrip()))
-    return sorted(out, key=lambda h: (round(h.rects[0].y0 / 4), h.rects[0].x0))        # ลำดับที่ตาอ่าน ไม่ใช่ลำดับในไฟล์
+                           _clean(ix.chars[a:b]), _trail(ix.chars[b:b + around], ix.chars[b + around:b + around + 30])))
+    eye = _EYE.get(ix.turn, _EYE[0])
+    return sorted(out, key=lambda h: (round(eye(h.rects[0])[0] / 4), eye(h.rects[0])[1]))        # ลำดับที่ตาอ่าน ไม่ใช่ลำดับในไฟล์
 
 
 def already(ix: Index, h: Hit, new: str, query: str, case: bool = False) -> bool:
@@ -236,12 +255,9 @@ def locate(page: pymupdf.Page, hits: list[Hit], query: str, case: bool = False, 
         for h in rest:
             h.why = "หน้านี้ถูกหมุน"
         return
-    skip = [r for r, _f in fields] + [r for r, _x, _t in notes]
     spots = []            # [(ย่อหน้า, เริ่ม, จบ, จุดกลางของตัวแรก)]
-    for pa in paragraphs_on_page(page):
-        if any(r.contains(_center(l.bbox)) for l in pa.lines for r in skip):
-            continue
-        text, where = pa._joined(lambda l: [(x, (l.bbox.y0 + l.bbox.y1) / 2) for x in l.xs], None)
+    for pa in paragraphs_on_page(page):                   # เนื้อหน้าเท่านั้น (ข้อความในกล่อง/ช่องแยกไว้แล้วข้างบน)
+        text, where, _spans = pa.joined(lambda l: [(x, (l.bbox.y0 + l.bbox.y1) / 2) for x in l.xs])
         for a, b, _k in match(text, query, case, word):
             p = next((w for w in where[a:b] if w), None)
             if p:

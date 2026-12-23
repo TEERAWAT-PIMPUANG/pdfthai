@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout)
 
+from .chrome import NumBox
 from .i18n import tr
 
 MM = 25.4 / 72          # pt -> มม.
@@ -38,8 +39,8 @@ class ImagePanel(QFrame):
             return c
 
         def spin(prefix):
-            s = QDoubleSpinBox(); s.setDecimals(1); s.setRange(-2000, 2000); s.setSingleStep(1)
-            s.setPrefix(tr(prefix)); s.setSuffix(tr(" มม.")); s.setKeyboardTracking(False)
+            s = NumBox(); s.setDecimals(1); s.setRange(-2000, 2000); s.setSingleStep(1)
+            s.setPrefix(tr(prefix)); s.setKeyboardTracking(False)      # หน่วยอยู่ที่หัวการ์ด: ใส่ในช่องแล้วตัวท้ายถูกตัด
             s.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             return s
         self.sx, self.sy, self.sw, self.sh = spin("X "), spin("Y "), spin("กว้าง "), spin("สูง ")
@@ -47,16 +48,16 @@ class ImagePanel(QFrame):
         g = QGridLayout(); g.setSpacing(6)
         g.addWidget(self.sx, 0, 0); g.addWidget(self.sy, 0, 1); g.addWidget(self.sw, 1, 0); g.addWidget(self.sh, 1, 1)
         self.lock = QCheckBox("คงสัดส่วนรูป"); self.lock.setChecked(True)
-        pos_t = QLabel("ตำแหน่ง/ขนาด (วัดจากมุมซ้ายบนของหน้า)"); pos_t.setObjectName("sub"); pos_t.setWordWrap(True)
+        pos_t = QLabel("ตำแหน่ง/ขนาด เป็นมิลลิเมตร (วัดจากมุมซ้ายบนของหน้า)"); pos_t.setObjectName("sub"); pos_t.setWordWrap(True)
         v.addWidget(card(pos_t, g, self.lock))
 
         self.dpi_info = QLabel(""); self.dpi_info.setWordWrap(True)
         self.dpi_box = QComboBox()
         for d, name in DPI_CHOICES:
-            self.dpi_box.addItem(tr("ลดเหลือ") + " " + tr(name), d)
+            self.dpi_box.addItem(tr(name), d)
         self.dpi_box.setCurrentIndex(2)
         self.dpi_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); self.dpi_box.setMinimumContentsLength(8)
-        self.b_dpi = QPushButton("ใช้ความละเอียดนี้")
+        self.b_dpi = QPushButton("ลดความละเอียดเหลือเท่านี้")
         self.b_dpi.clicked.connect(lambda: self.resample.emit(self.dpi_box.currentData()))
         v.addWidget(card(self.dpi_info, self.dpi_box, self.b_dpi))
 
@@ -77,7 +78,7 @@ class ImagePanel(QFrame):
         v.addStretch(1)
         self.b_del = QPushButton("ลบรูป"); self.b_del.clicked.connect(self.delete_clicked); v.addWidget(self.b_del)
         for w in (self.b_front, self.b_back, self.b_replace, self.b_insert):
-            w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); w.setStyleSheet("padding:6px 3px;")   # ให้ "✓ …" เห็นครบในครึ่งแผง
         for s in (self.sx, self.sy, self.sw, self.sh):
             s.valueChanged.connect(self._edited)
 

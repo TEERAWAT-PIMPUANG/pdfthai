@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import re
+from contextlib import contextmanager
 
 import pymupdf
 
@@ -173,3 +174,103 @@ def remove_pages(doc: pymupdf.Document, pages: list[int], data: bytes) -> tuple[
         except Exception as e:
             why.append(f"{way.__name__}: {type(e).__name__}: {e}")
     raise ValueError(" / ".join(why))
+
+
+# ---------------------------------------------------------------- เนื้อหน้า กับของที่วางทับ (คอมเมนต์ ลิงก์ ช่องฟอร์ม)
+_M = pymupdf.mupdf
+_ANNOTS = _M.PDF_ENUM_NAME_Annots
+
+
+@contextmanager
+def content_only(page: pymupdf.Page):
+    """ใน with หน้านี้มีแต่เนื้อหน้า: คอมเมนต์ ลิงก์ ช่องฟอร์ม ถูกถอดไว้ก่อน แล้วใส่กลับตามเดิมทุกอัน.
+
+    ต้องใช้เพราะ get_text()/get_drawings()/get_image_info() เอาข้อความ เส้น รูป ของคอมเมนต์มาปนกับเนื้อหน้า
+    และ apply_redactions() ลบกล่องข้อความกับลิงก์ทุกอันที่แตะกรอบ (MuPDF ตั้งใจ: ไว้ปิดทับความลับ)
+    กับลงมือปิดทับทุกจุดที่โปรแกรมอื่นแค่ทำเครื่องหมายไว้."""
+    pg = pymupdf._as_pdf_page(page, required=False)
+    saved = _M.pdf_dict_get(pg.obj(), _ANNOTS) if pg.m_internal else None
+    if saved is None or not _M.pdf_array_len(saved):
+        yield page
+        return
+    _M.pdf_dict_del(pg.obj(), _ANNOTS); _M.pdf_sync_page(pg)
+    try:
+        yield page
+    finally:
+        _M.pdf_dict_put(pg.obj(), _ANNOTS, saved); _M.pdf_sync_page(pg)
+
+
+def erase_rects(page: pymupdf.Page, rects, fill=False, **how) -> None:
+    """ลบตัวอักษร/รูป/เส้นในกรอบ rects ออกจากเนื้อหน้า (how = ตัวเลือกของ apply_redactions).
+    คอมเมนต์ ลิงก์ ช่องฟอร์มที่ทับกรอบอยู่ครบ. ใช้แทน apply_redactions() ทุกที่ ยกเว้นคำสั่ง 'ปิดทับข้อมูลลับ'."""
+    rects = [pymupdf.Rect(r) for r in rects]
+    if not rects:
+        return
+    with content_only(page):
+        for r in rects:
+            page.add_redact_annot(r, fill=fill)
+        page.apply_redactions(**how)
+
+
+def _marks(page: pymupdf.Page):
+    """ทุกอันที่วางทับหน้า: (วัตถุ, ชนิดใน PDF, กรอบในพิกัดหน้าก่อนหมุน)."""
+    pg = pymupdf._as_pdf_page(page, required=False)
+    if not pg.m_internal:
+        return
+    arr, tm = _M.pdf_dict_get(pg.obj(), _ANNOTS), page.transformation_matrix
+    for i in range(_M.pdf_array_len(arr)):
+        o = _M.pdf_array_get(arr, i); rect = _M.pdf_dict_gets(o, "Rect")
+        if _M.pdf_array_len(rect) == 4:
+            a, b, c, d = (_M.pdf_to_real(_M.pdf_array_get(rect, k)) for k in range(4))
+            yield o, _M.pdf_to_name(_M.pdf_dict_gets(o, "Subtype")), (pymupdf.Rect(min(a, c), min(b, d), max(a, c), max(b, d)) * tm).normalize()
+
+
+def flat_rect(page: pymupdf.Page) -> pymupdf.Rect:
+    """กรอบหน้าในพิกัดก่อนหมุน (พิกัดเดียวกับคอมเมนต์/ข้อความ). page.rect บนหน้าที่หมุนเป็นขนาดบนจอ เทียบกันตรงๆ ไม่ได้."""
+    return (page.rect * page.derotation_matrix).normalize()
+
+
+def field_boxes(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, bool]]:
+    """ช่องฟอร์มบนหน้า: (กรอบ, มีค่ากรอกไว้ไหม)."""
+    out = []
+    for o, kind, r in _marks(page):
+        if kind == "Widget":
+            v = _M.pdf_dict_gets_inheritable(o, "V")
+            text = _M.pdf_to_name(v) if _M.pdf_is_name(v) else _M.pdf_to_text_string(v) if _M.pdf_is_string(v) else ""
+            out.append((r, text.strip() not in ("", "Off")))
+    return out
+
+
+def _slide(o, dx: float, dy: float) -> None:
+    """เลื่อนตัวเลขตำแหน่งทุกชุด (หน่วยในไฟล์ แกน y ชี้ขึ้น). ภาพที่วาดไว้ตามกรอบ (Rect) ไปเอง ไม่ต้องวาดใหม่."""
+    def go(a):
+        for k in range(_M.pdf_array_len(a)):
+            _M.pdf_array_put(a, k, _M.pdf_new_real(_M.pdf_to_real(_M.pdf_array_get(a, k)) + (dy if k % 2 else dx)))
+    for key in ("Rect", "QuadPoints", "Vertices", "L", "CL"):
+        go(_M.pdf_dict_gets(o, key))
+    ink = _M.pdf_dict_gets(o, "InkList")
+    for k in range(_M.pdf_array_len(ink)):
+        go(_M.pdf_array_get(ink, k))
+
+
+def slide_mark(page: pymupdf.Page, xref: int, dx: float, dy: float) -> None:
+    """ย้ายคอมเมนต์ dx, dy (พิกัดหน้าก่อนหมุน) หน้าตาเดิมทุกจุด: set_rect()/update() ย้ายไฮไลต์ เส้น ลายมือไม่ได้
+    และวาดกล่องใหม่จนฟอนต์/สีเปลี่ยน."""
+    back = ~page.transformation_matrix
+    d = pymupdf.Point(dx, dy) * back - pymupdf.Point(0, 0) * back
+    _slide(_M.pdf_new_indirect(pymupdf._as_pdf_document(page.parent), xref, 0), d.x, d.y)
+    _M.pdf_sync_page(pymupdf._as_pdf_page(page))
+
+
+def shift_marks(page: pymupdf.Page, y0: float, y1: float, dy: float) -> int:
+    """คอมเมนต์ ลิงก์ ช่องฟอร์ม ในแถบ y0..y1 เลื่อนลง dy ตามข้อความ (หน้าที่ไม่หมุน). คืนจำนวนที่เลื่อน."""
+    n = 0
+    for o, kind, r in list(_marks(page)):
+        on_text = kind == "Link" or _M.pdf_array_len(_M.pdf_dict_gets(o, "QuadPoints")) > 0
+        if not (y0 <= (r.y0 + r.y1) / 2 <= y1 if on_text else r.y0 >= y0 - 0.5 and r.y1 <= y1 + 0.5):
+            continue                          # ไฮไลต์/ลิงก์ไปกับบรรทัดที่มันทับ; กล่อง/กรอบไปเมื่ออยู่ในแถบทั้งอัน
+        _slide(o, 0, -dy)
+        n += 1
+    if n:
+        _M.pdf_sync_page(pymupdf._as_pdf_page(page))
+    return n

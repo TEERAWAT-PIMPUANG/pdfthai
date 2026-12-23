@@ -1,22 +1,27 @@
-"""แก้ข้อความบนหน้าโดยตรง (แบบ Acrobat): กล่องแก้ไขวางทับย่อหน้า + พรีวิวผลจริงทั้งหน้าแบบสด.
+"""แก้ข้อความบนหน้าโดยตรง (แบบ Acrobat): คลิกแล้วพิมพ์บนตัวหนังสือจริงของหน้า.
 
-- พิมพ์แล้ว ~0.3 วินาที หน้ากระดาษจะแสดงผลจริงที่จะบันทึก (บรรทัดที่ล้นต่อลงมา, ตารางถูกดันลง)
-- แถบเหนือกล่อง: ตกลง / ยกเลิก / ลบย่อหน้า / ดันเนื้อหาด้านล่าง / ย่อให้พอดี + สถานะเป็นข้อความ
+- คลิกเข้าไปแก้ ตัวหนังสือไม่ขยับ ไม่เปลี่ยนหน้าตา: ที่เห็นคือภาพหน้าเดิม กล่องพิมพ์โปร่งใส มีแค่เคอร์เซอร์กับสีคลุม
+- พิมพ์แล้ว วาดใหม่เฉพาะแถวที่เปลี่ยน ด้วยแผนและตัววาดเดียวกับที่บันทึกลงไฟล์ (core/reflow.py) บรรทัดอื่นไม่แตะ
+- หยุดพิมพ์ ~0.3 วินาที หน้ากระดาษแสดงผลจริงทั้งหน้า (ตารางด้านล่างถูกดันลง ฯลฯ)
+- แถบขวา: ตกลง / ยกเลิก / ลบย่อหน้า / ดันเนื้อหาด้านล่าง / ย่อให้พอดี + สถานะเป็นข้อความ
 - Ctrl+Enter หรือคลิกที่อื่นบนหน้า = ตกลง, Esc = ยกเลิก
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from itertools import accumulate
+
 import pymupdf
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPixmap, QTextBlockFormat, QTextCharFormat,
-                           QTextCursor)
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtCore import QMimeData, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QLabel, QPushButton,
                                QSizePolicy, QTextEdit)
 
-from . import fontstyle
-from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, block_geometry
+from . import reflow
+from .chrome import NumBox, StyleRow, build_inspector
+from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, clean_text, draw_underlines
+from .thaitext import tokenize
 
-_FAMILIES: dict[int, str] = {}
 # รูปแบบที่ผู้ใช้ตั้งทีละตัว เก็บไปกับตัวอักษรในกล่องพิมพ์ (พิมพ์แทรก/ลบแล้วยังตามไปถูกที่): 1 = ใช่, 2 = ไม่
 _P_BOLD, _P_ITALIC, _P_UNDER = 0x100000 + 11, 0x100000 + 12, 0x100000 + 13
 
@@ -27,37 +32,258 @@ def _label(names: str) -> str:
     return " / ".join(tr(n) for n in names.split(" / "))
 
 
-def _qt_family(font_bytes: bytes, fallback: str) -> str:
-    key = hash(font_bytes)
-    if key not in _FAMILIES:
-        fid = QFontDatabase.addApplicationFontFromData(font_bytes)
-        fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
-        _FAMILIES[key] = fams[0] if fams else fallback
-    return _FAMILIES[key]
+@dataclass
+class _Line:
+    """แถวบนจอ (px บนหน้า): เคอร์เซอร์ตำแหน่ง a+i อยู่ที่ xs[i]."""
+    a: int
+    end: int             # ตำแหน่งเคอร์เซอร์สุดท้ายของแถว (แถวที่ตัดบรรทัดเอง = ต้นแถวถัดไป)
+    xs: list
+    top: float
+    bottom: float
+    base: float
+    soft: bool           # แถวถัดไปต่อจากแถวนี้โดยไม่ได้กด Enter
+    gap: bool            # มีช่องว่างท้ายแถว
 
 
 class _Edit(QTextEdit):
+    """รับแป้นพิมพ์ เมาส์ คลิปบอร์ด และเลิกทำ แต่ไม่วาดตัวอักษรเอง (หน้ากระดาษวาดด้วยตัวเดียวกับผลจริง).
+    เคอร์เซอร์ การคลุม และการคลิก ใช้ตำแหน่งตัวอักษรจาก rows ที่ InlineTextEditor คำนวณ."""
     submit = Signal()
     cancel = Signal()
     size_step = Signal(float)
     style_key = Signal(object)
-    painter = None             # วาดเส้นใต้ทับข้อความ (ตั้งโดย InlineTextEditor)
 
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        if self.painter:
-            self.painter()
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows: list[_Line] = []
+        self.ink = QColor("black")
+        self.words = str                              # ข้อความในกล่อง (ตั้งโดย InlineTextEditor)
+        self._wide: list | None = None                # มีอักษรนอก BMP (อีโมจิ): Qt นับ 2 ตำแหน่ง
+        self._on, self._tail, self._want, self._drag, self._twice = True, -1, None, None, -10**9
+        self.setAcceptRichText(False)
+        self.setAcceptDrops(False)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setLineWrapMode(QTextEdit.NoWrap)
+        self.setStyleSheet("QTextEdit{background:transparent; border:none; padding:0; margin:0;}")
+        self.viewport().setAutoFillBackground(False)
+        self._blink = QTimer(self)
+        self._blink.timeout.connect(self._flash)
+        self.cursorPositionChanged.connect(self._moved)
+        self.selectionChanged.connect(self.viewport().update)
 
+    # ---- ตำแหน่งในข้อความ <-> ตำแหน่งของ Qt
+    def set_rows(self, rows: list, text: str):
+        self.rows = rows
+        self._wide = [0, *accumulate(2 if c > "\uffff" else 1 for c in text)] if text and max(text) > "\uffff" else None
+        self.viewport().update()
+
+    def _out(self, i: int) -> int:
+        return self._wide[min(i, len(self._wide) - 1)] if self._wide else i
+
+    def _in(self, p: int) -> int:
+        return next((i for i, v in enumerate(self._wide) if v >= p), len(self._wide) - 1) if self._wide else p
+
+    def spot(self, pos: int | None = None) -> tuple[int, float]:
+        """(แถว, x) ของเคอร์เซอร์."""
+        p = self._in(self.textCursor().position() if pos is None else pos)
+        k = max((i for i, r in enumerate(self.rows) if r.a <= p), default=0)
+        if pos is None and k and self._tail == p == self.rows[k].a and self.rows[k - 1].soft:
+            k -= 1                                    # กด End / คลิกท้ายแถว: อยู่ท้ายแถวนั้น ไม่ใช่ต้นแถวถัดไป
+        r = self.rows[k]
+        return k, r.xs[min(p - r.a, len(r.xs) - 1)]
+
+    def _stops(self, k: int) -> list[int]:
+        """ตำแหน่งที่วางเคอร์เซอร์ได้ในแถว k (สระ/วรรณยุกต์ไม่แยกจากพยัญชนะ)."""
+        r = self.rows[k]
+        last = r.end - (1 if r.soft and r.gap else 0)
+        b = self.document().findBlock(self._out(r.a))
+        lay, at = b.layout(), b.position()
+        ok = [p for p in range(r.a, last + 1) if p in (r.a, last) or lay is None or lay.isValidCursorPosition(self._out(p) - at)]
+        return ok or [r.a]
+
+    def hit(self, x: float, y: float) -> tuple[int, bool]:
+        """จุดบนหน้า (px) -> (ตำแหน่ง, อยู่ท้ายแถว)."""
+        k = next((i for i, (a, b) in enumerate(zip(self.rows, self.rows[1:])) if y < (a.bottom + b.top) / 2), len(self.rows) - 1)
+        r = self.rows[k]
+        p = min(self._stops(k), key=lambda q: abs(r.xs[q - r.a] - x))
+        return p, r.soft and p == r.end
+
+    def _go(self, pos: int, keep: bool, tail: bool = False):
+        c = self.textCursor()
+        c.setPosition(self._out(pos), QTextCursor.KeepAnchor if keep else QTextCursor.MoveAnchor)
+        self._tail = pos if tail else -1
+        self.setTextCursor(c)
+        self._show()
+
+    def _moved(self):
+        if self._tail != self._in(self.textCursor().position()):
+            self._tail = -1
+        self._show()
+
+    # ---- วาดเคอร์เซอร์และสีคลุม
+    def _origin(self) -> QPointF:
+        return QPointF(self.pos() + self.viewport().pos())
+
+    def caret(self) -> QRectF:
+        k, x = self.spot()
+        r = self.rows[k]
+        return QRectF(x, r.top, max(1, self.cursorWidth()), r.bottom - r.top)
+
+    def _show(self):
+        self._on = True
+        if self.hasFocus() and QApplication.cursorFlashTime() > 0:
+            self._blink.start(QApplication.cursorFlashTime() // 2)
+        self.viewport().update()
+
+    def _flash(self):
+        self._on = not self._on
+        self.viewport().update()
+
+    def focusInEvent(self, e):
+        super().focusInEvent(e)
+        self._show()
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self._blink.stop()
+        self.viewport().update()
+
+    def paintEvent(self, _e):
+        if not self.rows:
+            return
+        p = QPainter(self.viewport())
+        p.translate(-self._origin())
+        c = self.textCursor()
+        if c.hasSelection():
+            col = QColor(self.palette().highlight().color()); col.setAlpha(100)
+            a, z = self._in(c.selectionStart()), self._in(c.selectionEnd())
+            for r in self.rows:
+                s, e = max(a, r.a), min(z, r.end)
+                more = 5 if a <= r.end < z and not r.soft else 0      # คลุมการขึ้นบรรทัดใหม่
+                if s < e or more:
+                    x0, x1 = r.xs[min(s, r.end) - r.a], r.xs[max(e, r.a) - r.a] + more
+                    p.fillRect(QRectF(x0, r.top, x1 - x0, r.bottom - r.top), col)
+        if self._on and self.hasFocus():
+            p.fillRect(self.caret(), self.ink)
+        p.end()
+
+    def cursorRect(self, cursor=None) -> QRect:
+        if not self.rows:
+            return QRect()
+        if cursor is None:
+            return self.caret().translated(-self._origin()).toAlignedRect()
+        k, x = self.spot(cursor.position())
+        return QRectF(x, self.rows[k].top, 1, self.rows[k].bottom - self.rows[k].top).translated(-self._origin()).toAlignedRect()
+
+    def cursorForPosition(self, pt) -> QTextCursor:
+        c, o = QTextCursor(self.document()), self._origin()
+        c.setPosition(self._out(self.hit(pt.x() + o.x(), pt.y() + o.y())[0]))
+        return c
+
+    def inputMethodQuery(self, q, *more):
+        if q in (Qt.ImCursorRectangle, Qt.ImAnchorRectangle) and self.rows:      # หน้าต่างแป้นพิมพ์ภาษาอื่นขึ้นตรงเคอร์เซอร์
+            return self.cursorRect()
+        return super().inputMethodQuery(q, *more)
+
+    def scrollContentsBy(self, _dx, _dy):
+        self.viewport().update()          # ไม่มีการเลื่อนในกล่อง: ตัวหนังสืออยู่บนหน้า
+
+    def wheelEvent(self, e):
+        e.ignore()                        # ล้อเมาส์ = เลื่อนหน้า
+
+    # ---- เมาส์
+    def _word(self, pos: int) -> tuple[int, int]:
+        text, at = self.words(), 0
+        for t in tokenize(text):
+            if at <= pos < at + len(t) or at + len(t) == pos == len(text):
+                return at, at + len(t)
+            at += len(t)
+        return pos, pos
+
+    def _para(self, pos: int) -> tuple[int, int]:
+        text = self.words()
+        z = text.find("\n", pos)
+        return text.rfind("\n", 0, pos) + 1, len(text) if z < 0 else z
+
+    def _grab(self, a: int, z: int):
+        self._go(a, False); self._go(z, True)
+
+    def _at(self, e) -> tuple[int, bool]:
+        o = self._origin()
+        return self.hit(e.position().x() + o.x(), e.position().y() + o.y())
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.LeftButton or not self.rows:
+            return super().mousePressEvent(e)
+        self._want = None
+        pos, tail = self._at(e)
+        if e.timestamp() - self._twice < QApplication.doubleClickInterval():      # คลิกครั้งที่สาม = ทั้งย่อหน้า
+            self._drag = self._para(pos); self._grab(*self._drag)
+        else:
+            self._go(pos, bool(e.modifiers() & Qt.ShiftModifier), tail)
+            self._drag = ()
+        self._twice = -10**9
+        e.accept()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() != Qt.LeftButton or not self.rows:
+            return super().mouseDoubleClickEvent(e)
+        self._twice = e.timestamp()
+        self._drag = self._word(self._at(e)[0]); self._grab(*self._drag)
+        e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None or not e.buttons() & Qt.LeftButton:
+            return super().mouseMoveEvent(e)
+        pos, tail = self._at(e)
+        if self._drag:                    # เริ่มจากดับเบิลคลิก: คลุมเพิ่มทีละคำ
+            a, z = self._drag
+            b, y = self._word(pos)
+            self._grab(z, min(b, a)) if pos < a else self._grab(a, max(y, z))
+        else:
+            self._go(pos, True, tail)
+        e.accept()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() != Qt.LeftButton or self._drag is None:
+            return super().mouseReleaseEvent(e)
+        self._drag = None
+        e.accept()
+
+    # ---- แป้นพิมพ์
     def keyPressEvent(self, e):
-        if e.modifiers() & Qt.ControlModifier and e.key() in (Qt.Key_Greater, Qt.Key_Less, Qt.Key_BracketRight, Qt.Key_BracketLeft):
-            self.size_step.emit(1.0 if e.key() in (Qt.Key_Greater, Qt.Key_BracketRight) else -1.0); return   # Ctrl+] / Ctrl+[ = ขยาย/ย่อ
-        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier:
+        k, mods = e.key(), e.modifiers() & ~Qt.KeypadModifier
+        if mods & Qt.ControlModifier and k in (Qt.Key_Greater, Qt.Key_Less, Qt.Key_BracketRight, Qt.Key_BracketLeft):
+            self.size_step.emit(1.0 if k in (Qt.Key_Greater, Qt.Key_BracketRight) else -1.0); return   # Ctrl+] / Ctrl+[ = ขยาย/ย่อ
+        if k in (Qt.Key_Return, Qt.Key_Enter) and mods & Qt.ControlModifier:
             self.submit.emit(); return
-        if e.key() == Qt.Key_Escape:
+        if k == Qt.Key_Escape:
             self.cancel.emit(); return
-        if e.modifiers() == Qt.ControlModifier and e.key() in (Qt.Key_B, Qt.Key_I, Qt.Key_U):
+        if mods == Qt.ControlModifier and k in (Qt.Key_B, Qt.Key_I, Qt.Key_U):
             self.style_key.emit(e); return
+        if mods in (Qt.NoModifier, Qt.ShiftModifier) and self.rows:
+            step = {Qt.Key_Up: -1, Qt.Key_Down: 1, Qt.Key_PageUp: -len(self.rows), Qt.Key_PageDown: len(self.rows)}.get(k)
+            row, x = self.spot()
+            r = self.rows[row]
+            if step is not None:          # แถวบน/ล่าง: ตรงแนวเดิมแม้ผ่านแถวสั้น
+                to, x = max(0, min(row + step, len(self.rows) - 1)), x if self._want is None else self._want
+                if to != row:
+                    pos, tail = self.hit(x, self.rows[to].base - 1)
+                    self._go(pos, mods == Qt.ShiftModifier, tail)
+                    self._want = x
+                return
+            if k in (Qt.Key_Home, Qt.Key_End):
+                self._want = None
+                pos = r.a if k == Qt.Key_Home else self._stops(row)[-1]
+                return self._go(pos, mods == Qt.ShiftModifier, k == Qt.Key_End and r.soft and pos == r.end)
+        self._want = None
         super().keyPressEvent(e)
+
+    def createMimeDataFromSelection(self) -> QMimeData:
+        m = QMimeData(); m.setText(self.textCursor().selection().toPlainText())      # ข้อความล้วน ไม่มีฟอนต์ของโปรแกรมติดไป
+        return m
 
 
 class InlineTextEditor(QObject):
@@ -72,62 +298,32 @@ class InlineTextEditor(QObject):
         in_cell = any(l.cell for l in para.lines)   # ช่องตาราง: ย่อให้พอดีช่อง (ดันลงจะทำให้เส้นตารางขาด)
         self.opts = BlockOptions(push=not in_cell, fit=in_cell)
         self.result: BlockResult | None = None
-        self._busy = False
+        self._busy = True
         self.closed = False
-        page = editor.doc[para.page_no]
-        self.x0, self.right, self.lh = block_geometry(page, para)
-        first = para.first
-        self.anchor_r = None     # ชิดขวา (เช่น ตัวเลขในตาราง): กล่องแก้ยึดขอบขวา ขยายไปทางซ้ายได้ถึงเส้น/ช่องข้างเคียง
-        if para.align == "right" and len(para.lines) == 1:
-            lb = max(para.margins[0], first.lim_l + 1.5) if first.lim_l else para.margins[0]
-            self.x0, self.right, self.anchor_r = min(lb, first.bbox.x0), first.bbox.x1, first.bbox.x1
-        self.size = first.size
-
-        z = zoom
-        fb = editor.fonts_for(self.original).primary[0]
-        fam = _qt_family(fb, "Times New Roman" if first.font.lower().startswith("times") else "Arial")
-        qf = QFont(fam)
-        dpi = page_widget.logicalDpiY() or 96
-        self.base_pt = max(1.0, self.size * z * 72 / dpi)
-        self.uk = 1.0   # ขนาดที่ผู้ใช้เลือก (เท่าของขนาดเดิม)
-        qf.setPointSizeF(self.base_pt)   # ขนาดเศษส่วนได้ ให้ตัดบรรทัดตรงกับผลจริง
-        qf.setHintingPreference(QFont.PreferNoHinting)
-        qf.setBold(first.bold); qf.setItalic(first.italic)
+        self.size = para.first.size
+        self.uk = 1.0                     # ขนาดที่ผู้ใช้เลือก (เท่าของขนาดเดิม)
+        self.plan: reflow.Plan | None = None
+        self.push: tuple | None = None    # เนื้อหาด้านล่างที่ดันลงแล้วในภาพหน้าที่แสดงอยู่
+        self.shown: list = []             # แถวที่อยู่ในภาพหน้าที่แสดงอยู่: [(ตัวตน, บน, ล่าง)] (pt)
+        self.layers: list = []            # สิ่งที่วาดทับภาพหน้า: พื้นหลังของแถวที่เปลี่ยน แล้วตามด้วยแถวใหม่
+        self._pics: dict = {}
+        self._blank: tuple | None = None
 
         self.edit = _Edit(page_widget)
-        self.edit.setAcceptRichText(False)
-        self.edit.setFont(qf)
-        self.edit.setFrameShape(QFrame.NoFrame)
-        self.edit.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.edit.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.edit.setLineWrapMode(QTextEdit.FixedPixelWidth)
-        self.edit.setLineWrapColumnOrWidth(int((self.right - self.x0) * z) + 2)  # = ตัวจัดหน้า (บรรทัดยาวสุดเดิมต้องไม่ถูกตัดก่อน)
-        self.edit.setWordWrapMode(self.edit.wordWrapMode().WrapAtWordBoundaryOrAnywhere)
-        if self.anchor_r is not None:
-            opt = self.edit.document().defaultTextOption(); opt.setAlignment(Qt.AlignRight)
-            self.edit.document().setDefaultTextOption(opt)
-        self.edit.document().setDocumentMargin(0)
-        self.edit.document().setUseDesignMetrics(True)   # ระยะตัวอักษรแบบทศนิยม = กว้างเท่าที่ MuPDF วาด ทุกระดับซูม
-        c = QColor.fromRgbF(*first.color)
-        # กรอบวาดโดยหน้ากระดาษ (ตำแหน่ง/แบบเดียวกับกรอบตอนชี้) — ขอบของกล่องพิมพ์เองโปร่งใส ตัวอักษรไม่ขยับ
-        self.edit.setStyleSheet(f"QTextEdit{{background:white; color:{c.name()}; border:1px solid transparent;}}")
+        self.edit.words = self.text
+        self.edit.ink = QColor.fromRgbF(*para.first.color[:3])
         self.edit.setPlainText(self.original)
-        self.indent = 0.0
-        if len(para.lines) > 1 and para.breaks[0] == " " and self.anchor_r is None:
-            from .textedit import para_indent
-            self.indent = para_indent(para)       # บรรทัดแรกย่อหน้าเข้าไป
-        self.restyled = False                     # ผู้ใช้เปลี่ยนหนา/เอียง/เส้นใต้แล้ว
         if any(editor.base_under):                # เส้นใต้เดิมในไฟล์
             self._set_prop(_P_UNDER, None, 0, len(self.original), values=editor.base_under)
-        self.edit.painter = self._paint_under
-        self._restyle()
-        self._apply_line_height()
+        self.edit.document().clearUndoRedoStacks()      # เลิกทำในกล่อง: ย้อนได้แค่ถึงข้อความเดิม
+        self._marks0 = self._marks()
+        self._first_rows()
+        self._layout()
+        self._busy = False
         self.edit.submit.connect(self.commit)
         self.edit.size_step.connect(lambda d: self.size_box.setValue(self.size_box.value() + d))
         self.edit.cancel.connect(self.cancel)
         self.edit.textChanged.connect(self._on_text)
-        sb = self.edit.verticalScrollBar()   # กล่องสูงพอดีตัวอักษร: ห้ามเลื่อน (ข้อความต้องอยู่ทับที่เดิม)
-        sb.valueChanged.connect(lambda v: v and sb.setValue(0))
 
         # แถบควบคุม — MainWindow นำไปใส่แถบเครื่องมือ "แก้ข้อความ" (ไม่บังเนื้อหาบนหน้า)
         # แผงด้านขวา "ข้อความ" — MainWindow นำไปใส่แผงแก้ข้อความ (ไม่บังเนื้อหาบนหน้า)
@@ -151,13 +347,12 @@ class InlineTextEditor(QObject):
         except Exception:
             pass
         self.font_box.currentIndexChanged.connect(self._on_font)
-        from .chrome import StyleRow, build_inspector
         self.style_row = StyleRow()
         self.style_row.changed.connect(self._on_style)
         self.edit.style_key.connect(self.style_row.key)
         self.edit.selectionChanged.connect(self._sync_style)
         self.edit.cursorPositionChanged.connect(self._sync_style)
-        self.size_box = QDoubleSpinBox()
+        self.size_box = NumBox()
         self.size_box.setDecimals(1); self.size_box.setRange(4.0, 96.0); self.size_box.setSingleStep(0.5)
         self.size_box.setPrefix("ขนาด "); self.size_box.setSuffix(" pt")
         self.size_box.setValue(round(self.size, 1))
@@ -170,7 +365,6 @@ class InlineTextEditor(QObject):
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # จอแคบ: ตัดข้อความแทน (ดูเต็มที่ tooltip)
         self.status.setMinimumWidth(0)
         self.font_label = QLabel(f"ฟอนต์: {_label(editor.fonts_for(self.original).label)}")
-        self.font_label.setStyleSheet("color:#333;")
         self.font_label.setMaximumWidth(320)
         self.font_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.font_label.setMinimumWidth(0)
@@ -180,9 +374,8 @@ class InlineTextEditor(QObject):
                         self.font_box, self.font_label, self.size_box, self.style_row, self.ck_push, self.ck_fit, self.status, hint,
                         b_del, b_no, b_ok)
 
-        self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(300)
+        self.timer = QTimer(self); self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._preview)
-        self._place(len(para.lines))
         self.edit.show(); self.edit.raise_()
         self.edit.setFocus()
         cur = self.edit.textCursor(); cur.movePosition(QTextCursor.End); self.edit.setTextCursor(cur)
@@ -243,6 +436,11 @@ class InlineTextEditor(QObject):
             us = {e[2] for e in eff}
             self.style_row.set(all(e[0] for e in eff), all(e[1] for e in eff), us.pop() if len(us) == 1 else 0)
 
+    @property
+    def restyled(self) -> bool:
+        """ผู้ใช้เปลี่ยนหนา/เอียง/เส้นใต้แล้ว."""
+        return self._marks() != self._marks0
+
     def _on_style(self, what: str):
         a, z = self._range()
         if a >= z:
@@ -250,166 +448,164 @@ class InlineTextEditor(QObject):
         r = self.style_row
         prop, val = {"bold": (_P_BOLD, 1 if r.bold.isChecked() else 2), "italic": (_P_ITALIC, 1 if r.italic.isChecked() else 2),
                      "under": (_P_UNDER, r.under.currentIndex())}[what]
-        self._busy = True
-        self._set_prop(prop, val, a, z)
-        self._busy = False
-        self.restyled = True
-        self._restyle()
-        self._apply_line_height()
-        self._place(self.result.lines if self.result else len(self.para.lines))
+        self._set_prop(prop, val, a, z)           # -> _on_text() วาดใหม่
         self.edit.setFocus()
         self.timer.start(10)
 
-    def _paint_under(self):
-        marks = self._marks()
-        if any(m[2] for m in marks):
-            from .textbox_ui import paint_underlines
-            doc = self.edit.document()
-
-            def color(p):
-                c = QTextCursor(doc); c.setPosition(p + 1)
-                return c.charFormat().foreground().color()
-            paint_underlines(self.edit, lambda p: marks[p][2] if p < len(marks) else 0, self.size * self.uk * self.zoom, color)
-
-    # ---------------------------------------------------------------- layout
-    def _char_format(self, key, sf, dpi) -> QTextCharFormat | None:
-        """รูปแบบตัวอักษรในกล่องแก้ = ของเดิมในไฟล์ (ฟอนต์ที่ฝัง, หนา/เอียง, ขนาด, สี) -> คลิกแล้วหน้าตาไม่เปลี่ยน."""
-        if not key or key not in sf.fonts:
-            return None
-        info = sf.fonts[key]
-        fam = _qt_family(info[0], self.edit.font().family())
-        made = fontstyle.is_synth(info[0])        # ฟอนต์ที่สร้างให้หนา/เอียงแล้ว: ห้ามให้ Qt เอน/หนาซ้ำ
-        k = info[5] if len(info) > 5 and info[5] else 1.0    # ฟอนต์แทนที่ถูกปรับขนาดให้กว้างเท่าเดิม
-        f = QFont(fam); f.setHintingPreference(QFont.PreferNoHinting)
-        f.setPointSizeF(max(1.0, key[3] * k * self.uk * self.zoom * 72 / dpi))
-        f.setBold(bool(key[1]) and not made); f.setItalic(bool(key[2]) and not made)
-        sp = getattr(self, "_spacing", 1.0)
-        if abs(sp - 1) > 1e-3:
-            f.setLetterSpacing(QFont.PercentageSpacing, sp * 100)
-        fmt = QTextCharFormat(); fmt.setFont(f)
+    # ---------------------------------------------------------------- วาดบนหน้า
+    def _layout(self):
+        """ข้อความเปลี่ยน: แบ่งแถวใหม่ (แผนเดียวกับที่บันทึก) แล้ววางเคอร์เซอร์/กรอบตาม."""
+        text, z = self.text(), self.zoom
+        self.ed.set_marks(text, self._marks())
         try:
-            fmt.setForeground(QColor.fromRgbF(*key[4][:3]))
-        except Exception:
-            pass
-        return fmt
+            self.sf, self.plan = self.ed.layout(text, self.opts)
+        except Exception as e:            # คำนวณพลาด: ข้อความที่พิมพ์ต้องยังเห็นและตกลงได้
+            self.sf, self.plan = None, reflow.rough(self.para, text, self.uk)
+            self._set_status(f"[ผิดพลาด] จัดบรรทัดไม่ได้: {e}")
+        rows, pl = [], self.plan
+        for n, r in enumerate(pl.rows):
+            ln = self.para.lines[r.line if r.line >= 0 else max(r.like, 0)]
+            k = 1.0 if r.line >= 0 else pl.k
+            soft = n + 1 < len(pl.rows) and text[r.nxt - 1:r.nxt] != "\n"
+            end = r.nxt - (0 if soft or n + 1 == len(pl.rows) else 1)
+            rows.append(_Line(r.a, end, [x * z for x in pl.carets(r)], (r.y - (ln.origin.y - ln.bbox.y0) * k) * z,
+                              (r.y + (ln.bbox.y1 - ln.origin.y) * k) * z, r.y * z, soft, r.nxt > r.z))
+        x0, x1 = min(r.xs[0] for r in rows), max(max(r.xs) for r in rows)
+        top, bottom = min(r.top for r in rows), max(r.bottom for r in rows)
+        self.edit.setGeometry(QRectF(x0 - 2, top - 1, x1 - x0 + 6, bottom - top + 2).toAlignedRect())
+        self.edit.set_rows(rows, text)
+        self._redraw()
 
-    def _measure_spacing(self, sf, dpi) -> float:
-        """ตัวคูณระยะตัวอักษรให้ความกว้างบรรทัดในกล่องแก้ = ความกว้างจริงบนหน้า (ต่างกันได้ ~1% จาก kerning/ตัวสร้าง PDF)
-        -> บรรทัดที่เต็มความกว้างไม่ถูกตัดคำลงบรรทัดใหม่ตอนคลิกแก้ ทุกระดับซูม."""
-        ks = []
-        cache = {}
-        for ln in self.para.lines:
-            text = ln.lead + ln.text
-            if len(ln.text.strip()) < 12 or len(ln.styles) != len(text):
-                continue
-            w = 0.0
-            for ch, key in zip(text, ln.styles):
-                if key not in cache:
-                    fmt = self._char_format(key, sf, dpi)
-                    cache[key] = QFontMetricsF(fmt.font()) if fmt is not None else None
-                fm = cache[key]
-                if fm is None:
-                    w = 0.0; break
-                w += fm.horizontalAdvance(ch)
-            if w > 0:
-                ks.append((ln.bbox.x1 - ln.origin.x) * self.zoom / w)
-        if not ks:
-            return 1.0
-        k = min(ks) * 0.998    # บรรทัดที่ต้องการมากที่สุดต้องพอดี -> ทุกบรรทัดเดิมตัดคำที่เดิม
-        return k if 0.9 <= k <= 1.1 else 1.0
+    @staticmethod
+    def _name(r, text: str, sf, k: float) -> tuple:
+        """ตัวตนของแถว: ชื่อเดียวกัน = หน้าตาและตำแหน่งเดียวกันทุกจุด."""
+        if r.line >= 0:
+            return "old", r.line, round(r.dy, 2)
+        st = tuple(sf.styles[r.a:r.z]) if sf else ()
+        fonts = tuple((key, hash(sf.fonts[key][0]), sf.fonts[key][5:]) for key in dict.fromkeys(st) if key in sf.fonts) if sf else ()
+        return ("new", round(r.x, 2), round(r.y, 2), round(r.s * k, 4), text[r.a:r.z], st, fonts,
+                tuple(sf.under[r.a:r.z]) if sf else (), tuple((a - r.a, z - r.a, round(x - r.x, 2)) for a, z, x in r.parts))
 
-    def _restyle(self):
-        """ใส่รูปแบบทีละช่วงตัวอักษรตามต้นฉบับ (เช่น ชื่อบริษัทตัวหนากลางประโยค) — ไม่ลงประวัติเลิกทำ."""
-        text = self.edit.toPlainText()
-        if not text:
-            return
-        marks = self._marks()
-        self.ed.set_marks(text, marks)
+    def _bands(self, rows: list, k: float) -> list:
+        """[(แถว, บน, ล่าง)] (pt) แถบของแต่ละแถว: แบ่งระหว่างหางตัวอักษรแถวบนกับวรรณยุกต์แถวล่าง."""
+        em, out = self.size * k, []
+        cut = [a.y + min(max(b.y - a.y - em * 0.95, em * 0.22), em * 0.45) for a, b in zip(rows, rows[1:])]
+        for n, r in enumerate(rows):
+            out.append((r, cut[n - 1] if n else r.y - em * 1.4, cut[n] if n < len(cut) else r.y + em * 0.55))
+        return out
+
+    def _dpr(self) -> float:
+        pm = self.pw.pixmap()
+        return pm.devicePixelRatio() if pm is not None and not pm.isNull() else max(1.0, float(self.pw.devicePixelRatioF()))
+
+    def _shot(self, page, r, dy: float = 0.0, alpha: bool = True) -> tuple:
+        """ภาพส่วน r (pt บนจอ) ของหน้า ตรงพิกเซลกับภาพหน้าที่แสดง -> (ภาพ, จุดวาง). dy = เลื่อนลง."""
+        dpr = self._dpr()
+        k = self.zoom * dpr
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(1, 0, 0, 1, 0, dy) * pymupdf.Matrix(k, k), clip=pymupdf.Rect(r) + (0, -dy, 0, -dy),
+                              alpha=alpha, annots=not alpha)
+        img = QImage(pix.samples, pix.width, pix.height, pix.stride,
+                     QImage.Format_RGBA8888_Premultiplied if alpha else QImage.Format_RGB888).copy()
+        out = QPixmap.fromImage(img); out.setDevicePixelRatio(dpr)
+        return out, QPointF(pix.x / dpr, pix.y / dpr)
+
+    def _pictures(self, fresh: list):
+        """วาดแถวที่ยังไม่มีภาพ."""
+        page, text, pl, em = self.ed.doc[self.para.page_no], self.text(), self.plan, self.size * self.plan.k
+        old: dict = {}
+        for name, r in fresh:
+            if r.line >= 0:
+                old.setdefault(r.dy, []).append(r.line)
+        if old:                           # บรรทัดเดิมที่เลื่อนลง: ยกมาทั้งบรรทัด หน้าตาเดิม
+            ink, names = self.ed.lifted(tuple(sorted(i for v in old.values() for i in v))), {id(r): name for name, r in fresh}
+            for r, top, bottom in self._bands(pl.rows, pl.k):
+                if r.line >= 0 and id(r) in names:
+                    self._pics[names[id(r)]] = self._shot(ink, (0, top, page.rect.width, bottom), r.dy)
+        for name, r in fresh:             # ทีละแถว: แถวติดกันที่วรรณยุกต์เกยกันไม่ถูกวาดซ้ำ
+            if r.line < 0 and self.sf:
+                tmp, _fonts = reflow.compose(page, text, self.sf, [r], self.size, pl.k, self.para.first.color)
+                if tmp is not None:
+                    draw_underlines(tmp[0], tmp, text, self.sf, [r], em)
+                    self._pics[name] = self._shot(tmp[0], (r.x - em, r.y - em * 1.6, r.x + r.width + em, r.y + em * 0.8))
+
+    def _redraw(self):
+        """หาว่าต้องวาดอะไรทับภาพหน้าที่แสดงอยู่ (แถวที่ยังเหมือนเดิม = ไม่แตะ)."""
+        text = self.text()
+        now = [(self._name(r, text, self.sf, self.plan.k), r) for r in self.plan.rows if r.z > r.a]
+        had, want = {n for n, *_ in self.shown}, {n for n, _r in now}
+        gone = [(top, bottom) for n, top, bottom in self.shown if n not in want]
+        fresh = [(n, r) for n, r in now if n not in had]
+        self.layers = []
         try:
-            sf = self.ed.fonts_for(text)
-        except Exception:
-            return
-        if len(marks) != len(text):
-            marks = [(None, None, 0)] * len(text)
-        dpi = self.pw.logicalDpiY() or 96
-        if not hasattr(self, "_spacing"):
-            self._spacing = 1.0
-            self._spacing = self._measure_spacing(sf, dpi)
-        fmts = {k: self._char_format(k, sf, dpi) for k in sf.fonts}
-        styles = sf.styles if len(sf.styles) == len(text) else [None] * len(text)
-        self._busy = True
-        doc = self.edit.document(); undo = doc.isUndoRedoEnabled(); doc.setUndoRedoEnabled(False)
-        cur = QTextCursor(doc)
-        i = 0
-        while i < len(text):
-            j = i
-            while j < len(text) and styles[j] == styles[i] and marks[j] == marks[i]:
-                j += 1
-            fmt = fmts.get(styles[i])
-            if fmt is not None:
-                fmt = QTextCharFormat(fmt)
-                for prop, v in ((_P_BOLD, {True: 1, False: 2}.get(marks[i][0], 0)),
-                                (_P_ITALIC, {True: 1, False: 2}.get(marks[i][1], 0)), (_P_UNDER, marks[i][2])):
-                    fmt.setProperty(prop, v)
-                cur.setPosition(i); cur.setPosition(j, QTextCursor.KeepAnchor); cur.setCharFormat(fmt)
-            i = j
-        if self.indent:
-            b = QTextBlockFormat(); b.setTextIndent(self.indent * self.uk * self.zoom)
-            c0 = QTextCursor(doc); c0.mergeBlockFormat(b)
-        doc.setUndoRedoEnabled(undo)
-        self._busy = False
-        first = next((f for f in (fmts.get(st) for st in styles[:80]) if f is not None), None)
-        fm = QFontMetricsF(first.font() if first else self.edit.font())
-        self._ascent = fm.ascent()
-        # ขอบล่าง = หางตัวอักษรที่ลึกสุดจริง (ไม่ใช้ descent ของฟอนต์ที่เผื่อไว้มาก) — ไม่บังสระ/วรรณยุกต์ของบรรทัดถัดไป
-        deep = "".join(sorted(set(text) & set("gjpqyQ,;()[]{}|/ฺุูฤฦญฐฎฏ"))) or "x"
-        self._descent = min(fm.descent(), max(fm.tightBoundingRect(deep).bottom(), fm.descent() * 0.35) + 1.5)
+            if gone:
+                self._cover(gone)
+            self._pics = {n: p for n, p in self._pics.items() if n in want or n in had}
+            need = [(n, r) for n, r in fresh if n not in self._pics]
+            if need:
+                self._pictures(need)
+        except Exception as e:
+            self._set_status(f"[ผิดพลาด] วาดข้อความไม่ได้: {e}")
+        for n, r in fresh:
+            pic = self._pics.get(n)
+            self.layers.append((None, *pic) if pic else (None, text[r.a:r.z], QPointF(r.x * self.zoom, r.y * self.zoom)))
+        self.pw.update()
 
-    def _apply_line_height(self):
-        self._busy = True
-        cur = QTextCursor(self.edit.document()); cur.select(QTextCursor.Document)
-        fmt = QTextBlockFormat(); fmt.setLineHeight(self.lh * self.uk * self.zoom, 2)  # 2 = FixedHeight
-        cur.mergeBlockFormat(fmt)
-        self._busy = False
+    def _cover(self, gone: list):
+        """พื้นหลังจริงของแถวที่เปลี่ยน (หน้าที่ไม่มีย่อหน้านี้: สีพื้น/เส้น/รูปใต้ตัวอักษรยังอยู่)."""
+        page, em = self.ed.blank_page(self.push), self.size
+        top, bottom = min(t for t, _b in gone), max(b for _t, b in gone)
+        key = self.push, self._dpr()
+        if self._blank is None or self._blank[0] != key or self._blank[1] > top or self._blank[2] < bottom:
+            top, bottom = min([top, *(t for _n, t, _b in self.shown)]) - em, max([bottom, *(b for _n, _t, b in self.shown)]) + em
+            self._blank = key, top, bottom, *self._shot(page, (0, top, page.rect.width, bottom), alpha=False)
+        _k, _t, _b, pic, at = self._blank
+        for t, b in gone:
+            self.layers.append((QRectF(0, t * self.zoom, page.rect.width * self.zoom, (b - t) * self.zoom), pic, at))
 
-    def _place(self, n_lines: int):
-        z = self.zoom
-        first = self.para.first
-        # ตัวอักษรในกล่องทับตำแหน่งเดิมพอดี: ขอบกรอบ 1px, เส้นฐานบรรทัดแรก = origin.y
-        x = round(self.x0 * z) - 1
-        y = round(first.origin.y * z - getattr(self, "_ascent", self.size * z)) - 1
-        # กรอบพอดีข้อความ: กว้างเท่าย่อหน้าเดิม/บรรทัดที่ยาวที่สุด (ไม่เกินระยะตัดบรรทัด)
-        wrap = (self.right - self.x0) * z
-        para_w = (self.para.bbox.x1 - self.x0) * z
-        ideal = self.edit.document().idealWidth()
-        w = int(min(wrap, max(para_w, ideal))) + 8
-        if self.anchor_r is not None:
-            w = int(min(wrap, max(self.para.bbox.width * z, ideal))) + 8
-            x = int(self.anchor_r * z) + 5 - w
-        # สูงพอดีตัวอักษร (บนสุดถึงหางตัวอักษรบรรทัดล่าง) — ขอบกรอบไม่พาดบรรทัดถัดไปจนดูเหมือนขีดฆ่า
-        doc = self.edit.document()
-        n_doc = 0
-        b = doc.begin()
-        while b.isValid():
-            n_doc += max(1, b.layout().lineCount() if b.layout() else 1); b = b.next()
-        n = max(n_lines, n_doc, 1)
-        asc = getattr(self, "_ascent", self.size * z); desc = getattr(self, "_descent", self.size * z * 0.25)
-        h = int(asc + (n - 1) * self.lh * self.uk * z + desc + 0.999) + 3
-        self.edit.setGeometry(x, y, w, h)
-        self.edit.verticalScrollBar().setValue(0)
-        self.edit.parentWidget().update()   # กรอบรอบกล่อง (วาดโดยหน้ากระดาษ) ตามขนาดใหม่
+    def paint(self, p: QPainter):
+        """เรียกจาก paintEvent ของหน้า ต่อจากภาพหน้า."""
+        for clip, what, at in self.layers:
+            p.save()
+            if clip is not None:
+                p.setClipRect(clip)
+            if isinstance(what, str):     # วาดด้วยตัวเดียวกับผลจริงไม่ได้: ใช้ฟอนต์ของโปรแกรมแทน ข้อความต้องไม่หาย
+                f = QFont("Sarabun"); f.setPixelSize(max(1, round(self.size * self.plan.k * self.zoom)))
+                p.setFont(f); p.setPen(self.edit.ink); p.drawText(at, what)
+            else:
+                p.drawPixmap(at, what)
+            p.restore()
+
+    def shifted(self, r):
+        """กรอบ (pt) ของเนื้อหาด้านล่าง ตามภาพหน้าที่ดันลงแล้ว."""
+        return r + (0, self.push[2], 0, self.push[2]) if self.push and self.push[0] <= (r.y0 + r.y1) / 2 <= self.push[1] else r
+
+    def _first_rows(self):
+        """ภาพหน้าที่แสดงอยู่มีข้อความเดิมครบทุกบรรทัด."""
+        rows = [reflow.Row(0, 1, 1, ln.origin.x, ln.origin.y, line=i) for i, ln in enumerate(self.para.lines)]
+        self.push = None
+        self.shown = [(("old", r.line, 0.0), top, bottom) for r, top, bottom in self._bands(rows, 1.0)]
+
+    def page_drawn(self):
+        """ภาพหน้าถูกวาดใหม่จากไฟล์ (ยังไม่มีสิ่งที่กำลังพิมพ์)."""
+        self._pics.clear()                # สเกลจออาจเปลี่ยน
+        self._first_rows()
+        self._redraw()
+        if self.result is not None:
+            self.timer.start(300)
 
     def _set_status(self, text: str):
-        self.status.setText(text)
-        self.status.setToolTip(self.status.text())  # ข้อความเต็มเมื่อถูกตัด
+        if hasattr(self, "status"):
+            self.status.setText(text)
+            self.status.setToolTip(self.status.text())  # ข้อความเต็มเมื่อถูกตัด
 
     # ---------------------------------------------------------------- events
     def _on_text(self):
         if self._busy:
             return
-        self._apply_line_height()
-        self._place(self.result.lines if self.result else len(self.para.lines))
-        self.timer.start()
+        last = max((b for _n, _t, b in self.shown), default=0.0)
+        self._layout()
+        now = max(b for _r, _t, b in self._bands(self.plan.rows, self.plan.k))
+        self.timer.start(10 if now > last + self.size * 0.5 else 300)      # ข้อความยาวลงไปทับของด้านล่าง: ดันลงทันที ไม่ต้องรอ
 
     def _on_opts(self, *_):
         if self.sender() is self.ck_fit and self.ck_fit.isChecked():
@@ -417,26 +613,20 @@ class InlineTextEditor(QObject):
         elif self.sender() is self.ck_push and self.ck_push.isChecked():
             self.ck_fit.setChecked(False)
         self.opts = BlockOptions(push=self.ck_push.isChecked(), fit=self.ck_fit.isChecked(), size_k=self.uk)
+        self._layout()
         self.timer.start(10)
 
     def _on_size(self, v):
         self.uk = v / self.size if self.size else 1.0
         if abs(v - round(self.size, 1)) < 0.05:   # กลับมาขนาดเดิม = ขนาดเดิมเป๊ะ
             self.uk = 1.0
-        f = self.edit.font(); f.setPointSizeF(self.base_pt * self.uk); self.edit.setFont(f)
-        self._restyle()
-        self._apply_line_height()
         self.opts = BlockOptions(push=self.opts.push, fit=self.opts.fit, size_k=self.uk)
-        self._place(self.result.lines if self.result else len(self.para.lines))
+        self._layout()
         self.timer.start(10)
 
     def _on_font(self, i):
         self.ed.set_override(self.font_box.itemData(i))
-        path = self.font_box.itemData(i)
-        if path:
-            fam = _qt_family(open(path, "rb").read(), self.edit.font().family())
-            f = self.edit.font(); f.setFamily(fam); self.edit.setFont(f)
-        self._restyle()
+        self._layout()
         self.timer.start(10)
 
     def text(self) -> str:
@@ -458,7 +648,11 @@ class InlineTextEditor(QObject):
         pm = QPixmap.fromImage(img); pm.setDevicePixelRatio(dpr)
         self.pw.setPixmap(pm)
         self.pw.rendered_zoom = self.zoom  # กันตัวแสดงผลวาดทับพรีวิว
-        self._place(res.lines)
+        self.push, self.shown = res.push, []
+        if res.plan:
+            text = clean_text(self.text()); sf = self.ed.fonts_for(text)
+            self.shown = [(self._name(r, text, sf, res.plan.k), top, bottom) for r, top, bottom in self._bands(res.plan.rows, res.plan.k) if r.z > r.a]
+        self._redraw()
         if not res.ok:
             self._set_status(f"[ผิดพลาด] {res.message}")
         elif res.off_page:
@@ -486,8 +680,8 @@ class InlineTextEditor(QObject):
             return
         text = self.text()
         self.ed.set_marks(text, self._marks())
-        self.close()
         same_style = abs(self.uk - 1) < 1e-3 and self.font_box.currentIndex() == 0 and not self.restyled
+        self.close()
         if text.strip() == self.original.strip() and same_style:
             self.cancelled.emit()
         else:

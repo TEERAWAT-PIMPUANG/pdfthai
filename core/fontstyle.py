@@ -5,9 +5,11 @@
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
@@ -223,11 +225,12 @@ def rule_w(size: float) -> float:
     return max(0.4, size * 0.055)
 
 
-def draw_rules(page, segs, dx: float = 0.0, dy: float = 0.0) -> None:
-    """segs = [(x0, x1, เส้นฐาน, จำนวนเส้น, ขนาด, สี)]."""
+def draw_rules(page, segs, dx: float = 0.0, dy: float = 0.0, look: dict | None = None) -> None:
+    """segs = [(x0, x1, เส้นฐาน, จำนวนเส้น, ขนาด, สี)]. look = หน้าตาเส้นใต้ของไฟล์ (Paragraph.rule_look)."""
     for x0, x1, y, n, size, color in segs:
-        for off in rule_ys(size, n):
-            page.draw_line((x0 + dx, y + off + dy), (x1 + dx, y + off + dy), color=color, width=rule_w(size), overlay=True)
+        offs, w = (look or {}).get(n, (None, 0))
+        for off in [o * size for o in offs] if offs else rule_ys(size, n):
+            page.draw_line((x0 + dx, y + off + dy), (x1 + dx, y + off + dy), color=color, width=w * size if offs else rule_w(size), overlay=True)
 
 
 def text_rows(page) -> list[list[dict]]:
@@ -280,3 +283,75 @@ def flag_segs(page, rows: list[list[tuple[str, int]]], size: float) -> list[tupl
                 out.append((min(c["x0"] for c in part), max(c["x1"] for c in part), part[0]["y"], u, size, part[0]["color"]))
             i = j
     return out
+
+
+# ------------------------------------------------------------------ ฟอนต์ที่ฝังมาหลายชุด
+def _codes(tt) -> dict[int, str]:
+    """รหัส Unicode -> รูปอักษร รวมฟอนต์สัญลักษณ์ (Wingdings, Symbol: ตารางของมันเป็นรหัส U+F0xx ที่ MuPDF ไม่อ่าน)."""
+    m = dict(tt.getBestCmap() or {})
+    for sub in tt["cmap"].tables:
+        if (sub.platformID, sub.platEncID) == (3, 0):
+            for c, g in sub.cmap.items():
+                m.setdefault(c if c >= 0xF000 else 0xF000 + c, g)
+    return m
+
+
+@lru_cache(maxsize=32)
+def whole(bufs: tuple, marks: tuple = ()) -> bytes | None:
+    """รวมฟอนต์เดียวกันที่ไฟล์ฝังมาแยกชุด (Microsoft Word: ชุดอักษรไทย + ชุดตัวเลข/อังกฤษ) เป็นชุดเดียว และให้ 'ำ' ใช้ได้เมื่อมี ํ กับ า
+    (Word วาด 'ำ' ด้วยสองตัวนั้น จึงไม่ฝังตัว 'ำ' มา) และให้ใช้ฟอนต์สัญลักษณ์ (☐ ☑ •) ได้.
+    marks = ((รหัส, เลขรูปอักษร), …) สัญลักษณ์ที่ไฟล์บอกเองว่าใช้รูปไหน — Word วาด ☐ ด้วยรูปเลข 0 ("ไม่มีตัวนี้") ของฟอนต์ Symbol. คืน None = ไม่ใช่ฟอนต์ตัวเดียวกัน รวมไม่ได้."""
+    import io
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+    try:
+        tts = [TTFont(io.BytesIO(b), recalcBBoxes=False) for b in bufs]
+        maps = [_codes(t) for t in tts]
+        drawn = [lambda g, t=t: t["glyf"][g].numberOfContours != 0 for t in tts]
+        has = lambda k, c: c in maps[k] and drawn[k](maps[k][c])
+        thai = [sum(has(k, c) for c in range(0x0E01, 0x0E5C)) for k in range(len(tts))]
+        k0 = max(range(len(tts)), key=lambda k: (bool({"GSUB", "GPOS"} & set(tts[k].reader.keys())), thai[k], len(maps[k])))      # ชุดที่จัดรูปไทยได้เป็นหลัก
+        to, cmap = tts[k0], dict(maps[k0])
+        for k, t in enumerate(tts):
+            if k == k0:
+                continue
+            if t["maxp"].numGlyphs != to["maxp"].numGlyphs or t["head"].unitsPerEm != to["head"].unitsPerEm \
+                    or any(t.getGlyphID(g) != to.getGlyphID(cmap[c]) for c, g in maps[k].items() if c in cmap):
+                return None
+            glyphs = t.getGlyphSet()
+            for i, g in enumerate(t.getGlyphOrder()):
+                me = to.getGlyphName(i)
+                if to["glyf"][me].numberOfContours == 0 and (t["glyf"][g].numberOfContours != 0 or t["hmtx"][g][0] and not to["hmtx"][me][0]):
+                    rec, pen = DecomposingRecordingPen(glyphs), TTGlyphPen(None)
+                    glyphs[g].draw(rec); rec.replay(pen)
+                    to["glyf"][me] = pen.glyph(); to["glyf"][me].recalcBounds(to["glyf"]); to["hmtx"][me] = t["hmtx"][g]
+            cmap.update((c, to.getGlyphName(t.getGlyphID(g))) for c, g in maps[k].items() if c not in cmap)
+        spare = (g for g in to.getGlyphOrder()[3:] if to["glyf"][g].numberOfContours == 0 and g not in cmap.values())
+        for c, i in marks:
+            if to["glyf"][to.getGlyphName(i)].numberOfContours == 0 or c in cmap and i:
+                continue
+            cmap[c] = to.getGlyphName(i)
+            if not i:                           # รหัสที่ชี้ไปรูปเลข 0 ถือว่าไม่มี: ลอกรูปไปไว้ช่องว่าง
+                g = next(spare); to["glyf"][g] = copy.deepcopy(to["glyf"][cmap[c]]); to["hmtx"][g] = to["hmtx"][cmap[c]]; cmap[c] = g
+        ok = lambda c: c in cmap and to["glyf"][cmap[c]].numberOfContours != 0
+        am = not ok(0x0E33) and ok(0x0E4D) and ok(0x0E32)
+        if am:                                  # ตัวจัดรูปอักษรแยก 'ำ' เป็น ํ + า เสมอ รหัสนี้มีไว้บอกว่าฟอนต์มีตัวนี้และกว้างเท่า า
+            cmap[0x0E33] = cmap[0x0E32]
+        apple = [k for k in ("morx", "mort", "kerx", "feat", "trak") if k in to] if "GSUB" in to else []
+        if len(tts) == 1 and not am and not apple and cmap == (to.getBestCmap() or {}):
+            return bufs[0]
+        for k in apple:                         # ตารางจัดอักษรของ Apple (ฟอนต์ TH Sarabun): มีอยู่แล้ว 'ำ' ไม่ถูกแยกเป็น ํ + า และวางวรรณยุกต์ไม่เหมือน Word
+            del to[k]
+        real = lambda sub: sub.isUnicode() and (sub.platformID, sub.platEncID) != (3, 0) and sub.format in (4, 12)
+        if not any(map(real, to["cmap"].tables)):
+            sub = CmapSubtable.newSubtable(4); sub.platformID, sub.platEncID, sub.language, sub.cmap = 3, 1, 0, {}
+            to["cmap"].tables.append(sub)
+        for sub in to["cmap"].tables:
+            if real(sub):
+                sub.cmap = {c: g for c, g in cmap.items() if sub.format == 12 or c < 0x10000}
+        out = io.BytesIO(); to.save(out, reorderTables=None)
+        return out.getvalue()
+    except Exception:
+        return bufs[0] if len(bufs) == 1 else None
