@@ -46,6 +46,11 @@ def _source_rules() -> tuple[bool, str]:
             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("apply_redactions", "remove_rotation")]
     if hits:
         return False, "use erase_rects / black_out / upright: " + ", ".join(hits)
+    hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]      # เขียนทับไฟล์ผู้ใช้ตรงๆ: ไดรฟ์หลุดกลางทาง ไฟล์เดิมเหลือครึ่งเดียว
+            for n in ast.walk(ast.parse(f.read_text(encoding="utf-8")))
+            if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "save" and any(k.arg in ("garbage", "deflate") for k in n.keywords)]
+    if hits:
+        return False, "use safefile.put(path, doc.tobytes(...)): " + ", ".join(hits)
     twice = []            # คำแปลซ้ำคนละความหมาย: ตัวหลังทับตัวหน้าเงียบๆ (เคยทำชื่อสี "น้ำเงิน" กลายเป็น Navy ทั้งโปรแกรม)
     for d in ast.walk(ast.parse((root / "core" / "i18n.py").read_text(encoding="utf-8"))):
         if isinstance(d, ast.Dict):

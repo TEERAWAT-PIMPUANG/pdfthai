@@ -355,6 +355,160 @@ def _(b):
     return not bad, f"{len(cs)} differences: {bad or 'all labels readable'}"
 
 
+def _page_with(b, name, *words):
+    d = pymupdf.open()
+    for t in words:
+        d.new_page().insert_text((72, 100), t)
+    return b.file(d, name)
+
+
+def _edit(w, t):
+    w._snapshot(); w.doc[0].insert_text((72, 300), t); w._changed("t", rebuild=False, pages=[0])
+
+
+def _answers(w, said, label):
+    """กล่องถาม: จำข้อความ แล้วกดปุ่ม label แทนผู้ใช้."""
+    def ask(m):
+        said.append(m.text()); hit = next((x for x in m.buttons() if x.text() == b_text(label)), None); m.clickedButton = lambda: hit; return 0
+    from .i18n import tr as b_text
+    w._ask = ask
+
+
+def _signed(data: bytes) -> bytes:
+    """ไฟล์ที่ลงลายเซ็นแบบเพิ่มต่อท้าย (ใบรับรองปลอม) เว้นเลขวัตถุไว้ 1 เลขเหมือนโปรแกรมลงลายเซ็นจริง."""
+    import re
+    n = int(re.findall(rb"/Size (\d+)", data)[-1]); root = re.findall(rb"/Root (\d+ 0 R)", data)[-1]; prev = int(re.findall(rb"startxref\s+(\d+)", data)[-1])
+    at = len(data) + 1; head = b"%d 0 obj\n<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/adbe.pkcs7.detached/ByteRange[0 %010d %010d %010d]/Contents" ; body = b"<" + b"00" * 64 + b">"; tail = b">>\nendobj\n"
+    a = at + len(head % (n + 1, 0, 0, 0)); c = a + len(body); x = c + len(tail)
+    end = tail + b"xref\n%d 1\n%010d 00000 n \ntrailer\n<</Size %d/Root %b/Prev %d>>\nstartxref\n%d\n%%%%EOF\n" % (n + 1, at, n + 2, root, prev, x)
+    return data + b"\n" + head % (n + 1, a, c, len(end)) + body + end
+
+
+@check("save: a file changed by someone else is never overwritten without asking; a save that fails leaves the old file, no litter, and the work in the program")
+def _(b):
+    import errno, os, time
+    from pathlib import Path
+    from . import safefile as SF
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    bad, said = [], []; words = lambda f: " ".join(pymupdf.open(str(f))[0].get_text().split())
+    keep = QMessageBox.critical, QMessageBox.warning, QFileDialog.getSaveFileName, SF.os.replace, SF.os.fsync
+    for n in ("critical", "warning"):
+        setattr(QMessageBox, n, staticmethod(lambda *a, **k: said.append(a[2])))
+    pick = lambda f: setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(f), "")))
+    try:
+        f = Path(_page_with(b, "share.pdf", "ORIG", "TWO")); w = b.win(); w.load(str(f)); other = Path(_page_with(b, "other.pdf", "COLLEAGUE", "TWO")).read_bytes()
+        os.utime(f, (1, 1)); _edit(w, "MINE"); _answers(w, said, "ยกเลิก"); w.save()          # เวลาแก้ขยับเอง (ไดรฟ์เครือข่าย) เนื้อไฟล์เดิม = ไม่ถาม
+        if said or w.dirty or words(f) != "ORIG MINE":
+            bad.append(f"only the time changed: asked {len(said)}, {words(f)}")
+        for label, want, dirty in (("ยกเลิก", "COLLEAGUE", True), ("บันทึกเป็นไฟล์ใหม่", "COLLEAGUE", False), ("บันทึกทับ", "ORIG MINE NEXT", False)):
+            f = Path(_page_with(b, "share.pdf", "ORIG MINE", "TWO")); w = b.win(); w.load(str(f)); _edit(w, "NEXT"); f.write_bytes(other); new = b.dir / "mine_new.pdf"; pick(new)
+            said.clear(); _answers(w, said, label); w.save()
+            if len(said) != 1 or "[" not in said[0] or words(f) != want or w.dirty != dirty or (label == "บันทึกเป็นไฟล์ใหม่" and words(new) != "ORIG MINE NEXT"):
+                bad.append(f"changed by someone else, {label}: asked {len(said)}, {words(f)}, dirty {w.dirty}")
+        # เขียนไม่สำเร็จแต่ละแบบ
+        before = f.read_bytes(); own = f.with_name(f.name + ".tmp"); own.write_bytes(b"own"); _edit(w, "LATER")
+        def boom(no, win=None):
+            def go(*a, **k):
+                e = PermissionError(no, "x") if no == errno.EACCES else OSError(no, "x")
+                if win:
+                    e.winerror = win
+                raise e
+            return go
+        for what, name, no, win, say in (("drive full", "fsync", errno.ENOSPC, None, "เต็ม"), ("drive gone", "replace", errno.EIO, 64, "ไดรฟ์เครือข่ายหลุด"), ("open elsewhere", "replace", errno.EACCES, 32, "โปรแกรมอื่น"), ("may not write", "replace", errno.EACCES, 5, "ไม่มีสิทธิ์")):
+            said.clear(); setattr(SF.os, name, boom(no, win))
+            try:
+                w.save()
+            finally:
+                SF.os.replace, SF.os.fsync = keep[3], keep[4]
+            if len(said) != 1 or say not in said[0] or f.read_bytes() != before or not w.dirty or list(f.parent.glob("~*.tmp")) or "[บันทึกไม่สำเร็จ]" not in w.state_label.text():
+                bad.append(f"{what}: {said}, file {'same' if f.read_bytes() == before else 'CHANGED'}, dirty {w.dirty}")
+        old = Path(_page_with(b, "export.pdf", "OLD EXPORT")); pick(old); said.clear(); SF.os.fsync = boom(errno.ENOSPC)      # ส่งออกทับไฟล์เดิมแล้วไดรฟ์หลุด: ไฟล์เดิมต้องยังอยู่
+        try:
+            w.extract_pages()
+        finally:
+            SF.os.fsync = keep[4]
+        if words(old) != "OLD EXPORT" or len(said) != 1:
+            bad.append(f"export over a file: {words(old)}, told {len(said)}")
+        w.save()
+        if w.dirty or own.read_bytes() != b"own" or "LATER" not in words(f):
+            bad.append("saving again after the drive is back")
+        w2 = b.win(); w2.load(str(old)); pick(old); said.clear(); _edit(w, "ONTO"); w.save_as()          # ไฟล์นั้นเปิดอยู่อีกหน้าต่าง
+        if words(old) != "OLD EXPORT" or len(said) != 1 or w.path.name != "share.pdf":
+            bad.append("save as onto a file that is open in another window")
+        f.unlink(); w.save()
+        if w.dirty or not f.exists() or "—" not in w.state_label.text():
+            bad.append(f"file moved away by someone: {w.state_label.text()}")
+        _edit(w, "OCR"); f.write_bytes(other); said.clear(); w._save_states([w.cur])                  # บันทึกหลายไฟล์ทีเดียว: ไม่ทับให้เอง
+        if words(f) != "COLLEAGUE" or not w.dirty or len(said) != 1:
+            bad.append("saving several files overwrites someone's work")
+        w.dirty = False
+    finally:
+        QMessageBox.critical, QMessageBox.warning, QFileDialog.getSaveFileName, SF.os.replace, SF.os.fsync = keep
+    return not bad, f"{bad or 'all kept'}"
+
+
+@check("digitally signed file: not called damaged, opening and saving without a change keeps it byte for byte, an edit asks before the signature is lost")
+def _(b):
+    from pathlib import Path
+    from . import safefile as SF
+    from PySide6.QtWidgets import QFileDialog
+    bad, said = [], []; plain = Path(_page_with(b, "plain.pdf", "CONTRACT", "TWO")).read_bytes(); data = _signed(plain); keep = QFileDialog.getSaveFileName
+    if SF.is_signed(plain) or not SF.is_signed(data) or SF.is_signed(pymupdf.open("pdf", data).tobytes(garbage=4)):
+        bad.append("signature recognised wrongly")
+    f = b.dir / "signed.pdf"; f.write_bytes(data); new = b.dir / "copy.pdf"
+    try:
+        QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (str(new), ""))
+        w = b.win(); w.load(str(f)); _answers(w, said, "ยกเลิก")
+        if w.dirty or "[มีลายเซ็นดิจิทัล]" not in w.state_label.text():
+            bad.append(f"opened: dirty {w.dirty}, {w.state_label.text()}")
+        w.save(); w.save_as()
+        if f.read_bytes() != data or new.read_bytes() != data or said:
+            bad.append("saving without a change breaks the signature")
+        w = b.win(); w.load(str(f)); _edit(w, "MINE"); new = b.dir / "copy2.pdf"
+        for label, kept in (("ยกเลิก", True), ("บันทึกเป็นไฟล์ใหม่", True)):
+            said.clear(); _answers(w, said, label); w.save()
+            if len(said) != 1 or (f.read_bytes() == data) != kept:
+                bad.append(f"edited, {label}: asked {len(said)}")
+        if not new.exists() or "ลายเซ็น" not in w.state_label.text():
+            bad.append(f"new file: {w.state_label.text()}")
+        w = b.win(); w.load(str(f)); _edit(w, "MINE"); said.clear(); _answers(w, said, "บันทึกทับ"); w.save(); _edit(w, "MORE"); w.save()
+        if len(said) != 1 or f.read_bytes() == data or w.dirty:
+            bad.append(f"overwrite: asked {len(said)} times")
+    finally:
+        QFileDialog.getSaveFileName = keep
+    return not bad, f"{bad or 'signature kept until the user decides'}"
+
+
+@check("long file: page pictures are drawn only where the user looks, undo does not draw them all again, none stays blank on the screen")
+def _(b):
+    d = pymupdf.open()
+    for n in range(150):
+        d.new_page().insert_text((72, 100), f"PAGE {n}", fontsize=40)
+    w = b.win(d); th, bad = w.thumbs, []; n0, draw = [0], th._draw_icon
+    def count(i):
+        n0[0] += 1; draw(i)
+    th._draw_icon = count; blank = lambda: [i for i in th._seen() if i in th._todo]
+    b.pump(600); seen = th._seen()
+    if not 0 < len(seen) < 40 or blank() or len(th._todo) < 80:
+        bad.append(f"after opening: rows on the screen {len(seen)}, blank {blank()}, not drawn {len(th._todo)}")
+    ink = lambda i: (lambda im: any(im.pixelColor(x, y).lightness() < 128 for x in range(im.width()) for y in range(im.height())))(th.item(i).icon().pixmap(th.item(i).icon().availableSizes()[0]).toImage())
+    w.viewer.goto(140); b.pump(500)
+    if 140 not in th._seen() or blank() or not ink(140):
+        bad.append(f"after a jump: {th._seen()}, blank {blank()}")
+    size = th.visualItemRect(th.item(100)).size(); n0[0] = 0; _edit(w, "X"); w.undo(); th.viewport().repaint()
+    if blank():                                     # ภาพแรกที่ขึ้นจอต้องเป็นภาพจริงแล้ว ไม่ใช่กระดาษเปล่าแวบหนึ่ง
+        bad.append(f"blank paper flashes after undo: {blank()}")
+    b.pump(500)
+    if n0[0] > 60 or blank() or th.count() != 150 or th.visualItemRect(th.item(100)).size() != size:
+        bad.append(f"undo drew {n0[0]} pictures, blank {blank()}")
+    w._snapshot(); w.doc[140].draw_rect((0, 0, 595, 842), fill=(0, 0, 0)); w._changed("t", rebuild=False, pages=[140]); b.pump(60)
+    im = th.item(140).icon().pixmap(th.item(140).icon().availableSizes()[0]).toImage()
+    if im.pixelColor(im.width() // 2, im.height() // 2).lightness() > 60:
+        bad.append("the picture of an edited page is old")
+    w.dirty = False
+    return not bad, f"{bad or 'drawn where needed'}"
+
+
 @check("text box: the frame keeps its full thickness inside the box, on all sides")
 def _(b):
     from . import textbox as TB

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from . import chrome
-from . import compare as C, onscreen
+from . import compare as C, onscreen, safefile
 from .i18n import tr
 from .upright import upright
 from .ocr import OcrJob, _group_lines, _run_tesseract_tsv, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
@@ -657,10 +657,10 @@ class CompareWindow(QMainWindow):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            C.report(*self.docs, *self.names, self.result, self.visible_changes(), tr).save(f, garbage=3, deflate=True)
+            safefile.put(f, C.report(*self.docs, *self.names, self.result, self.visible_changes(), tr).tobytes(garbage=3, deflate=True))
             self.state.setText(tr(f"[บันทึกแล้ว] {Path(f).name}"))
         except Exception as e:
-            self.state.setText(tr(f"[บันทึกไม่สำเร็จ] {e}"))
+            self.state.setText(tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(e)))
         finally:
             QApplication.restoreOverrideCursor()
 

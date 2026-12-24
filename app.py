@@ -47,7 +47,7 @@ from core.objects import (delete_object, effective_dpi, fit_rect, image_objects,
                           place_object, render_object, resample_object)
 from core.image_ui import ImagePanel
 from core import i18n
-from core import onscreen, recent, recovery, start_ui
+from core import onscreen, recent, recovery, safefile, start_ui
 from core.i18n import tr
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
@@ -1836,6 +1836,9 @@ class ThumbList(QListWidget):
         self.setResizeMode(QListWidget.Adjust)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # ภาพย่อพอดีความกว้างเสมอ ไม่มีแถบเลื่อนแนวนอน
         self._doc = None
+        self._todo: set[int] = set()        # แถวที่ยังไม่ได้วาดภาพจริง
+        self._blank: dict = {}
+        self._near_timer = QTimer(self); self._near_timer.timeout.connect(self._near)
         self._resize_timer = QTimer(self); self._resize_timer.setSingleShot(True)
         self._resize_timer.timeout.connect(self._fit_icons)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -2076,33 +2079,79 @@ class ThumbList(QListWidget):
         doc = self._doc
         if doc is None:
             return
-        try:
-            for i in range(min(self.count(), doc.page_count)):
-                self.item(i).setIcon(self._icon_for(doc[self.item(i).data(Qt.UserRole)]))
-        except Exception:
-            pass
+        for i in range(min(self.count(), doc.page_count)):
+            self._wait_icon(i)
         self.rot_bar.hide(); self._hover_row = -1
 
     def load(self, doc):
-        self.clear()
+        self.clear(); self._todo.clear()
         self._doc = doc
         if not doc:
             return
         self.setIconSize(self._target_icon())
         for i in range(doc.page_count):
-            try:
-                icon = self._icon_for(doc[i])
-            except Exception:            # หน้าเสีย: ยังต้องมีช่องของมัน (เลขหน้าอื่นไม่เลื่อน)
-                icon = QIcon()
-            it = QListWidgetItem(icon, tr(f"หน้า {i + 1}"))
+            it = QListWidgetItem(tr(f"หน้า {i + 1}"))
             it.setData(Qt.UserRole, i)
             it.setTextAlignment(Qt.AlignHCenter)
-            self.addItem(it)
+            self.addItem(it); self._wait_icon(i)
+
+    # ---- ภาพย่อวาดเฉพาะหน้าที่เห็น + รอบๆ (วาดครบทุกหน้าทุกครั้ง: เลิกทำ 1 ขั้นในไฟล์สแกน 200 หน้า = รอ 5 วินาที)
+    def _wait_icon(self, i):
+        """ใส่กระดาษเปล่าขนาดเท่าภาพจริงไว้ก่อน (ช่องไม่ขยับเมื่อภาพจริงมา)."""
+        try:
+            d = _dpr(self); r = self._doc[self.item(i).data(Qt.UserRole)].rect; isz = self.iconSize()
+            s = min(isz.width() / r.width, isz.height() / r.height) * d; q = (r * pymupdf.Matrix(s, s)).irect; key = (q.width, q.height, d)
+            if key not in self._blank:
+                if len(self._blank) > 40:
+                    self._blank.clear()
+                pm = QPixmap(max(1, q.width), max(1, q.height)); pm.fill(Qt.white); pm.setDevicePixelRatio(d); self._blank[key] = QIcon(pm)
+            self.item(i).setIcon(self._blank[key]); self._todo.add(i)
+        except Exception:                # หน้าเสีย: ยังต้องมีช่องของมัน (เลขหน้าอื่นไม่เลื่อน)
+            self.item(i).setIcon(QIcon()); self._todo.discard(i)
+
+    def _draw_icon(self, i):
+        self._todo.discard(i)
+        try:
+            self.item(i).setIcon(self._icon_for(self._doc[self.item(i).data(Qt.UserRole)]))
+        except Exception:
+            self.item(i).setIcon(QIcon())
+
+    def _seen(self) -> range:
+        """แถวที่เห็นบนจอตอนนี้."""
+        if not self.count():
+            return range(0)
+        vp = self.viewport().rect(); a, z = 0, self.count() - 1
+        while a < z:                     # แถวแรกที่ขอบล่างพ้นขอบบนของจอ (เรียงจากบนลงล่างเสมอ)
+            m = (a + z) // 2
+            a, z = (a, m) if self.visualItemRect(self.item(m)).bottom() >= vp.top() else (m + 1, z)
+        b = a
+        while b < self.count() and self.visualItemRect(self.item(b)).top() <= vp.bottom():
+            b += 1
+        return range(a, b)
+
+    def _near(self):
+        """ว่างอยู่: วาดหน้ารอบๆ ที่เห็นไว้ล่วงหน้าทีละหน้า เลื่อนต่อจึงไม่ต้องรอ."""
+        r = self._seen(); i = min((k for k in self._todo if r.start - 12 <= k < r.stop + 12), key=lambda k: abs(k - r.start), default=None)
+        if i is None or self._doc is None or not self.isVisible():
+            self._near_timer.stop(); return
+        self._draw_icon(i)
+
+    def viewportEvent(self, e):
+        if e.type() == QEvent.Paint and self._todo and self._doc is not None:
+            t = time.monotonic()
+            for i in self._seen():       # ก่อนระบายจอ: ผู้ใช้ไม่เห็นกระดาษเปล่า. สแกนหนัก: ใช้ไม่เกิน 20 ms ที่เหลือตัวจับเวลาวาดตามทันที เลื่อนจึงไม่กระตุก
+                if i in self._todo and time.monotonic() - t < 0.02:
+                    self._draw_icon(i)
+            if self._todo and not self._near_timer.isActive():
+                self._near_timer.start(15)
+        return super().viewportEvent(e)
 
     def refresh_page(self, doc, i):
         if 0 <= i < self.count():
             self._doc = doc
-            self.item(i).setIcon(self._icon_for(doc[i]))
+            self._wait_icon(i)
+            if i in self._seen():
+                self._draw_icon(i)
 
     def selected_pages(self):
         return sorted(it.data(Qt.UserRole) for it in self.selectedItems())
@@ -2124,6 +2173,8 @@ class DocTab:
         self.rev = 0                    # เพิ่มทุกครั้งที่แก้ (สำรองอัตโนมัติดูว่ามีอะไรใหม่ไหม)
         self.rec_key, self.rec_saved, self.rec_cost, self.rec_time = uuid.uuid4().hex, None, 0.0, 0.0
         self.disk: tuple | None = None  # ลายนิ้วมือไฟล์บนดิสก์ตอนเปิด/บันทึกล่าสุด
+        self.digest: str | None = None  # เนื้อไฟล์นั้น (เวลาแก้บนไดรฟ์เครือข่ายขยับเองได้)
+        self.signed = False             # มีลายเซ็นดิจิทัลที่ยังใช้ได้: บันทึกทับ = ลายเซ็นใช้ไม่ได้
         self.security: dict | None = None
         self.ocr_worker = None          # OCR อัตโนมัติที่กำลังอ่านหน้าของแท็บนี้
         self.auto_ocr_tried: set = set()   # หน้าที่ลอง OCR อัตโนมัติแล้ว (ไม่ทำซ้ำ)
@@ -2340,7 +2391,7 @@ def _reopen_files() -> list[str]:
     f = app_dir() / REOPEN_FILE
     try:
         files = json.loads(f.read_text(encoding="utf-8")); f.unlink()
-        return [x for x in files if isinstance(x, str) and Path(x).exists()]
+        return [x for x in files if isinstance(x, str) and os.path.exists(x)]
     except Exception:
         return []
 
@@ -2627,7 +2678,7 @@ class MainWindow(QMainWindow):
     def open_folder(self, path=None):
         """เปิด File Explorer ที่โฟลเดอร์ของไฟล์ และเลือกไฟล์นั้นไว้ให้."""
         path = Path(path or self.path or "")
-        if not str(path) or not path.exists():
+        if not str(path) or not os.path.exists(path):
             return self.state_label.setText("[เตือน] ไฟล์นี้ยังไม่ได้บันทึก / ไม่พบไฟล์ในเครื่อง")
         if sys.platform == "win32":
             import subprocess
@@ -2673,7 +2724,7 @@ class MainWindow(QMainWindow):
             setattr(t, k, getattr(src, k))
         for k in ("page_ids", "page_keys", "ocr_review", "layer_pref"):
             setattr(t.viewer, k, getattr(src.viewer, k))
-        t.disk, t.rec_key, t.rec_saved = src.disk, src.rec_key, src.rec_saved      # สำเนาสำรองย้ายตามไปด้วย
+        t.disk, t.digest, t.signed, t.rec_key, t.rec_saved = src.disk, src.digest, src.signed, src.rec_key, src.rec_saved      # สำเนาสำรองย้ายตามไปด้วย
         src.rec_key, src.rec_saved = uuid.uuid4().hex, None
         src.doc = None; src.history = []; src.redo = []
         t.viewer.set_doc(t.doc)
@@ -3736,7 +3787,7 @@ class MainWindow(QMainWindow):
             return self.log(TAG_ERR, f"อ่านรูปไม่สำเร็จ: {ex}")
         if mode == "objsave":
             f, _ = QFileDialog.getSaveFileName(self, "บันทึกรูป", str(Path.home() / "image.png"), "รูป PNG (*.png)")
-            if f and self._exported(f, lambda: pix.save(f)):
+            if f and self._exported(f, lambda: safefile.put(f, pix.tobytes("png"))):
                 self.log(TAG_OK, f"บันทึกรูปแล้ว: {f}")
             return
         fmt = QImage.Format_RGBA8888 if pix.alpha else QImage.Format_RGB888
@@ -4284,8 +4335,8 @@ class MainWindow(QMainWindow):
             err = e
         finally:
             QApplication.restoreOverrideCursor()
-        self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {err} (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น)")
-        QMessageBox.critical(self, APP_NAME, tr("บันทึกไม่สำเร็จ (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น):") + f"\n{f}\n\n{err}")
+        self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {err}")
+        QMessageBox.critical(self, APP_NAME, tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(err)) + f"\n\n{f}")
         return False
 
     def _changed(self, msg, rebuild=True, pages=None, st: DocTab | None = None):
@@ -4508,7 +4559,7 @@ class MainWindow(QMainWindow):
             return
         self._new_tab(Path(path).name)
         self.doc, self.path, self.history = res.doc, Path(path), []
-        self.cur.base_msg = f"เปิดไฟล์ {Path(path).name}"; self.cur.disk = recovery.stamp(path)
+        self.cur.base_msg = f"เปิดไฟล์ {Path(path).name}"; self.cur.disk, self.cur.digest, self.cur.signed = res.stamp, res.digest, res.signed
         self._remember(path)
         self.security = None
         if res.doc.is_encrypted or getattr(res, "pdf_password", None):
@@ -4531,6 +4582,10 @@ class MainWindow(QMainWindow):
         else:
             self.log(TAG_OK, f"เปิดได้ปกติ ({self.doc.page_count} หน้า)")
             self.state_label.setText("[ปกติ] เปิดไฟล์แล้ว")
+        if res.signed:
+            self.log(TAG_INFO, "ไฟล์นี้มีลายเซ็นดิจิทัล — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้ (โปรแกรมจะถามก่อนบันทึกทับ)")
+            if not (res.repaired or res.converted):
+                self.state_label.setText("[มีลายเซ็นดิจิทัล] เปิดไฟล์แล้ว — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้")
         scanned = sum(1 for p in self.doc if page_needs_ocr(p))
         if scanned:
             self.log(TAG_INFO, f"มี {scanned} หน้าที่เป็นภาพ — ใช้ 'OCR ภาษาไทย' เพื่อให้ค้นหาได้")
@@ -4622,6 +4677,8 @@ class MainWindow(QMainWindow):
             self.security = self._security_of(doc, pw)
         self.cur.base_msg = f"กู้คืนงานค้าง {o.name}"
         self.cur.disk = recovery.stamp(path) if path else None
+        with contextlib.suppress(OSError):
+            self.cur.signed = bool(path) and safefile.is_signed(path.read_bytes())
         self.viewer.hits = []
         self.dirty = True
         self.viewer.set_doc(self.doc); self.thumbs.load(self.doc)
@@ -4680,7 +4737,7 @@ class MainWindow(QMainWindow):
             out = clean.clean(src, keys)
             left = [k for k in clean.scan(out).count if k in keys]       # ตรวจซ้ำจากไฟล์ที่ล้างแล้วจริง
             kw = dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security) if st.security else {}
-            tmp = f + ".tmp"; out.save(tmp, garbage=1, deflate=True, **kw); os.replace(tmp, f)
+            safefile.put(f, out.tobytes(garbage=1, deflate=True, **kw))
         except Exception as e:
             QApplication.restoreOverrideCursor()
             self.log(TAG_ERR, f"ล้างข้อมูลแฝงไม่สำเร็จ: {e}")
@@ -4702,56 +4759,93 @@ class MainWindow(QMainWindow):
         if self.tabs.count():
             self.close_tab(self.tabs.currentIndex())
 
-    def _write(self, target: str, st: DocTab | None = None):
-        st, tmp = st or self.cur, target + ".tmp"
+    def _write(self, target: str, st: DocTab | None = None) -> str:
+        """เขียนไฟล์ของแท็บ (ครบทั้งไฟล์ หรือไฟล์เดิมไม่เปลี่ยน). คืน digest ของไฟล์ที่เขียน."""
+        st = st or self.cur
         st.viewer.finish_inline()        # พิมพ์ค้างอยู่แล้วกดบันทึก: เก็บข้อความนั้นก่อน
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            if st.security:
-                save_clean(st.doc, tmp, encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security)
-            else:
-                save_clean(st.doc, tmp)
-            os.replace(tmp, target)      # เขียนไฟล์ชั่วคราวก่อน แล้วค่อยแทน — ไฟล์ไม่พังถ้าไฟดับกลางทาง
-        except Exception:
-            with contextlib.suppress(OSError):       # บันทึกไม่ได้: ไม่ทิ้ง .tmp ไว้ข้างไฟล์ของผู้ใช้
-                os.remove(tmp)
-            raise
+            return save_clean(st.doc, target, **(dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security) if st.security else {}))
         finally:
+            QApplication.restoreOverrideCursor()
             st.viewer.renumbered()       # เลขวัตถุเปลี่ยนแล้วแม้บันทึกไม่สำเร็จ
             if st is self.cur:
                 self._refresh_comments()  # แผงคอมเมนต์จำเลขเดิมไว้: กดลบแล้วหาไม่เจอ
+
+    def _save_failed(self, e, hint=""):
+        """บันทึกไม่ได้: บอกเหตุเป็นคำ และบอกว่างานยังอยู่."""
+        self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {e}")
+        self.state_label.setText("[บันทึกไม่สำเร็จ] งานยังอยู่ในโปรแกรม ยังไม่ได้ลงไฟล์")
+        QMessageBox.critical(self, APP_NAME, "\n\n".join(filter(None, [
+            tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(e)), tr("ไฟล์เดิมไม่เปลี่ยน และงานที่แก้ยังอยู่ครบในโปรแกรม"), hint and tr(hint)])))
+
+    def _may_overwrite(self, st: DocTab) -> str:
+        """ก่อนบันทึกทับไฟล์เดิม: '' = ทับได้เลย, 'gone' = ไฟล์เดิมหายไป (สร้างใหม่ได้), 'over' = ผู้ใช้สั่งทับ, 'new' = บันทึกเป็นไฟล์ใหม่, 'no' = ยกเลิก."""
+        state = safefile.changed(st.path, st.disk, st.digest); why = []
+        if state == "changed":
+            when = safefile.stamp(st.path); when = time.strftime("%d/%m/%Y %H:%M", time.localtime(when[0] / 1e9)) if when else "-"
+            why.append(tr("[มีคนแก้ไฟล์นี้] หลังจากที่คุณเปิด มีคนอื่นหรือโปรแกรมอื่นบันทึกไฟล์นี้") + f" ({when})\n" + tr("บันทึกทับ = สิ่งที่เขาแก้จะหายไป"))
+        if st.signed:
+            why.append(tr("[มีลายเซ็นดิจิทัล] บันทึกทับ = ลายเซ็นจะใช้ไม่ได้ ผู้รับจะเห็นว่าเอกสารถูกแก้หลังเซ็น"))
+        if not why:
+            return state
+        m = QMessageBox(QMessageBox.Warning, APP_NAME, f"{st.path.name}\n\n" + "\n\n".join(why))
+        new = m.addButton("บันทึกเป็นไฟล์ใหม่", QMessageBox.AcceptRole); over = m.addButton("บันทึกทับ", QMessageBox.DestructiveRole)
+        no = m.addButton("ยกเลิก", QMessageBox.RejectRole); m.setDefaultButton(new); m.setEscapeButton(no); self._ask(m)
+        return "new" if m.clickedButton() is new else "over" if m.clickedButton() is over else "no"
 
     def save(self):
         if not self.doc:
             return
         if not self.path:
             return self.save_as()
+        st = self.cur; st.viewer.finish_inline()
+        if st.signed and not st.dirty:
+            return self.state_label.setText("[ไม่ได้บันทึก] ยังไม่ได้แก้อะไร จึงไม่เขียนทับ เพื่อให้ลายเซ็นดิจิทัลยังใช้ได้")
+        how = self._may_overwrite(st)
+        if how == "new":
+            return self.save_as()
+        if how == "no":
+            return self.state_label.setText("[ยังไม่ได้บันทึก] ยกเลิกแล้ว — ไฟล์เดิมไม่เปลี่ยน")
         try:
-            self._write(str(self.path))
+            done = self._write(str(self.path)); st.signed = False
         except Exception as e:
-            self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {e} (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น)")
-            QMessageBox.critical(self, APP_NAME, f"บันทึกไม่สำเร็จ:\n{e}\n\nลองใช้ 'บันทึกเป็น…'"); return
-        self._saved(str(self.path))
+            return self._save_failed(e, "ลองใช้ 'บันทึกเป็น…' เก็บไว้ที่อื่นก่อน")
+        self._saved(str(self.path), done, "ไฟล์เดิมถูกย้ายหรือลบไปแล้ว จึงสร้างใหม่ที่เดิม" if how == "gone" else "")
 
     def save_as(self):
         if not self.doc:
             return
+        st = self.cur; st.viewer.finish_inline()
         default = str(self.path.with_name(self.path.stem + "_edit.pdf")) if self.path else ""
         f, _ = QFileDialog.getSaveFileName(self, "บันทึกเป็น", default, "PDF (*.pdf)")
         if not f:
             return
+        key = lambda p: os.path.normcase(os.path.abspath(p))
+        if self.path and key(f) == key(self.path):          # เลือกไฟล์เดิม = บันทึกทับ: ถามเหมือนกัน
+            return self.save()
+        if any(s.path and s is not st and key(s.path) == key(f) for m in _live_windows() for s in m._states()):
+            QMessageBox.warning(self, APP_NAME, "[ยังไม่ได้บันทึก] ไฟล์ชื่อนี้เปิดอยู่ในโปรแกรม — ตั้งชื่อใหม่ หรือปิดไฟล์นั้นก่อน"); return
+        note, same = "", None
         try:
-            self._write(f)
+            if st.signed and not st.dirty:                  # ไม่ได้แก้: คัดลอกไฟล์เดิมทั้งไฟล์ ลายเซ็นจึงยังใช้ได้
+                with contextlib.suppress(OSError):
+                    same = self.path.read_bytes()
+            if same is not None and safefile.digest(same) == st.digest:
+                done = safefile.put(f, same)
+            else:
+                note = "ลายเซ็นดิจิทัลในไฟล์ใหม่ใช้ไม่ได้ เพราะเอกสารถูกแก้" if st.signed else ""
+                done = self._write(f); st.signed = False
         except Exception as e:
-            self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {e}")
-            QMessageBox.critical(self, APP_NAME, f"บันทึกไม่สำเร็จ:\n{e}"); return
+            return self._save_failed(e)
         self.path = Path(f)
-        self._saved(f)
+        self._saved(f, done, note)
 
-    def _saved(self, f):
+    def _saved(self, f, digest=None, note=""):
         self.dirty = False
-        self.cur.disk = recovery.stamp(f); self._remember(f)
-        self.log(TAG_OK, f"บันทึกแล้ว: {f} ({os.path.getsize(f) / 1024:,.0f} KB)")
-        self.state_label.setText(f"[บันทึกแล้ว] {Path(f).name}")
+        st = self.cur; st.disk, st.digest = recovery.stamp(f), digest; self._remember(f)
+        self.log(TAG_OK, f"บันทึกแล้ว: {f} ({(st.disk or (0, 0))[1] / 1024:,.0f} KB)")
+        self.state_label.setText(tr(f"[บันทึกแล้ว] {Path(f).name}") + (f" — {tr(note)}" if note else ""))
         self._update_ui()
 
     def _confirm_discard(self):
@@ -4889,7 +4983,8 @@ class MainWindow(QMainWindow):
 
     def show_props(self):
         m = self.doc.metadata or {}
-        size = f"{self.path.stat().st_size / 1024:,.0f} KB" if self.path and self.path.exists() else "-"
+        on_disk = recovery.stamp(self.path) if self.path else None
+        size = f"{on_disk[1] / 1024:,.0f} KB" if on_disk else "-"
         fonts = sorted({f[3] for p in self.doc for f in p.get_fonts()})
         r = self.doc[0].rect
         QMessageBox.information(self, "คุณสมบัติเอกสาร", "\n".join([
@@ -5005,7 +5100,7 @@ class MainWindow(QMainWindow):
                 insert_pages(out, self.doc, from_page=i, to_page=i)
             if out.page_count != len(pages):
                 raise ValueError(tr(f"ได้ {out.page_count} หน้า แต่ควรได้ {len(pages)} หน้า"))
-            out.save(f, garbage=4, deflate=True)
+            safefile.put(f, out.tobytes(garbage=4, deflate=True))
         if self._exported(f, write):
             self.log(TAG_OK, f"แยกหน้า {self._fmt(pages)} ไปที่ {f}" + (" — ไฟล์ใหม่ไม่มีรหัสผ่าน" if self.security else ""))
 
@@ -6668,22 +6763,26 @@ class MainWindow(QMainWindow):
         d.open()
 
     def _save_states(self, sts):
-        ok, bad = 0, []
+        ok, bad, held = 0, [], []
         for st in sts:
             if st not in self._states() or not st.path:
                 continue
+            if st.signed or safefile.changed(st.path, st.disk, st.digest) == "changed":      # ต้องให้ผู้ใช้ตัดสินใจทีละไฟล์ ไม่ทับให้เอง
+                held.append(st.path.name + " — " + tr("มีลายเซ็นดิจิทัล" if st.signed else "มีคนอื่นแก้ไฟล์นี้")); continue
             try:
-                self._write(str(st.path), st)
+                st.digest = self._write(str(st.path), st)
                 st.dirty = False; st.disk = recovery.stamp(st.path); ok += 1
-                self.log(TAG_OK, f"บันทึกแล้ว: {st.path} ({os.path.getsize(st.path) / 1024:,.0f} KB)")
+                self.log(TAG_OK, f"บันทึกแล้ว: {st.path} ({(st.disk or (0, 0))[1] / 1024:,.0f} KB)")
                 self.tabs.setTabText(self.tabs.indexOf(st.viewer), st.path.name)
             except Exception as e:
                 bad.append(st.path.name)
                 self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {st.path.name}: {e} (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น)")
         self._update_ui()
-        if bad:
-            self.state_label.setText(f"[เตือน] บันทึกได้ {ok} ไฟล์ ไม่สำเร็จ {len(bad)} ไฟล์")
-            QMessageBox.warning(self, APP_NAME, "บันทึกไม่สำเร็จ (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น):\n" + "\n".join(bad))
+        if bad or held:
+            self.state_label.setText(f"[เตือน] บันทึกได้ {ok} ไฟล์ ไม่สำเร็จ {len(bad) + len(held)} ไฟล์")
+            QMessageBox.warning(self, APP_NAME, "\n\n".join(filter(None, [
+                bad and tr("บันทึกไม่สำเร็จ (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น):") + "\n" + "\n".join(bad),
+                held and tr("[ยังไม่ได้บันทึก] ไฟล์เหล่านี้ต้องไปที่แท็บนั้นแล้วกดบันทึกเอง:") + "\n" + "\n".join(held)])))
         else:
             self.state_label.setText(f"[บันทึกแล้ว] {ok} ไฟล์")
 
@@ -6725,7 +6824,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน"); return
         default = str(self.path.with_suffix(".txt")) if self.path else ""
         f, _ = QFileDialog.getSaveFileName(self, "ส่งออกข้อความ", default, "ข้อความ (*.txt)")
-        if f and self._exported(f, lambda: Path(f).write_text(text, encoding="utf-8-sig")):
+        if f and self._exported(f, lambda: safefile.put(f, text.replace("\n", os.linesep).encode("utf-8-sig"))):
             self.log(TAG_OK, f"ส่งออกข้อความแล้ว: {f}")
 
     def export_images(self):

@@ -41,6 +41,27 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.80: บันทึกปลอดภัย (ไดรฟ์เครือข่าย / คนอื่นแก้ไฟล์เดียวกัน / ลายเซ็นดิจิทัล)
+    "ไฟล์นี้มีลายเซ็นดิจิทัล — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้ (โปรแกรมจะถามก่อนบันทึกทับ)": "This file has a digital signature — editing and saving makes the signature invalid (you will be asked before it is overwritten)",
+    "[มีลายเซ็นดิจิทัล] เปิดไฟล์แล้ว — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้": "[Digitally signed] File opened — editing and saving makes the signature invalid",
+    "[มีลายเซ็นดิจิทัล] บันทึกทับ = ลายเซ็นจะใช้ไม่ได้ ผู้รับจะเห็นว่าเอกสารถูกแก้หลังเซ็น": "[Digitally signed] Overwrite = the signature becomes invalid; the receiver will see that the document was changed after signing",
+    "[มีคนแก้ไฟล์นี้] หลังจากที่คุณเปิด มีคนอื่นหรือโปรแกรมอื่นบันทึกไฟล์นี้": "[File changed by someone else] After you opened it, another person or program saved this file",
+    "บันทึกทับ = สิ่งที่เขาแก้จะหายไป": "Overwrite = their changes will be lost",
+    "บันทึกเป็นไฟล์ใหม่": "Save as a new file", "บันทึกทับ": "Overwrite",
+    "[ไม่ได้บันทึก] ยังไม่ได้แก้อะไร จึงไม่เขียนทับ เพื่อให้ลายเซ็นดิจิทัลยังใช้ได้": "[Not saved] Nothing was changed, so the file is left as it is and the digital signature stays valid",
+    "[ยังไม่ได้บันทึก] ยกเลิกแล้ว — ไฟล์เดิมไม่เปลี่ยน": "[Not saved yet] Cancelled — the file on disk is unchanged",
+    "[ยังไม่ได้บันทึก] ไฟล์ชื่อนี้เปิดอยู่ในโปรแกรม — ตั้งชื่อใหม่ หรือปิดไฟล์นั้นก่อน": "[Not saved yet] A file with this name is open in the program — use another name, or close that file first",
+    "[ยังไม่ได้บันทึก] ไฟล์เหล่านี้ต้องไปที่แท็บนั้นแล้วกดบันทึกเอง:": "[Not saved yet] Go to the tab of each of these files and save it yourself:",
+    "มีลายเซ็นดิจิทัล": "digitally signed", "มีคนอื่นแก้ไฟล์นี้": "changed by someone else",
+    "ไฟล์เดิมถูกย้ายหรือลบไปแล้ว จึงสร้างใหม่ที่เดิม": "the file had been moved or deleted, so it was created again in the same place",
+    "ลายเซ็นดิจิทัลในไฟล์ใหม่ใช้ไม่ได้ เพราะเอกสารถูกแก้": "the digital signature is not valid in the new file, because the document was changed",
+    "[บันทึกไม่สำเร็จ]": "[Not saved]", "[บันทึกไม่สำเร็จ] งานยังอยู่ในโปรแกรม ยังไม่ได้ลงไฟล์": "[Not saved] Your work is still in the program, not in the file",
+    "ไฟล์เดิมไม่เปลี่ยน และงานที่แก้ยังอยู่ครบในโปรแกรม": "The file on disk is unchanged, and all your edits are still in the program",
+    "ลองใช้ 'บันทึกเป็น…' เก็บไว้ที่อื่นก่อน": "Try 'Save as…' to keep it somewhere else for now",
+    "ไฟล์นี้เปิดอยู่ในโปรแกรมอื่น หรือมีคนอื่นเปิดใช้อยู่": "This file is open in another program or in use by someone else",
+    "ที่เก็บไฟล์เต็ม หรือใช้เกินโควตา": "The disk is full or your quota is used up",
+    "ติดต่อที่เก็บไฟล์ไม่ได้ — ไดรฟ์เครือข่ายหลุด หรือโฟลเดอร์ถูกย้าย": "The location cannot be reached — the network drive is disconnected or the folder was moved",
+    "ไม่มีสิทธิ์เขียนที่นี่ ไฟล์เป็นแบบอ่านอย่างเดียว หรือเปิดอยู่ในโปรแกรมอื่น": "You may not write here, the file is read-only, or it is open in another program",
     # v0.6.46: เครื่องมือชี้อัจฉริยะ
     "ชี้ (เครื่องมือหลัก) — ชี้ที่ตัวอักษร = เคอร์เซอร์ I ลากคลุมเพื่อเลือกข้อความ • ลากจากที่ว่าง = เลือกพื้นที่ (Ctrl+ลาก = เลือกพื้นที่ทับข้อความ) • ดับเบิลคลิก = เลือกคำ • คลิกคอมเมนต์/กล่องข้อความ = เลือก/ลากย้าย, Delete = ลบ":
         "Pointer (main tool) — over text = I-beam, drag to select text • drag from an empty spot = select area "

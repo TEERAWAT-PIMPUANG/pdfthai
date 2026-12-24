@@ -14,6 +14,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from .safefile import stamp
+
 
 def root() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or str(Path.home() / ".config")
@@ -114,15 +116,6 @@ class Orphan:
         d = self.pdf.parent
         if not any(d.glob("*.pdf")):
             shutil.rmtree(d, ignore_errors=True)
-
-
-def stamp(path) -> tuple | None:
-    """ลายนิ้วมือของไฟล์บนดิสก์ (เวลาแก้, ขนาด) — ใช้ดูว่าไฟล์เดิมถูกโปรแกรมอื่นเปลี่ยนไหม."""
-    try:
-        s = os.stat(path)
-        return s.st_mtime_ns, s.st_size
-    except OSError:
-        return None
 
 
 def orphans() -> list[Orphan]:
