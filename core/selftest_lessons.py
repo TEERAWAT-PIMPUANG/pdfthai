@@ -289,6 +289,31 @@ def _(b):
     return not r.changes and bool(x.changes), f"{z[0].get_text().strip()!r}: {[C.describe(c) for c in r.changes]}, really different: {len(x.changes)}"
 
 
+@check("compare window: the page after a page with marks is not painted over, also where one file has no such page")
+def _(b):
+    def doc(gross, pages, extra=""):
+        d = pymupdf.open()
+        for n in range(pages):
+            p = d.new_page(); p.insert_text((72, 100), f"GROSS {gross} page{n}", fontsize=12); p.insert_text((72, 700), f"PORT BKK{extra}", fontsize=12)
+        return d
+    bad, seen = [], 0
+    for new_side in (1, 0):                         # ข้อความเพิ่มอยู่ฝั่งไหน ป้ายสีทึบอยู่ฝั่งนั้น
+        files = [doc("12500", 3), doc("12560", 2, " EXTRA")]
+        w = b.win(files[1 - new_side]); w.load(b.file(files[new_side], f"new{new_side}.pdf")); c = w.compare_files(); b.until(lambda: c.result is not None); c.resize(1200, 760); b.pump(120)
+        for k in range(1, len(c.panes[0].rows)):
+            c.panes[0].verticalScrollBar().setValue(int(c.panes[0].tops[k]) - 250); b.pump(60)      # เห็นท้ายหน้าก่อนที่มีป้าย กับหัวหน้านี้พร้อมกัน
+            for p in c.panes:
+                im = p.viewport().grab().toImage(); dpr = im.devicePixelRatio(); q = p.page_rect(k)
+                x, y = (q.x() + q.width() * 0.8, q.y() + 30) if q else (p.viewport().width() * 0.8, p.tops[k] - p.verticalScrollBar().value() + 60)
+                if y >= p.viewport().height():
+                    bad.append(f"page {k + 1} not on the screen"); continue
+                got = im.pixelColor(int(x * dpr), int(y * dpr)).name(); seen += 1
+                if got != ("#ffffff" if q else b.main.chrome.P["stage"].lower()):
+                    bad.append(f"side {p.side} page {k + 1}{'' if q else ' (missing)'}: {got}")
+        w.close(); b.pump(30)
+    return not bad and seen == 8, f"{seen} places looked at, wrong: {bad or 'none'}"
+
+
 @check("text box: the frame keeps its full thickness inside the box, on all sides")
 def _(b):
     from . import textbox as TB

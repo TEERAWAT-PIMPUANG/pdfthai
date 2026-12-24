@@ -159,6 +159,7 @@ class Pane(QAbstractScrollArea):
     def _marks(self, p, pno, r):
         f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); fm = QFontMetricsF(f); used = []
         z = self.zoom
+        p.save()                      # สีพื้นของป้ายห้ามค้างไปถึงกรอบของหน้าถัดไป (เคยเทสีทับทั้งหน้า)
         p.setRenderHint(QPainter.Antialiasing)
         words = (self.result.ink_b if self.side else self.result.ink_a) if self.result else []
         ink = [(r.x() + q.x0 * z, r.y() + q.y0 * z, r.x() + q.x1 * z, r.y() + q.y1 * z) for q in (words[pno] if pno < len(words) else [])]
@@ -198,7 +199,7 @@ class Pane(QAbstractScrollArea):
             else:
                 p.setPen(QPen(col, 1)); p.setBrush(QColor("#ffffff")); p.drawRoundedRect(b, 3, 3)
             p.drawText(b, Qt.AlignCenter, text); self.hot.append((b, c))
-        p.setRenderHint(QPainter.Antialiasing, False); p.setFont(self.font())
+        p.restore()
 
     # ---- เมาส์
     def _moved(self):
