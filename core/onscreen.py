@@ -4,12 +4,15 @@
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 WIDTH, HEIGHT = 1400, 900     # ขนาดที่ใช้สบายเมื่อจอพอ
 GRIP = 120                    # เห็นแถบชื่อกว้างเท่านี้ขึ้นไป = ลากได้
+WATCH = True                  # เทสต์อื่นปิดไว้: จอจำลองเล็กกว่าหน้าต่างที่ทดสอบ
 EDGE = 24                     # Windows นับขอบโปร่งใสรอบหน้าต่างด้วย (หน้าต่างที่ชิดครึ่งจอจึงใหญ่กว่าจอเล็กน้อย)
 BIG = Qt.WindowMinimized | Qt.WindowMaximized | Qt.WindowFullScreen
 
@@ -45,8 +48,10 @@ def placed(frame: QRect, inner: QRect, screens: list, home: QRect) -> QRect | No
     """เนื้อในตำแหน่งใหม่เมื่อแถบชื่อใช้ไม่ได้ (None = ใช้ได้อยู่แล้ว ไม่ขยับ). screens = พื้นที่ใช้งานของทุกจอ, home = จอของหน้าต่างนี้."""
     bar = QRect(frame.x(), frame.y(), frame.width(), max(inner.y() - frame.y(), 1))
     seen = [av.intersected(bar) for av in screens]
-    ok = any(s.height() >= bar.height() - 8 and s.height() > 0 and s.width() >= min(GRIP, bar.width()) for s in seen)
-    if ok and frame.width() <= max(av.width() for av in screens) + EDGE and frame.height() <= max(av.height() for av in screens) + EDGE:
+    seen = [s for s in seen if s.height() >= max(bar.height() - 8, 1)]
+    wide = sum(av.width() for av in screens if av.top() <= bar.bottom() and bar.top() <= av.bottom())      # กางข้ามหลายจอได้ ไม่ใช่ล้นจอ
+    tall = sum(av.height() for av in screens if av.left() <= frame.right() and frame.left() <= av.right())
+    if sum(s.width() for s in seen) >= min(GRIP, bar.width()) and frame.width() <= wide + EDGE and frame.height() <= tall + EDGE:
         return None
     left, top = inner.x() - frame.x(), inner.y() - frame.y()
     right, bottom = frame.right() - inner.right(), frame.bottom() - inner.bottom()
@@ -58,29 +63,41 @@ def placed(frame: QRect, inner: QRect, screens: list, home: QRect) -> QRect | No
 
 def keep_title(w) -> None:
     scr = w.screen()
-    if not w.isVisible() or w.windowState() & BIG or scr is None:
+    if not WATCH or not w.isVisible() or w.windowState() & BIG or scr is None:
         return
-    to = placed(w.frameGeometry(), w.geometry(), [s.availableGeometry() for s in QGuiApplication.screens()], scr.availableGeometry())
-    if to is not None:
-        w.setGeometry(to)
+    av, was = scr.availableGeometry(), w.geometry()
+    to = placed(w.frameGeometry(), was, [s.availableGeometry() for s in QGuiApplication.screens()], av)
+    if to is None or to == was:
+        return
+    w.setGeometry(to)
+    if was.width() >= av.width() - EDGE and was.height() >= av.height() - EDGE:      # กางเท่าจออยู่ = ผู้ใช้ใช้แบบเต็มจอ: เต็มจอจริงที่มีแถบชื่อ
+        w.showMaximized()
+
+
+def _held() -> bool:
+    """กดปุ่มเมาส์ค้างอยู่ (กำลังลากหรือยืดหน้าต่าง — Qt ไม่เห็นปุ่มที่กดบนแถบชื่อ ต้องถาม Windows)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return any(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000 for k in (1, 2))
 
 
 class _Guard(QObject):
-    """ตรวจหลังเปิด/ออกจากเต็มจอ/ออกจากพับ. ไม่ตรวจระหว่างลาก: Windows ดูแลเองและไม่แย่งเมาส์จากผู้ใช้."""
+    """ตรวจทุกครั้งที่หน้าต่างเปิด ขยับ เปลี่ยนขนาด หรือออกจากเต็มจอ/พับ ไม่ว่าใครเป็นคนสั่ง (Windows, จอดับ, ถอดจอ). ลากอยู่ = รอปล่อยเมาส์ก่อน."""
 
     def __init__(self, w):
         super().__init__(w)
-        self.timer = QTimer(self, singleShot=True, interval=60)
+        self.timer = QTimer(self, singleShot=True, interval=120)
         self.timer.timeout.connect(self._check)
         w.installEventFilter(self)
 
     def eventFilter(self, _w, e):
-        if e.type() in (QEvent.Show, QEvent.WindowStateChange):
+        if e.type() in (QEvent.Show, QEvent.WindowStateChange, QEvent.Move, QEvent.Resize):
             self.timer.start()
         return False
 
     def _check(self):
-        keep_title(self.parent())
+        self.timer.start() if _held() else keep_title(self.parent())
 
 
 _SCREENS: list = []

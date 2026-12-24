@@ -70,6 +70,10 @@ for big in (True, False):
     see(f"{4 if big else 5} minimized from {'full screen' if big else 'normal'} then file opened", w, big)
 w.showMaximized(); pump(300); nw = w.detach_tab(1); see("6 tab moved out", nw)
 c = w.compare_files(); see("7 compare", c); c.showNormal(); see("8 compare restored", c, False); c.close()
-nw.move(80, -400); nw.hide(); nw.show(); see("9 placed above the screen", nw, False)
+nw.showNormal(); nw.move(80, -400); see("9 moved above the screen", nw, False)
+# ภาพจากผู้ใช้ (v0.6.76): หน้าต่างแบบปกติที่เนื้อในเท่าพื้นที่จอพอดี แถบชื่ออยู่เหนือขอบจอทั้งแถบ
+w.showNormal(); pump(300); w.setGeometry(w.screen().availableGeometry()); see("10 inside exactly as big as the screen", w)
+w.showNormal(); pump(300); user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+user.SetWindowPos(int(w.winId()), None, 100, -300, 700, 500, 0x14); see("11 put above the screen by another program", w, False)
 print("window buttons:", "FAIL " + ", ".join(bad) if bad else "PASS")
 sys.stdout.flush(); os._exit(1 if bad else 0)

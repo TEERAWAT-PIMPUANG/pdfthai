@@ -828,7 +828,15 @@ def _(b):
 def _(b):
     from PySide6.QtCore import QRect
     from . import onscreen as N
-    bad, out = [], []
+    bad, out = [], []; N.WATCH = True
+    try:
+        _title_bar(b, N, QRect, bad, out)
+    finally:
+        N.WATCH = False
+    return not bad, "; ".join(bad or out)
+
+
+def _title_bar(b, N, QRect, bad, out):
     top = lambda w: w.windowState() & N.BIG or w.frameGeometry().top() >= w.screen().availableGeometry().top()
     small = lambda w: w.frameGeometry().height() <= w.screen().availableGeometry().height()
     def see(what, w, big=None):
@@ -849,7 +857,8 @@ def _(b):
             bad.append("still minimized")
     w.showMaximized(); b.pump(60); c = w.compare_files(); see("compare", c, True); c.showNormal(); see("compare restored", c, False); c.close()
     nw = w.detach_tab(1); b.wins.append(nw); see("tab moved out of a full-screen window", nw, False)
-    nw.move(60, -500); nw.hide(); nw.show(); see("placed above the screen", nw, False)
+    nw.move(60, -500); see("moved above the screen", nw, False)
+    av = nw.screen().availableGeometry(); nw.setGeometry(av.adjusted(0, -20, 0, -20)); see("inside as big as the screen, title above it", nw, True)
     # ทุกขนาดจอ: ขนาดปกติต้องเหลือที่ให้แถบชื่อ, แถบชื่อที่หลุดถูกดึงกลับ, หน้าต่างที่ใช้ได้อยู่แล้วไม่ถูกขยับ
     for aw, ah in ((1920, 1040), (1536, 816), (1280, 680), (1097, 575), (1024, 728), (3840, 2080)):
         av = QRect(0, 0, aw, ah); frame = lambda r: r.adjusted(-8, -39, 8, 8)
@@ -862,9 +871,9 @@ def _(b):
                 bad.append(f"not brought back on {aw}x{ah}: {r.getRect()} -> {n and n.getRect()}")
         half = QRect(1, 39, aw // 2 - 2, ah - 39)       # หน้าต่างที่ชิดครึ่งจอ (Win+ลูกศร)
         two = [av, QRect(-aw, -300, aw, ah)]            # จอที่สองอยู่ซ้ายและสูงกว่า
-        if N.placed(frame(half), half, [av], av) is not None or N.placed(frame(QRect(-900, -200, 600, 400)), QRect(-900, -200, 600, 400), two, av) is not None:
+        both = QRect(-aw + 200, 80, aw + 300, 400)      # กางข้าม 2 จอเอง
+        if N.placed(frame(half), half, [av], av) is not None or N.placed(frame(both), both, two, av) is not None or N.placed(frame(QRect(-900, -200, 600, 400)), QRect(-900, -200, 600, 400), two, av) is not None:
             bad.append(f"a window that was fine is moved on {aw}x{ah}")
-    return not bad, "; ".join(bad or out)
 
 
 @check("pages and thumbnails are drawn at the real screen scale")
@@ -2326,7 +2335,8 @@ def run_all() -> list[tuple[str, bool, str]]:
         return [("window checks", True, "skipped (not run from app.py)")]
     import traceback
     from PySide6.QtWidgets import QApplication
-    from . import chrome
+    from . import chrome, onscreen
+    onscreen.WATCH = False
     qa = QApplication.instance() or QApplication([])
     qa.setStyle("Fusion"); chrome.apply_palette(qa)
     out, keep, keep_local = [], os.environ.get("APPDATA"), os.environ.pop("LOCALAPPDATA", None)      # งานค้างของผู้ใช้จริงต้องไม่ถูกแตะ

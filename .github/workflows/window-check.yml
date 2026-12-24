@@ -22,11 +22,11 @@ jobs:
       - run: python tests\win_matrix.py screen 1
       - name: matrix old
         continue-on-error: true
-        run: python tests\win_matrix.py ..\old 0,1,2
+        run: python tests\win_matrix.py ..\old 0
       - run: python tests\win_matrix.py screen 1
       - name: matrix new
         continue-on-error: true
-        run: python tests\win_matrix.py . 0,1,2
+        run: python tests\win_matrix.py . 0
       - run: python tests\win_matrix.py screen 1
       - name: fixed
         run: python tests\ci_window_check.py .

@@ -58,6 +58,14 @@ see("minimize + start x3", w); cmd(w, MAX); w.raise_(); w.activateWindow(); see(
 w.hide(); w.show(); see("hide/show", w); w.showFullScreen(); see("full screen (no title is right)", w); w.showNormal(); see("back", w)
 c = w.compare_files(); see("compare", c); cmd(c, RES); see("compare restore", c); cmd(c, MAX); see("compare maximize", c); c.close()
 nw = w.detach_tab(1); see("tab moved out", nw); cmd(nw, MAX); see("  maximize", nw); cmd(nw, RES); see("  restore", nw)
+w.showNormal(); pump(300); w.setGeometry(w.screen().availableGeometry()); pump(20); see("setGeometry(work area) - the picture", w); r = W.RECT(); u.GetClientRect(int(w.winId()), ctypes.byref(r)); print("ok     client size", r.right, r.bottom)
+for full in (True, False):                              # จอหายแล้วกลับมา (จอดับ/ถอดสาย)
+    w.showMaximized() if full else w.showNormal(); pump(300)
+    ps = lambda c: subprocess.Popen(["powershell", "-NoProfile", "-Command", c], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for c in ("Get-PnpDevice -Class Display -PresentOnly | Disable-PnpDevice -Confirm:$false", "Get-PnpDevice -Class Display | Enable-PnpDevice -Confirm:$false"):
+        p = ps(c)
+        while p.poll() is None: qa.processEvents()
+        pump(1500); see(f"display {c.split('| ')[1][:7]} while {'full' if full else 'normal'}, {[s.geometry().getRect() for s in qa.screens()]}", w)
 if len(sys.argv) > 2:                                   # เปลี่ยนสเกล/ความละเอียดระหว่างเปิดอยู่
     for rel in sys.argv[2].split(","):
         for full in (True, False):
