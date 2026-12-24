@@ -39,6 +39,8 @@ class Pane(QAbstractScrollArea):
         super().__init__()
         self.side, self.doc, self.rows, self.result, self.sel, self.zoom = side, None, [], None, None, 1.0
         self.shown: list = []
+        self.numbers: dict = {}
+        self.laid, self.laid_for = {}, ()       # ตำแหน่งป้ายต่อหน้า + ค่าที่ใช้ตอนคำนวณ
         self.cache: OrderedDict = OrderedDict()
         self.hot: list = []           # [(QRectF บนจอ, Change)]
         self.quiet = False
@@ -52,7 +54,7 @@ class Pane(QAbstractScrollArea):
     # ---- ข้อมูล
     def set_doc(self, doc):
         self.doc, self.result, self.shown, self.sel = doc, None, [], None
-        self.cache.clear()
+        self.cache.clear(); self.laid, self.laid_for = {}, ()
         self.sizes = [doc[i].rect for i in range(doc.page_count)] if doc else []
 
     def set_rows(self, rows):
@@ -156,49 +158,68 @@ class Pane(QAbstractScrollArea):
             self._marks(p, pno, r)
         p.end()
 
-    def _marks(self, p, pno, r):
-        f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); fm = QFontMetricsF(f); used = []
-        z = self.zoom
-        p.save()                      # สีพื้นของป้ายห้ามค้างไปถึงกรอบของหน้าถัดไป (เคยเทสีทับทั้งหน้า)
-        p.setRenderHint(QPainter.Antialiasing)
+    def _layout(self, pno, r) -> list:
+        """[(จุดต่าง, กรอบ, ปลายลูกศร|None, ข้อความป้าย, กรอบป้าย)] นับจากมุมหน้า. จำไว้จนกว่าจะซูม เลือก หรือกรองใหม่: เลื่อนจอไม่ต้องหาที่ว่างซ้ำ."""
+        f = QFont(self.font()); f.setPixelSize(11); f.setBold(True)
+        now = (self.shown, self.numbers, self.result, self.sel, self.zoom, f.key(), tr("ไม่มีตรงนี้"))
+        if len(self.laid_for) != len(now) or any(a is not b and (k < 4 or a != b) for k, (a, b) in enumerate(zip(self.laid_for, now))):
+            self.laid, self.laid_for = {}, now
+        if pno in self.laid:
+            return self.laid[pno]
+        fm = QFontMetricsF(f); z = self.zoom; used, out, todo = [], [], []
         words = (self.result.ink_b if self.side else self.result.ink_a) if self.result else []
-        ink = [(r.x() + q.x0 * z, r.y() + q.y0 * z, r.x() + q.x1 * z, r.y() + q.y1 * z) for q in (words[pno] if pno < len(words) else [])]
+        ink = [(q.x0 * z, q.y0 * z, q.x1 * z, q.y1 * z) for q in (words[pno] if pno < len(words) else [])]
+        page = (0, 0, r.width(), r.height()); marks = []      # กรอบและลูกศรของทุกจุดในหน้านี้: ป้ายที่ต้องขยับเลี่ยงไม่ไปบัง
         for c in self.shown:
-            col, dash = STYLE[c.kind]; col = QColor(col); on = c is self.sel
-            mine = [q for n, q in (c.b if self.side else c.a) if n == pno]
-            n = self.numbers.get(id(c), 0)
-            if mine:
-                whole = c.kind.startswith("page")
-                boxes = [QRectF(r.x() + q.x0 * z, r.y() + q.y0 * z, q.width * z, q.height * z).adjusted(-2, -2, 2, 2) for q in mine]
-                for b in boxes:
-                    if on and not whole:
-                        p.fillRect(b, QColor(255, 232, 40, 95))
-                    p.setPen(QPen(col, 3 if on else 1.6, dash)); p.setBrush(Qt.NoBrush); p.drawRect(b)
-                    self.hot.append((b, c))
+            own, at = (c.b, c.at_b) if self.side else (c.a, c.at_a)
+            mine = [q for n, q in own if n == pno]
+            tip = None if mine or not at or at[0] != pno else QPointF(at[1].x * z, at[1].y * z)      # ฝั่งนี้ไม่มี: ลูกศรชี้จุดที่ควรอยู่
+            if not mine and tip is None:
+                continue
+            todo.append((c, [QRectF(q.x0 * z, q.y0 * z, q.width * z, q.height * z).adjusted(-2, -2, 2, 2) for q in mine], tip))
+            if tip:
+                marks.append((tip.x() - 5, tip.y(), tip.x() + 5, tip.y() + 8))
+            elif not c.kind.startswith("page"):
+                marks += [(q.x0 * z, q.y0 * z, q.x1 * z, q.y1 * z) for q in mine]
+        for c, boxes, tip in todo:
+            n = self.numbers.get(id(c), 0); whole = bool(boxes) and c.kind.startswith("page")
+            if boxes:
                 x, y = boxes[0].x(), boxes[0].y() + (18 if whole else 0); text = f"{n} {tr(c.label)}"
+                box = (boxes[0].left(), boxes[0].top(), boxes[0].right(), boxes[0].bottom())
             else:
-                at = c.at_b if self.side else c.at_a
-                if not at or at[0] != pno:
-                    continue
-                x, y = r.x() + at[1].x * z, r.y() + at[1].y * z      # ฝั่งนี้ไม่มี: ลูกศรชี้จุดที่ควรอยู่
-                p.setPen(Qt.NoPen); p.setBrush(col); p.drawPolygon(QPolygonF([QPointF(x, y), QPointF(x - 5, y + 8), QPointF(x + 5, y + 8)]))
-                text = f"{n} {tr('ไม่มีตรงนี้')}" if on else str(n); y += 24
-            p.setFont(f)
-            b = QRectF(x - 1, max(y - 16, r.y() + 1), fm.horizontalAdvance(text) + 8, 15)
-            if not (mine and whole):              # หาที่ว่างข้างกรอบ: ป้ายต้องไม่บังตัวหนังสือ (ไม่พอ = เหลือแต่หมายเลข)
-                box = (boxes[0].left(), boxes[0].top(), boxes[0].right(), boxes[0].bottom()) if mine else (x - 5, y - 26, x + 5, y - 16)
+                x, y = tip.x(), tip.y() + 24; text = f"{n} {tr('ไม่มีตรงนี้')}" if c is self.sel else str(n); box = (x - 5, y - 26, x + 5, y - 16)
+            b = QRectF(x - 1, max(y - 16, 1), fm.horizontalAdvance(text) + 8, 15)
+            if not whole:                         # หาที่ว่างข้างกรอบ: ป้ายต้องไม่บังตัวหนังสือ (ไม่พอ = เหลือแต่หมายเลข)
                 for t in (text, str(n)):
-                    at = C.tag_spot(box, fm.horizontalAdvance(t) + 8, 15, ink, used, (r.left(), r.top(), r.right(), r.bottom()))
+                    at = C.tag_spot(box, fm.horizontalAdvance(t) + 8, 15, ink, used, page)
                     if at:
                         text = t; b = QRectF(*at, fm.horizontalAdvance(t) + 8, 15); break
-                else:
+                else:                             # ไม่มีที่ว่าง: เหลือเลข วางเรียงข้างป้ายอื่น ไม่ทับกัน
                     text = str(n); b.setWidth(fm.horizontalAdvance(text) + 8)
-            used.append((b.left(), b.top(), b.right(), b.bottom()))
-            if mine:
-                p.setPen(Qt.NoPen); p.setBrush(col); p.drawRoundedRect(b, 3, 3); p.setPen(QColor("#ffffff"))
-            else:
-                p.setPen(QPen(col, 1)); p.setBrush(QColor("#ffffff")); p.drawRoundedRect(b, 3, 3)
-            p.drawText(b, Qt.AlignCenter, text); self.hot.append((b, c))
+                    b.moveTo(*C.tag_beside((b.x(), b.y()), b.width(), 15, ink, marks, used, page))
+            used.append((b.left(), b.top(), b.right(), b.bottom())); out.append((c, boxes, tip, text, b))
+        self.laid[pno] = out
+        return out
+
+    def _marks(self, p, pno, r):
+        laid = self._layout(pno, r); o = r.topLeft()
+        p.save()                      # สีพื้นของป้ายห้ามค้างไปถึงกรอบของหน้าถัดไป (เคยเทสีทับทั้งหน้า)
+        p.setRenderHint(QPainter.Antialiasing); p.translate(o)
+        for c, boxes, tip, _text, _b in laid:
+            col, dash = STYLE[c.kind]; col = QColor(col); on = c is self.sel
+            for b in boxes:
+                if on and not c.kind.startswith("page"):
+                    p.fillRect(b, QColor(255, 232, 40, 95))
+                p.setPen(QPen(col, 3 if on else 1.6, dash)); p.setBrush(Qt.NoBrush); p.drawRect(b)
+                self.hot.append((b.translated(o), c))
+            if tip:
+                p.setPen(Qt.NoPen); p.setBrush(col); p.drawPolygon(QPolygonF([tip, tip + QPointF(-5, 8), tip + QPointF(5, 8)]))
+        f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+        for c, boxes, _tip, text, b in laid:      # ป้ายวาดหลังสุด: เส้นกรอบของจุดอื่นไม่พาดทับเลข
+            col = QColor(STYLE[c.kind][0])
+            p.setPen(Qt.NoPen if boxes else QPen(col, 1)); p.setBrush(col if boxes else QColor("#ffffff")); p.drawRoundedRect(b, 3, 3)
+            p.setPen(QColor("#ffffff") if boxes else QPen(col, 1)); p.drawText(b, Qt.AlignCenter, text)
+            self.hot.append((b.translated(o), c))
         p.restore()
 
     # ---- เมาส์

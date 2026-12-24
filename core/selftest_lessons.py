@@ -314,6 +314,47 @@ def _(b):
     return not bad and seen == 8, f"{seen} places looked at, wrong: {bad or 'none'}"
 
 
+@check("compare files: number labels never cover each other or leave the page, on the screen and in the report")
+def _(b):
+    from . import compare as C, compare_ui as U
+    d = pymupdf.open(); p = d.new_page()
+    for k in range(66):                             # หน้าแน่น: ไม่มีที่ว่างข้างจุดต่าง
+        p.insert_text((40, 60 + 11 * k), f"ITEM {k:02d} CODE 1234.56.78 USD 715.00 VALUE 31,528.65 RATE 0.00 BASE 2,207.01 ORIGIN CER ABC45 NO {k:02d} OK", fontsize=8)
+    ink = [pymupdf.Rect(w[:4]) for w in p.get_text("words")]; at = lambda q: (0, pymupdf.Point(q.x1 + 1, q.y1)); X, cs = C.Change, []
+    cs += [X("add", b=[(0, ink[175 + 2 * n])], new="N", at_a=at(ink[175])) for n in range(5)]          # เพิ่ม 5 อย่างที่จุดเดียวกัน
+    cs += [X("del", a=[(0, ink[235 + n])], old="O", at_b=at(ink[235])) for n in range(3)]
+    cs += [X("gfx", b=[(0, ink[-1 - n])], at_a=(0, pymupdf.Point(593, 838))) for n in range(4)]        # มุมล่างขวาของกระดาษ
+    cs += [X("edit", a=[(0, ink[300 + n])], b=[(0, ink[300 + n])], old="O", new="N") for n in range(12)]
+    r = C.Result(cs, [(0, 0)], ink_a=[ink], ink_b=[ink]); panes = [U.Pane(0), U.Pane(1)]; bad = []
+    panes[0].other, panes[1].other = panes[1], panes[0]
+    over = lambda t: [(i, j) for i, q in enumerate(t) for j in range(i) if q[0] + .5 < t[j][2] and t[j][0] + .5 < q[2] and q[1] + .5 < t[j][3] and t[j][1] + .5 < q[3]]
+    for p in panes:
+        p.set_doc(d); p.result, p.numbers, p.shown = r, {id(c): n for n, c in enumerate(cs, 1)}, list(cs)
+    for p in panes:
+        p.set_rows(r.pages); p.resize(700, 900); p.show()
+    try:
+        for z in (0.5, 1.17, 2.0):
+            for p in panes:
+                p.zoom = z; p.relayout(); b.pump(20); p.viewport().grab(); pg = p.page_rect(0); t = [(q.left(), q.top(), q.right(), q.bottom()) for *_x, q in p.laid[0]]
+                if len(t) != len(cs) or over(t) or any(q[0] < -1 or q[1] < -1 or q[2] > pg.width() + 1 or q[3] > pg.height() + 1 for q in t):
+                    bad.append(f"zoom {z} side {p.side}: {len(t)} labels, {len(over(t))} on top of each other")
+        p = panes[0]; text = lambda: (p.viewport().grab(), [x[3] for x in p.laid[0]])[1]
+        # จุดที่เลือก/กรอง ป้ายต้องเปลี่ยนตาม ไม่ใช่ของที่จำไว้
+        p.shown = cs[:2]; two = len(text()); p.numbers = {id(c): n for n, c in enumerate(cs, 71)}; new = [t.split()[0] for t in text()]
+        if two != 2 or new != ["71", "72"]:
+            bad.append(f"labels stay old after a filter: {two} {new}")
+        p.result = C.Result(cs, [(0, 0)], ink_a=[[]], ink_b=[[]]); p.sel = cs[0]; on = text()[0]; p.sel = None; off = text()[0]
+        if on.split()[0] != "71" or len(on.split()) < 2 or off != "71":
+            bad.append(f"label of the selected difference: {on!r}, not selected {off!r}")
+    finally:
+        for p in panes:
+            p.set_doc(None); p.close(); p.deleteLater()
+    pg = C.report(d, d, "a.pdf", "b.pdf", r)[-1]; t = [tuple(x["rect"]) for x in pg.get_drawings() if x.get("fill") and abs(x["rect"].height - 8) < 0.6]
+    if len(t) < len(cs) or over(t):
+        bad.append(f"report: {len(t)} labels, {len(over(t))} on top of each other")
+    return not bad, f"{len(cs)} differences: {bad or 'all labels readable'}"
+
+
 @check("text box: the frame keeps its full thickness inside the box, on all sides")
 def _(b):
     from . import textbox as TB

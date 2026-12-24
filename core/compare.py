@@ -668,6 +668,35 @@ def tag_spot(box, w: float, h: float, words: list, used: list, page) -> tuple[fl
     return None
 
 
+def tag_beside(spot, w: float, h: float, words: list, marks: list, used: list, page) -> tuple[float, float]:
+    """ไม่มีที่ว่างข้างกรอบ (tag_spot = None): ที่ใกล้ spot ที่สุดที่ไม่ทับป้ายอื่นและไม่หลุดหน้า จึงเรียงข้างกัน.
+    เลี่ยงจุดต่างอื่น (marks) และตัวหนังสือ (words) ถ้าไม่ต้องไปไกล. แถวนั้นแน่นจนไม่มีที่ = คืน spot (ในหน้า)."""
+    x0, y0 = max(page[0], min(spot[0], page[2] - w)), max(page[1], min(spot[1], page[3] - h))
+    reach = 8 * (h + 1)                         # ไกลกว่านี้ดูไม่ออกแล้วว่าเป็นป้ายของจุดไหน
+    words, marks, used = ([r for r in rs if r[1] < y0 + h + reach and y0 - reach < r[3]] for rs in (words, marks, used))
+    hit = lambda x, rs: next((r for r in rs if x < r[2] and r[0] < x + w), None)
+    best = None
+    for k in range(9):
+        far = k * (h + 1)
+        if best and far >= best[0]:
+            break
+        for y in {y0 + far, y0 - far}:
+            if y < page[1] or y + h > page[3]:
+                continue
+            tags, spots, text = ([r for r in rs if y < r[3] and r[1] < y + h] for rs in (used, marks, words))
+            for wall in (tags, tags + spots):
+                for right in (True, False):
+                    x = x0
+                    while page[0] <= x and x + w <= page[2] and (r := hit(x, wall)):       # ชนอะไร = ขยับไปชิดข้างอันนั้น
+                        x = r[2] + 1 if right else r[0] - w - 1
+                    if x < page[0] or x + w > page[2]:
+                        continue
+                    cost = abs(x - x0) + far + (3 * h if hit(x, spots) else 0) + (h if hit(x, text) else 0)
+                    if best is None or cost < best[0]:
+                        best = cost, x, y
+    return best[1:] if best else (x0, y0)
+
+
 INK = {"edit": (0.04, 0.34, 0.82), "add": (0.04, 0.34, 0.82), "del": (0.1, 0.1, 0.1), "gfx": (0.42, 0.1, 0.6)}
 
 
@@ -712,22 +741,24 @@ def report(da: pymupdf.Document, db: pymupdf.Document, name_a: str, name_b: str,
             pr = d[pno].rect; k = min(cell.width / pr.width, cell.height / pr.height)
             box = pymupdf.Rect(cell.x0, cell.y0, cell.x0 + pr.width * k, cell.y0 + pr.height * k)
             pg.show_pdf_page(box, d, pno); pg.draw_rect(box, color=(0.6, 0.6, 0.6), width=0.5)
-            used: list = []
+            used, own = [], lambda c: [q for p, q in (c.b if side else c.a) if p == pno]
+            f = lambda q: (box.x0 + q.x0 * k, box.y0 + q.y0 * k, box.x0 + q.x1 * k, box.y0 + q.y1 * k)
+            marks = [f(q) for c in here if not c.kind.startswith("page") for q in own(c)]
             for c in here:
-                rs = [q for p, q in (c.b if side else c.a) if p == pno]
+                rs = own(c)
                 if not rs or c.kind in ("pageadd", "pagedel", "pagemove"):
                     continue
                 col = INK.get(c.kind, INK["edit"])
                 for q in rs:
                     q = pymupdf.Rect(box.x0 + q.x0 * k, box.y0 + q.y0 * k, box.x0 + q.x1 * k, box.y0 + q.y1 * k) + (-1, -1, 1, 1)
                     pg.draw_rect(q, color=col, width=0.9, dashes="[3 2] 0" if c.kind in ("del", "gfx") else None)
-                q = rs[0]; f = lambda q: (box.x0 + q.x0 * k, box.y0 + q.y0 * k, box.x0 + q.x1 * k, box.y0 + q.y1 * k)
+                q = rs[0]
                 tag = T.with_changes(small, size=6, color=(1, 1, 1)); near = [f(z) for z in (r.ink_b if side else r.ink_a)[pno]]
                 for t in (f"{num[id(c)]} {tr(c.label)}", str(num[id(c)])):
                     w = T_len(t) + 4; at = tag_spot(f(q), w, 8, near, used, tuple(box))
                     if at:
                         break
-                at = at or (f(q)[0] - 1, f(q)[1] - 9)
+                at = at or tag_beside((f(q)[0] - 1, f(q)[1] - 9), w, 8, near, marks, used, tuple(box))
                 lab = pymupdf.Rect(*at, at[0] + w, at[1] + 8); used.append(tuple(lab))
                 pg.draw_rect(lab, color=col, fill=col, width=0.3)
                 T.add_page_text(pg, lab + (-1, -3.2, 40, 6), t, tag, wrap=False)
