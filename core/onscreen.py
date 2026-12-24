@@ -69,8 +69,9 @@ def keep_title(w) -> None:
     to = placed(w.frameGeometry(), was, [s.availableGeometry() for s in QGuiApplication.screens()], av)
     if to is None or to == was:
         return
-    w.setGeometry(to)
-    if was.width() >= av.width() - EDGE and was.height() >= av.height() - EDGE:      # กางเท่าจออยู่ = ผู้ใช้ใช้แบบเต็มจอ: เต็มจอจริงที่มีแถบชื่อ
+    full = was.width() >= av.width() - EDGE and was.height() >= av.height() - EDGE       # กางเท่าจออยู่ = ผู้ใช้ใช้แบบเต็มจอ: เต็มจอจริงที่มีแถบชื่อ
+    w.setGeometry(roomy(av) if full else to)
+    if full:
         w.showMaximized()
 
 

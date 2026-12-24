@@ -840,7 +840,7 @@ def _title_bar(b, N, QRect, bad, out):
     top = lambda w: w.windowState() & N.BIG or w.frameGeometry().top() >= w.screen().availableGeometry().top()
     small = lambda w: w.frameGeometry().height() <= w.screen().availableGeometry().height()
     def see(what, w, big=None):
-        b.pump(120); g = w.frameGeometry(); out.append(f"{what} {g.width()}x{g.height()}@{g.top()}{' full screen' if w.isMaximized() else ''}")
+        b.pump(300); g = w.frameGeometry(); out.append(f"{what} {g.width()}x{g.height()}@{g.top()}{' full screen' if w.isMaximized() else ''}")
         if not top(w) or not w.isMaximized() and not small(w) or big is not None and w.isMaximized() != big:
             bad.append(out[-1])
     w = b.main.MainWindow(); b.wins.append(w); N.open_window(w); see("opened", w)
@@ -865,7 +865,7 @@ def _title_bar(b, N, QRect, bad, out):
         r = N.roomy(av)
         if not av.contains(frame(r)) or N.placed(frame(r), r, [av], av) is not None:
             bad.append(f"normal size on {aw}x{ah}: {r.getRect()}")
-        for r in (av, QRect(200, -5, 500, 400), QRect(aw + 50, 100, 500, 400), QRect(100, ah + 60, 500, 400)):
+        for r in (av, QRect(200, -5, 500, 400), QRect(200, 15, 500, 400), QRect(aw - 40, 100, 500, 400), QRect(aw + 50, 100, 500, 400), QRect(100, ah + 60, 500, 400)):
             n = N.placed(frame(r), r, [av], av)
             if n is None or not av.contains(frame(n)):
                 bad.append(f"not brought back on {aw}x{ah}: {r.getRect()} -> {n and n.getRect()}")
