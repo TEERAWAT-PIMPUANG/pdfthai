@@ -47,7 +47,7 @@ from core.objects import (delete_object, effective_dpi, fit_rect, image_objects,
                           place_object, render_object, resample_object)
 from core.image_ui import ImagePanel
 from core import i18n
-from core import recent, recovery, start_ui
+from core import onscreen, recent, recovery, start_ui
 from core.i18n import tr
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
@@ -2427,7 +2427,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.secondary = secondary        # หน้าต่างที่แยกแท็บออกมา (ไม่ตรวจอัปเดตซ้ำ)
         _WINDOWS.append(self)
-        self.resize(1400, 900)
+        onscreen.guard(self)
+        self.resize(onscreen.WIDTH, onscreen.HEIGHT)
         self.setStyleSheet(chrome.qss())
         self.setAcceptDrops(True)
         self.stamp_path: Path | None = None
@@ -2648,11 +2649,11 @@ class MainWindow(QMainWindow):
         w.finish_inline()
         st = w.state
         nw = MainWindow(secondary=True)
-        nw.resize(self.size())
+        onscreen.like(nw, self)
         if gpos is not None:
             nw.move(gpos - QPoint(160, 20))
         else:
-            nw.move(self.pos() + QPoint(48, 48))
+            nw.move(nw.pos() + QPoint(48, 48))
         nw.show()
         nw._adopt(st, w.current, None if w.fit_width else w.zoom, self.tabs.tabText(i))
         self.tabs.removeTab(self.tabs.indexOf(w))
@@ -4867,8 +4868,7 @@ class MainWindow(QMainWindow):
             target.show()
         for f in files:
             target.load(f)
-        if target.isMinimized():
-            target.showNormal()
+        onscreen.unfold(target)
         target.raise_(); target.activateWindow()
 
     def compare_files(self):
@@ -4882,7 +4882,7 @@ class MainWindow(QMainWindow):
             w.set_tab(0, sts[0], name(sts[0])); w.set_tab(1, sts[1], name(sts[1]))
         elif self.cur and self.doc:
             w.set_tab(1, self.cur, name(self.cur))
-        w.resize(self.size()); w.move(self.pos())
+        onscreen.like(w, self)
         w.showMaximized() if self.isMaximized() else w.show()
         QTimer.singleShot(0, w._stale)
         return w
@@ -6741,23 +6741,6 @@ class MainWindow(QMainWindow):
             self.log(TAG_OK, f"ส่งออก {self.doc.page_count} รูป ไปที่ {d}")
 
 
-def _show_on_screen(w) -> None:
-    """เปิดหน้าต่างให้อยู่ในจอเสมอ: จอเล็ก/สเกล 125-150% (หน้าต่างสูงเกินจอ) = เปิดเต็มจอ ไม่ให้แถบชื่อหลุดขอบบน."""
-    from PySide6.QtGui import QCursor, QGuiApplication
-    scr = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-    if scr is None:
-        w.show(); return
-    av = scr.availableGeometry()
-    width, height = 1400, 900
-    if width > av.width() - 40 or height > av.height() - 60:
-        w.setGeometry(av)
-        w.showMaximized()
-        return
-    w.resize(width, height)
-    w.move(av.x() + (av.width() - width) // 2, av.y() + max(0, (av.height() - height) // 2 - 10))
-    w.show()
-
-
 def main():
     if "--selftest" in sys.argv:
         from core.selftest import run
@@ -6799,7 +6782,7 @@ def main():
     MainWindow.startup_checked = upd_warn is None
     w = MainWindow()
     sys.excepthook = _on_crash
-    _show_on_screen(w)
+    onscreen.open_window(w)
     if upd_warn:
         w.log(TAG_WARN, upd_warn); w.state_label.setText("[เตือน] " + upd_warn)
     QLocalServer.removeServer(name)
