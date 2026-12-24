@@ -18,17 +18,15 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: v0.6.76
-        shell: pwsh
+      - run: git worktree add ..\old 245c85b
+      - run: python tests\win_matrix.py screen 1
+      - name: matrix old
         continue-on-error: true
-        run: |
-          git worktree add ..\old 245c85b
-          python tests\ci_window_check.py ..\old shots\old
+        run: python tests\win_matrix.py ..\old 0,1,2
+      - run: python tests\win_matrix.py screen 1
+      - name: matrix new
+        continue-on-error: true
+        run: python tests\win_matrix.py . 0,1,2
+      - run: python tests\win_matrix.py screen 1
       - name: fixed
-        shell: pwsh
-        run: python tests\ci_window_check.py . shots\new
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: shots
+        run: python tests\ci_window_check.py .
