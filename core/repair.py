@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import pikepdf
 import pymupdf
 
+from . import safefile
 from .pagetree import fix_fields, fix_tree
 
 
@@ -28,6 +29,9 @@ class OpenResult:
     converted: bool = False       # เป็นรูปที่ตั้งชื่อ .pdf: แปลงเป็น PDF ให้แล้ว
     why: str = ""                 # เปิดไม่ได้เพราะอะไร (ขึ้นให้ผู้ใช้เห็น)
     log: list[str] = field(default_factory=list)
+    stamp: tuple | None = None    # ลายนิ้วมือไฟล์บนดิสก์ก่อนอ่าน + เนื้อไฟล์ที่อ่านได้: ตอนบันทึกดูว่าคนอื่นแก้ไปหรือยัง
+    digest: str | None = None
+    signed: bool = False          # มีลายเซ็นดิจิทัลที่ยังใช้ได้
 
     @property
     def ok(self) -> bool:
@@ -43,15 +47,16 @@ _REFS = re.compile(r"(\d+) \d+ R\b")
 _SCAN_MAX = 40000                 # ไฟล์ใหญ่มาก: ดูไม่เกินเท่านี้ (ราวครึ่งวินาที) เปิดไฟล์ปกติต้องไม่ช้าลง
 
 
-def _holes(doc) -> tuple[bool, list[int]]:
-    """(มีการอ้างถึงเลขที่ไม่มีในไฟล์, เลขวัตถุที่อ่านไม่ออก): เปิดดูได้ แต่ MuPDF รุ่นนี้ล้มตอนเพิ่ม/แก้/บันทึกหน้า."""
-    n, gone, broken = doc.xref_length(), False, []
+def _holes(doc) -> tuple[bool, list[int], bool]:
+    """(มีการอ้างถึงเลขที่ไม่มีในไฟล์, เลขวัตถุที่อ่านไม่ออก, ของที่อ่านไม่ออกมีคนใช้): เปิดดูได้ แต่ MuPDF รุ่นนี้ล้มตอนเพิ่ม/แก้/บันทึกหน้า."""
+    n, gone, broken, used = doc.xref_length(), False, [], {int(k) for k in _REFS.findall(doc.pdf_trailer() or "")}
     for x in range(1, min(n, _SCAN_MAX)):
         try:
-            gone = any(int(k) >= n for k in _REFS.findall(doc.xref_object(x, compressed=True))) or gone
+            refs = [int(k) for k in _REFS.findall(doc.xref_object(x, compressed=True))]
+            used.update(refs); gone = gone or any(k >= n for k in refs)
         except Exception:
             broken.append(x)
-    return gone, broken
+    return gone, broken, not used.isdisjoint(broken)      # เลขที่เว้นไว้เฉยๆ (โปรแกรมลงลายเซ็นทำแบบนี้) = ไฟล์ไม่ได้เสีย
 
 
 def _writable(doc, broken: list[int]):
@@ -142,6 +147,7 @@ def open_pdf(path: str) -> OpenResult:
     res = OpenResult(doc=None)
 
     # อ่านเข้าหน่วยความจำ — ไม่ล็อกไฟล์ต้นฉบับ (สำคัญบน Windows)
+    res.stamp = safefile.stamp(path)
     try:
         with open(path, "rb") as fh:
             data = fh.read()
@@ -153,6 +159,8 @@ def open_pdf(path: str) -> OpenResult:
         res.why = "ไฟล์ว่าง ไม่มีข้อมูล — ดาวน์โหลดหรือคัดลอกไม่สำเร็จ"
         res.log.append(res.why)
         return res
+
+    res.digest, res.signed = safefile.digest(data), safefile.is_signed(data)
 
     # ขั้นที่ 1: MuPDF
     try:
@@ -180,10 +188,10 @@ def open_pdf(path: str) -> OpenResult:
             res.method, res.repaired = "MuPDF", bool(doc.is_repaired)
             if not doc.is_encrypted:
                 gone = sum(not _is_page(doc, i) for i in range(doc.page_count))       # MuPDF แสดงหน้าที่หายเป็นหน้าว่าง ไม่บอกอะไร
-                miss, broken = _holes(doc)
+                miss, broken, harm = _holes(doc)
                 if gone or miss or broken:
                     new = _rebuild(doc, data)
-                    res.holes = res.repaired = res.repaired or bool(gone or broken)
+                    res.holes = res.repaired = res.repaired or bool(gone or harm)
                     if new is not None:
                         res.lost, doc = gone, new
                     elif broken:
@@ -224,6 +232,10 @@ def open_pdf(path: str) -> OpenResult:
     return res
 
 
-def save_clean(doc: pymupdf.Document, out_path: str, **kw) -> None:
-    """บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง (เขียน xref ใหม่ ลบ object ที่ไม่ใช้)."""
-    doc.save(out_path, garbage=4, deflate=True, clean=True, **kw)
+def save_clean(doc: pymupdf.Document, out_path: str, **kw) -> str:
+    """บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง (เขียน xref ใหม่ ลบ object ที่ไม่ใช้). คืน digest ของไฟล์ที่เขียน."""
+    data = doc.tobytes(garbage=4, deflate=True, clean=True, **kw)
+    with pymupdf.open("pdf", data) as new:       # ตรวจผลจริงก่อนแทนไฟล์เดิม
+        if not new.needs_pass and new.page_count != doc.page_count:
+            raise ValueError(f"ได้ {new.page_count} หน้า แต่ควรได้ {doc.page_count} หน้า")
+    return safefile.put(out_path, data)
