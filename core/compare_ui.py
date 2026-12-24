@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QCo
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from . import chrome
-from . import compare as C
+from . import compare as C, onscreen
 from .i18n import tr
 from .upright import upright
 from .ocr import OcrJob, _group_lines, _run_tesseract_tsv, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
@@ -253,6 +253,7 @@ class CompareWindow(QMainWindow):
         self.sources, self.tessdata, self.exe = sources, tessdata, exe
         self.docs, self.names, self.result, self.gen, self.pool, self.job = [None, None], ["", ""], None, None, None, None
         self.busy_now = False
+        onscreen.guard(self)
         self.setWindowTitle(tr("เปรียบเทียบไฟล์")); self.setStyleSheet(chrome.qss())
         if icon is not None:
             self.setWindowIcon(icon)

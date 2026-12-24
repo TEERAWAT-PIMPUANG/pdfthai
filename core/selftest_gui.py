@@ -824,11 +824,56 @@ def _(b):
     return bool(ok), str(out)
 
 
-@check("window opens inside the screen")
+@check("the title bar (move, minimize, maximize, close) is always inside the screen: opened, restored from full screen, minimized then a file opened, tab moved out, compare")
 def _(b):
-    w = b.main.MainWindow(); b.wins.append(w); b.main._show_on_screen(w); b.pump(150)
-    av, g = w.screen().availableGeometry(), w.frameGeometry()
-    return (w.isMaximized() or g.top() >= av.top() - 1 and av.adjusted(-10, -10, 10, 10).contains(g)), f"screen {av.width()}x{av.height()}, window top {g.top()}, maximized={w.isMaximized()}"
+    from PySide6.QtCore import QRect
+    from . import onscreen as N
+    bad, out = [], []; N.WATCH = True
+    try:
+        _title_bar(b, N, QRect, bad, out)
+    finally:
+        N.WATCH = False
+    return not bad, "; ".join(bad or out)
+
+
+def _title_bar(b, N, QRect, bad, out):
+    top = lambda w: w.windowState() & N.BIG or w.frameGeometry().top() >= w.screen().availableGeometry().top()
+    small = lambda w: w.frameGeometry().height() <= w.screen().availableGeometry().height()
+    def see(what, w, big=None):
+        b.pump(300); g = w.frameGeometry(); out.append(f"{what} {g.width()}x{g.height()}@{g.top()}{' full screen' if w.isMaximized() else ''}")
+        if not top(w) or not w.isMaximized() and not small(w) or big is not None and w.isMaximized() != big:
+            bad.append(out[-1])
+    w = b.main.MainWindow(); b.wins.append(w); N.open_window(w); see("opened", w)
+    w.showMaximized(); b.pump(60); w.showNormal(); see("restored", w, False)
+    if w.frameGeometry().height() > w.screen().availableGeometry().height() * 0.95:
+        bad.append("restored window is as big as the screen")
+    f = b.file(pages_doc(2), "TITLE.pdf"); w.load(f); w.load(b.file(pages_doc(1), "TITLE 2.pdf"))
+    class Ipc:                                       # เปิดไฟล์จาก Explorer ตอนพับอยู่
+        hasPendingConnections = close = lambda self: False
+    for big in (True, False):
+        w.showMaximized() if big else w.showNormal(); b.pump(60); w.showMinimized(); b.pump(60); old, w.ipc = getattr(w, "ipc", None), Ipc(); w._ipc_receive(); w.ipc = old
+        see(f"minimized then opened a file, was {'full' if big else 'normal'}", w, big)
+        if w.isMinimized():
+            bad.append("still minimized")
+    w.showMaximized(); b.pump(60); c = w.compare_files(); see("compare", c, True); c.showNormal(); see("compare restored", c, False); c.close()
+    nw = w.detach_tab(1); b.wins.append(nw); see("tab moved out of a full-screen window", nw, False)
+    nw.move(60, -500); see("moved above the screen", nw, False)
+    av = nw.screen().availableGeometry(); nw.setGeometry(av.adjusted(0, -20, 0, -20)); see("inside as big as the screen, title above it", nw, True)
+    # ทุกขนาดจอ: ขนาดปกติต้องเหลือที่ให้แถบชื่อ, แถบชื่อที่หลุดถูกดึงกลับ, หน้าต่างที่ใช้ได้อยู่แล้วไม่ถูกขยับ
+    for aw, ah in ((1920, 1040), (1536, 816), (1280, 680), (1097, 575), (1024, 728), (3840, 2080)):
+        av = QRect(0, 0, aw, ah); frame = lambda r: r.adjusted(-8, -39, 8, 8)
+        r = N.roomy(av)
+        if not av.contains(frame(r)) or N.placed(frame(r), r, [av], av) is not None:
+            bad.append(f"normal size on {aw}x{ah}: {r.getRect()}")
+        for r in (av, QRect(200, -5, 500, 400), QRect(200, 15, 500, 400), QRect(aw - 40, 100, 500, 400), QRect(aw + 50, 100, 500, 400), QRect(100, ah + 60, 500, 400)):
+            n = N.placed(frame(r), r, [av], av)
+            if n is None or not av.contains(frame(n)):
+                bad.append(f"not brought back on {aw}x{ah}: {r.getRect()} -> {n and n.getRect()}")
+        half = QRect(1, 39, aw // 2 - 2, ah - 39)       # หน้าต่างที่ชิดครึ่งจอ (Win+ลูกศร)
+        two = [av, QRect(-aw, -300, aw, ah)]            # จอที่สองอยู่ซ้ายและสูงกว่า
+        both = QRect(-aw + 200, 80, aw + 300, 400)      # กางข้าม 2 จอเอง
+        if N.placed(frame(half), half, [av], av) is not None or N.placed(frame(both), both, two, av) is not None or N.placed(frame(QRect(-900, -200, 600, 400)), QRect(-900, -200, 600, 400), two, av) is not None:
+            bad.append(f"a window that was fine is moved on {aw}x{ah}")
 
 
 @check("pages and thumbnails are drawn at the real screen scale")
@@ -2290,7 +2335,8 @@ def run_all() -> list[tuple[str, bool, str]]:
         return [("window checks", True, "skipped (not run from app.py)")]
     import traceback
     from PySide6.QtWidgets import QApplication
-    from . import chrome
+    from . import chrome, onscreen
+    onscreen.WATCH = False
     qa = QApplication.instance() or QApplication([])
     qa.setStyle("Fusion"); chrome.apply_palette(qa)
     out, keep, keep_local = [], os.environ.get("APPDATA"), os.environ.pop("LOCALAPPDATA", None)      # งานค้างของผู้ใช้จริงต้องไม่ถูกแตะ

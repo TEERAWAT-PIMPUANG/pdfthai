@@ -181,6 +181,8 @@ def _text_over_field_gui() -> tuple[bool, str]:
 def run() -> int:
     out = app_dir() / "selftest.txt"
     lines, fails = [], 0
+    from . import onscreen
+    onscreen.WATCH = False          # จอจำลอง 800x800 เล็กกว่าหน้าต่างที่ทดสอบ (เทสต์แถบชื่อเปิดเอง)
     try:
         font = app_dir() / "fonts" / "Sarabun-Regular.ttf"
         d = pymupdf.open(); p = d.new_page()
