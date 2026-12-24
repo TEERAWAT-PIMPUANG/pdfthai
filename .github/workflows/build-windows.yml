@@ -73,6 +73,10 @@ jobs:
         shell: pwsh
         run: python tests\ci_update_check.py dist\PDFThai
 
+      - name: Test window buttons stay on the screen (real Windows title bar)
+        shell: pwsh
+        run: python tests\ci_window_check.py
+
       - name: Test PDF file icon / open-with registration
         shell: pwsh
         run: python tests\ci_assoc_check.py dist\PDFThai
