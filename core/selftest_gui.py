@@ -824,6 +824,48 @@ def _(b):
     return bool(ok), str(out)
 
 
+@check("Save as is on the top bar: arrow joined to the Save button, its menu saves a new file and leaves the original alone, Save itself still takes one click")
+def _(b):
+    from pathlib import Path
+    from PySide6.QtCore import QPoint, Qt, QTimer
+    from PySide6.QtTest import QTest
+    from . import i18n
+    old, out, bad, dlg = i18n.LANG, [], [], b.main.QFileDialog.getSaveFileName
+    text = lambda f: pymupdf.open("pdf", Path(f).read_bytes())[0].get_text()
+    try:
+        for lang, name in (("th", "บันทึกเป็น"), ("en", "Save as")):
+            i18n.LANG = lang; w = b.win(size=(1280, 720)); more, save = w.save_more, w.save_btn
+            if more.isEnabled() or save.isEnabled():
+                bad.append(f"{lang}: enabled without a file")
+            f = Path(b.file(pages_doc(1), f"{lang} original.pdf")); was = f.read_bytes(); w.load(str(f)); b.pump(250)
+            box = lambda x: pymupdf.Rect(*(p := x.mapTo(w, QPoint(0, 0))).toTuple(), p.x() + x.width(), p.y() + x.height())
+            s, m = box(save), box(more); out.append(f"{lang}: Save {s.width:.0f}x{s.height:.0f}, arrow {m.width:.0f}x{m.height:.0f}")
+            if not (more.isVisible() and more.isEnabled()) or (s.y0, s.y1) != (m.y0, m.y1) or not 0 <= m.x0 - s.x1 <= 2 or m.width < 24 or m.x1 > w.width():
+                bad.append(f"{lang}: arrow is not joined to the button: {s} {m}")
+            new, seen = f.with_name(f"{lang} new.pdf"), []
+            b.main.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (str(new), ""))
+
+            def pick():                       # เมนูเปิดค้างอยู่ในคำสั่งคลิก: กดรายการจากในเมนู
+                n = w.save_menu; seen.append((n.isVisible(), [i18n.tr(x.text()) for x in n.actions()]))
+                QTest.mouseClick(n, Qt.LeftButton, Qt.NoModifier, n.actionGeometry(w.a_saveas).center()) if n.isVisible() else None
+                n.close()
+            w.set_mode("edittext"); b.pump(60); w._start_inline(0, w.viewer.paras_on(0)[0]); w.viewer.inline.edit.insertPlainText("NEWWORDS "); b.pump(60)      # ยังไม่กดตกลง
+            QTimer.singleShot(150, pick); QTest.mouseClick(more, Qt.LeftButton); b.pump(400)
+            if not seen or not seen[0][0] or len(seen[0][1]) != 2 or name not in seen[0][1][1]:
+                bad.append(f"{lang}: menu {seen}")
+            if not new.exists() or "NEWWORDS" not in text(new) or f.read_bytes() != was or Path(w.path) != new or w.dirty:
+                bad.append(f"{lang}: save as: new file {new.exists()}, original same {f.read_bytes() == was}, tab {w.path}, unsaved {w.dirty}")
+                continue
+            w._snapshot(); w.doc[0].insert_text((72, 350), "SECOND"); w._changed("t", rebuild=False, pages=[0])
+            QTest.mouseClick(save, Qt.LeftButton); b.pump(300)
+            if "SECOND" not in text(new) or w.dirty or f.read_bytes() != was:
+                bad.append(f"{lang}: one click on Save: saved {'SECOND' in text(new)}, original same {f.read_bytes() == was}")
+            b.close()
+    finally:
+        i18n.LANG, b.main.QFileDialog.getSaveFileName = old, dlg
+    return not bad, "; ".join(bad or out)
+
+
 @check("the title bar (move, minimize, maximize, close) is always inside the screen: opened, restored from full screen, minimized then a file opened, tab moved out, compare")
 def _(b):
     from PySide6.QtCore import QRect
