@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pymupdf
 from PySide6.QtCore import QRectF, QSizeF, Qt
-from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPen, QPixmap
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from .chrome import IntBox
-from .printjob import ACTUAL, FIT, SHRINK, PrintOptions, parse_range, place, render_page
+from .i18n import tr
+from .printjob import ACTUAL, FIT, SHRINK, PrintOptions, hard_image, page_matrix, parse_range, place
 
 PAPERS = [("A4", QPageSize.A4), ("A3", QPageSize.A3), ("A5", QPageSize.A5),
           ("Letter", QPageSize.Letter), ("Legal", QPageSize.Legal)]
@@ -35,7 +36,7 @@ class PrintDialog(QDialog):
         self.printers = QPrinterInfo.availablePrinters()
         default = QPrinterInfo.defaultPrinterName()
         for p in self.printers:
-            self.cb_printer.addItem(p.printerName() + ("  (ค่าเริ่มต้น)" if p.printerName() == default else ""), p.printerName())
+            self.cb_printer.addItem(p.printerName() + (tr("  (ค่าเริ่มต้น)") if p.printerName() == default else ""), p.printerName())
         if default:
             self.cb_printer.setCurrentIndex(max(0, self.cb_printer.findData(default)))
         if not self.printers:
@@ -85,7 +86,8 @@ class PrintDialog(QDialog):
         self.ck_rotate = QCheckBox("หมุนหน้าแนวนอนให้พอดีกระดาษอัตโนมัติ"); self.ck_rotate.setChecked(True)
         self.ck_annots = QCheckBox("พิมพ์ไฮไลต์ / โน้ต / คอมเมนต์"); self.ck_annots.setChecked(True)
         self.ck_gray = QCheckBox("พิมพ์ขาวดำ (ประหยัดหมึกสี)")
-        for ck in (self.ck_rotate, self.ck_annots, self.ck_gray):
+        self.ck_image = QCheckBox("พิมพ์เป็นภาพ (ใช้เมื่อตัวหนังสือหายหรือเพี้ยนบนกระดาษ)")
+        for ck in (self.ck_rotate, self.ck_annots, self.ck_gray, self.ck_image):
             ck.toggled.connect(self._refresh); f.addRow("", ck)
         left.addStretch(1)
 
@@ -123,7 +125,7 @@ class PrintDialog(QDialog):
     def options(self) -> PrintOptions:
         return PrintOptions(pages=self._pages(), scaling=self.cb_scale.currentData(),
                             annots=self.ck_annots.isChecked(), auto_rotate=self.ck_rotate.isChecked(),
-                            grayscale=self.ck_gray.isChecked())
+                            grayscale=self.ck_gray.isChecked(), as_image=self.ck_image.isChecked())
 
     def _apply_to_printer(self):
         name = self.cb_printer.currentData()
@@ -176,7 +178,8 @@ class PrintDialog(QDialog):
         size_pt = QPageSize(self.cb_paper.currentData()).size(QPageSize.Point)
         margin = 12.0  # ขอบที่เครื่องพิมพ์ทั่วไปพิมพ์ไม่ถึง (pt)
         box_w, box_h = max(self.preview.width(), 360) - 20, max(self.preview.height(), 480) - 20
-        k = min(box_w / size_pt.width(), box_h / size_pt.height())
+        dpr = self.devicePixelRatioF()          # จอ 125%: วาดที่จุดจริงของจอ ไม่งั้นตัวอย่างเบลอ
+        k = min(box_w / size_pt.width(), box_h / size_pt.height()) * dpr
         W, H = int(size_pt.width() * k), int(size_pt.height() * k)
         canvas = QImage(W, H, QImage.Format_RGB32); canvas.fill(QColor("white"))
         p = QPainter(canvas)
@@ -186,13 +189,11 @@ class PrintDialog(QDialog):
         pw, ph = page.rect.width, page.rect.height
         rotate = opts.auto_rotate and ((pw > ph) == (area.height() >= area.width())) and abs(pw - ph) > 1
         target = place(pw, ph, area, 72 * k, opts, rotate)
-        img = render_page(page, int(max(40, 72 * k * 1.5)), opts.annots, opts.grayscale)
-        if rotate:
-            img = img.transformed(QTransform().rotate(-90))
-        p.drawImage(target, img)
+        r = target.toAlignedRect().intersected(canvas.rect())
+        p.drawImage(r, hard_image(page, page_matrix(pw, ph, target, rotate), r, opts.annots, opts.grayscale, soft=True))
         p.setPen(QPen(QColor(160, 160, 160), 1, Qt.DashLine))
         p.drawRect(area)
-        p.end()
+        p.end(); canvas.setDevicePixelRatio(dpr)
         return QPixmap.fromImage(canvas)
 
     def _accept(self):

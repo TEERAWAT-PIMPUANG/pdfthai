@@ -556,6 +556,7 @@ EN: dict[str, str] = {
     "สองหน้า — พลิกด้านสั้น": "Two-sided — flip on short edge", "สองหน้า:": "Duplex:",
     "หมุนหน้าแนวนอนให้พอดีกระดาษอัตโนมัติ": "Auto-rotate landscape pages to fit the paper",
     "พิมพ์ไฮไลต์ / โน้ต / คอมเมนต์": "Print highlights / notes / comments", "พิมพ์ขาวดำ (ประหยัดหมึกสี)": "Print in black and white (saves colour ink)",
+    "พิมพ์เป็นภาพ (ใช้เมื่อตัวหนังสือหายหรือเพี้ยนบนกระดาษ)": "Print as a picture (only if text is missing or wrong on paper)",
     "◀ ก่อนหน้า": "◀ Previous", "ถัดไป ▶": "Next ▶", "ตั้งค่าเครื่องพิมพ์": "Printer settings",
     "ไม่พบเครื่องพิมพ์ในเครื่องนี้": "No printer found on this computer", "เช่น 1-3, 5, 8": "e.g. 1-3, 5, 8",
     "ตัวอย่างก่อนพิมพ์": "Print preview", "ไม่มีหน้าที่จะพิมพ์": "No pages to print", "  (ค่าเริ่มต้น)": "  (default)",
