@@ -51,6 +51,11 @@ def _source_rules() -> tuple[bool, str]:
             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "save" and any(k.arg in ("garbage", "deflate") for k in n.keywords)]
     if hits:
         return False, "use safefile.put(path, doc.tobytes(...)): " + ", ".join(hits)
+    crash = re.compile(r"aa_level\(\s*(?:9|10)\s*\)")        # MuPDF 1.28 ล้มทั้งโปรแกรมเมื่อวาดแค่บางส่วนของหน้าที่ระดับ 9/10
+    hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "selftest.py"
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if crash.search(line)]
+    if hits:
+        return False, "MuPDF crashes at anti-alias level 9/10, use 0-8: " + ", ".join(hits)
     twice = []            # คำแปลซ้ำคนละความหมาย: ตัวหลังทับตัวหน้าเงียบๆ (เคยทำชื่อสี "น้ำเงิน" กลายเป็น Navy ทั้งโปรแกรม)
     for d in ast.walk(ast.parse((root / "core" / "i18n.py").read_text(encoding="utf-8"))):
         if isinstance(d, ast.Dict):

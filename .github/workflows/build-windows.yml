@@ -81,6 +81,10 @@ jobs:
         shell: pwsh
         run: python tests\ci_save_check.py
 
+      - name: Test printing through a real Windows printer driver (sharp text, same look)
+        shell: pwsh
+        run: python tests\ci_print_check.py
+
       - name: Test PDF file icon / open-with registration
         shell: pwsh
         run: python tests\ci_assoc_check.py dist\PDFThai

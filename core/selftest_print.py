@@ -117,10 +117,11 @@ def _(b):
     doc = sample(); paper, pr, placed = on_paper(doc); d = differs(doc, paper, pr, placed)
     gray = gray_share(paper[0], TEXT_AREA); pics = len(paper[0].get_images())
     small = gray_share(paper[1], pymupdf.Rect(40, 440, 330, 480))
-    words = len(paper[5].get_drawings())
-    ok = (len(paper) == len(doc) == len(placed) and gray < 1 and small < 1 and pics == 0 and all(n <= 12 for _, n, _ in d)
+    words = len(paper[5].get_drawings()); shade = sum(x[2] * x[3] for x in paper[5].get_images()) / (placed[5][1].width() * placed[5][1].height())
+    black = gray_share(paper[0], pymupdf.Rect(64, 658, 150, 684))
+    ok = (len(paper) == len(doc) == len(placed) and gray < 1 and small < 1 and black < 1 and shade < .3 and pics == 0 and all(n <= 12 for _, n, _ in d)
           and all(s < .25 for i, _, s in d if i != 5) and words >= 8)
-    return ok, f"gray {gray:.1f}% (was 50%), pictures {pics}, page/differs/picture share {d}, words over a shaded page as outlines: {words}"
+    return ok, f"gray {gray:.1f}% (was 50%), CMYK black {black:.1f}%, shading sent with {shade:.2f} of the dots, pictures {pics}, page/differs/picture share {d}, words over a shaded page as outlines: {words}"
 
 
 @check("print as a picture: same look, text edges stay hard; black and white prints no colour; a 1200-dot printer gets whole dots")
@@ -155,3 +156,25 @@ def _(b):
         printvec.Glyphs.get = real
     whole, _, plain = on_paper(doc)
     return bool(hidden) and d[0][1] == 0 and 0 < placed[0][3] < .05 and plain[0][3] == 0 and len(paper[0].get_images()) > 0, f"spots that differ {d[0][1]}, sent as picture {placed[0][3]:.4f}, normal page {plain[0][3]}"
+
+
+@check("print dialog: the preview is as sharp as the page on the screen, the default printer is named in the chosen language")
+def _(b):
+    from PySide6.QtGui import QPageSize as S
+    from . import printdialog as D
+    name = type("P", (), {"printerName": lambda self: "Office"})()
+    real = D.QPrinterInfo; D.QPrinterInfo = type("I", (), {"availablePrinters": staticmethod(lambda: [name]), "defaultPrinterName": staticmethod(lambda: "Office")})
+    tr = D.tr; D.tr = lambda s: "<" + tr(s) + ">"
+    try:
+        doc = sample(); w = D.PrintDialog(None, doc, 0, []); label = w.cb_printer.itemText(0); k = w.devicePixelRatioF()
+        im = w._preview_pixmap(0).toImage().convertToFormat(QImage.Format_Grayscale8); im.setDevicePixelRatio(1); w.deleteLater()
+    finally:
+        D.QPrinterInfo, D.tr = real, tr
+    paper = S(S.A4).size(S.Point); z = im.width() / paper.width(); area = QRectF(12 * z, 12 * z, im.width() - 24 * z, im.height() - 24 * z)
+    want = QImage(im.size(), QImage.Format_Grayscale8); want.fill(255); p = QPainter(want); p.setRenderHint(QPainter.SmoothPixmapTransform)
+    t = J.place(595, 842, area, 72 * z, J.PrintOptions([0]), False); big = J.render_page(doc[0], round(72 * t.width() / 595 * 8), True, True)
+    p.drawImage(t.toAlignedRect(), big.scaled(t.toAlignedRect().size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)); p.end()
+    x0, y0, x1, y1 = int(50 * z), int(70 * z), int(400 * z), int(480 * z)
+    pts = [(im.pixelColor(x, y).lightness(), want.pixelColor(x, y).lightness()) for y in range(y0, y1) for x in range(x0, x1)]
+    off = sum(abs(a - c) for a, c in pts) / max(1, sum(255 - c for _, c in pts))
+    return off < .5 and label.startswith("Office<"), f"difference from a perfect small picture: {off:.2f} of the ink, printer: {label}"
