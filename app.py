@@ -3054,8 +3054,16 @@ class MainWindow(QMainWindow):
         self._io_acts = [tb.addWidget(flat(self.a_open)), tb.addWidget(flat(self.a_print))]
         self.save_btn = QPushButton("บันทึก"); self.save_btn.setObjectName("pill")
         self.save_btn.setToolTip(self.a_save.toolTip()); self.save_btn.clicked.connect(self.a_save.trigger)
-        self.a_save.changed.connect(lambda: self.save_btn.setEnabled(self.a_save.isEnabled()))
-        tb.addWidget(self.save_btn)
+        # ลูกศรติดกับปุ่มบันทึก = บันทึกเป็น…: ถ้าหาไม่เจอ คนจะกดบันทึกทับต้นฉบับ
+        self.save_more = QToolButton(); self.save_more.setObjectName("pillMore"); self.save_more.setIconSize(QSize(14, 14))
+        self.save_more.setIcon(chrome.icon("caret", 14, on_accent=True)); self.save_more.setToolTip(tr("บันทึกเป็น…") + "  (Ctrl+Shift+S)")
+        self.save_menu = QMenu("บันทึก", self); self.save_menu.addAction(self.a_save); self.save_menu.addAction(self.a_saveas)
+        self.save_more.setPopupMode(QToolButton.InstantPopup); self.save_more.setMenu(self.save_menu)
+        self.save_more.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Ignored)      # สูงเท่าปุ่มบันทึกเสมอ
+        self.a_save.changed.connect(lambda: (self.save_btn.setEnabled(self.a_save.isEnabled()), self.save_more.setEnabled(self.a_save.isEnabled())))
+        box = QWidget(); hb = QHBoxLayout(box); hb.setContentsMargins(0, 0, 0, 0); hb.setSpacing(1)
+        hb.addWidget(self.save_btn); hb.addWidget(self.save_more); box.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        tb.addWidget(box)
 
         # ---- ซูม: แถบสถานะมุมขวาล่าง
         pill = QFrame(); pill.setObjectName("pill2"); pl = QHBoxLayout(pill); pl.setContentsMargins(2, 0, 2, 0); pl.setSpacing(0)

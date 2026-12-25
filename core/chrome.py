@@ -133,8 +133,10 @@ QFrame#toolSep { background:%(line)s; }
 QToolButton#flat { border:none; border-radius:8px; padding:4px 6px; color:%(ink)s; background:transparent; }
 QToolButton#flat:hover { background:%(hover)s; }
 QToolButton#flat:disabled { color:%(dis)s; }
-QPushButton#pill { background:%(accent)s; color:#ffffff; border:none; border-radius:14px; padding:5px 18px; min-height:18px; font-weight:bold; }
-QPushButton#pill:disabled { background:%(hover)s; color:%(dis)s; }
+QPushButton#pill { background:%(accent)s; color:#ffffff; border:none; border-radius:0; border-top-left-radius:14px; border-bottom-left-radius:14px; padding:5px 12px 5px 18px; min-height:18px; font-weight:bold; }
+QToolButton#pillMore { background:%(accent)s; border:none; border-radius:0; border-top-right-radius:14px; border-bottom-right-radius:14px; min-width:24px; padding:0 4px 0 0; }
+QToolButton#pillMore::menu-indicator { image:none; width:0; }
+QPushButton#pill:disabled, QToolButton#pillMore:disabled { background:%(hover)s; color:%(dis)s; }
 QLabel#docTitle { font-weight:bold; color:%(ink)s; }
 QLabel#docSub, QLabel#sub { color:%(sub)s; }
 QTabBar#segTabs { background:%(seg)s; border-radius:10px; }
@@ -212,7 +214,7 @@ ICONS = {
     "note": "M5 4h14v10l-6 6H5zM13 20v-6h6", "arrow": "M5 19L19 5M10 5h9v9", "line": "M5 19L19 5", "rect": "M4 6h16v12H4z",
     "ellipse": "M12 6c5 0 9 2.700 9 6s-4 6-9 6-9-2.700-9-6 4-6 9-6z", "pen": "M4 20l1.500-5L16 4.500l3.500 3.500L9 18.500zM14 6.500l3.500 3.500",
     "list": "M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01", "save": "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
-    "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z", "merge": "M9 9h11v11H9zM15 9V4H4v11h5",
+    "caret": "M6 9l6 6 6-6", "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z", "merge": "M9 9h11v11H9zM15 9V4H4v11h5",
     "compare": "M3 4h7v16H3zM14 4h7v16h-7M5.500 9h2M16.500 9h2M16.500 13h2", "img2pdf": "M7 3h7l5 5v13H7zM14 3v5h5M9 18l3-4 2 2 1-1 2 3",
     "props": "M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01", "folder": "M3 19V5h6l2 2h8v3M3 19l3-9h16l-3 9z",
     "newwin": "M14 4h6v6M20 4l-9 9M17 14v6H4V7h6", "close": "M6 6l12 12M18 6L6 18",
@@ -239,11 +241,11 @@ def _render(path: str, color: str, size: int) -> QPixmap:
     return pm
 
 
-def icon(name: str, size: int = 22, tint: bool = False, menu: bool = False) -> QIcon:
+def icon(name: str, size: int = 22, tint: bool = False, menu: bool = False, on_accent: bool = False) -> QIcon:
     """ไอคอนเส้น: ปกติ = สีตัวอักษร (หรือสีเน้นถ้า tint), เลือกอยู่ = ขาว (บนพื้นทึบ), ใช้ไม่ได้ = เทา."""
     d = ICONS[name]
     ic = QIcon()
-    base = _render(d, P["tint"] if tint else P["ink"], size)
+    base = _render(d, "#ffffff" if on_accent else P["tint"] if tint else P["ink"], size)      # on_accent: อยู่บนปุ่มสีเน้น
     white = base if menu else _render(d, "#ffffff", size)      # menu: พื้นเมนูไม่ทึบ ไอคอนขาวจะมองไม่เห็น
     dis = _render(d, P["dis"], size)
     for mode in (QIcon.Normal, QIcon.Active):
