@@ -80,15 +80,47 @@ class Glyphs:
         return p
 
 
+DRAWS = ("fill_path", "stroke_path", "fill_text", "stroke_text", "fill_shade", "fill_image", "fill_image_mask")
+NESTS = ("clip_path", "clip_stroke_path", "clip_text", "clip_stroke_text", "clip_image_mask", "pop_clip", "begin_mask", "end_mask",
+         "begin_group", "end_group", "begin_tile", "end_tile")
+
+
+class _Upto(mupdf.FzDevice2):
+    """ส่งคำสั่งวาดต่อไปให้อุปกรณ์จริง แค่ count คำสั่งแรก (ภาพพื้นหลังที่ยังไม่มีตัวหนังสือซึ่งวาดทีหลัง)."""
+
+    def __init__(self, target, count: int):
+        super().__init__()
+        self.target, self.left = target, count
+        for n in DRAWS + NESTS + ("set_default_colorspaces",):
+            getattr(self, "use_virtual_" + n)()
+
+
+def _forward(name):
+    # ตัวเรียกชั้นล่างสุด: รับตัวชี้สีที่ MuPDF ส่งมาได้ตรงๆ (ตัวครอบของ Python ต้องการ list)
+    fn = getattr(mupdf._mupdf, {"begin_tile": "ll_fz_begin_tile_tid", "end_mask": "ll_fz_end_mask_tr"}.get(name, "ll_fz_" + name))
+
+    def f(self, ctx, *a):
+        if name in DRAWS:
+            self.left -= 1
+            if self.left < 0:
+                return None
+        return fn(self.target.m_internal, *a)
+    return f
+
+
+for _n in DRAWS + NESTS + ("set_default_colorspaces",):
+    setattr(_Upto, _n, _forward(_n))
+
+
 class _Reader(mupdf.FzDevice2):
-    """อุปกรณ์วาดของ MuPDF ที่จดคำสั่งไว้แทนการวาด. ops = [(ชนิด, ข้อมูล, สี, ตัวตัดขอบ, กรอบ)] หน่วยเป็น pt ของหน้า."""
+    """อุปกรณ์วาดของ MuPDF ที่จดคำสั่งไว้แทนการวาด. ops = [(ชนิด, ข้อมูล, สี, ตัวตัดขอบ, กรอบ)] หน่วยเป็น pt ของหน้า.
+    hard = [[กรอบที่ต้องเป็นภาพ, ลำดับใน ops, จำนวนคำสั่งวาดที่ผ่านมาแล้ว]]"""
 
     def __init__(self, page_rect: QRectF, glyphs: Glyphs):
         super().__init__()
-        for n in ("fill_path", "stroke_path", "clip_path", "clip_stroke_path", "fill_text", "stroke_text", "clip_text",
-                  "clip_stroke_text", "fill_shade", "fill_image", "fill_image_mask", "clip_image_mask", "pop_clip",
-                  "begin_mask", "end_mask", "begin_group", "end_group", "begin_tile", "end_tile"):
+        for n in DRAWS + NESTS:
             getattr(self, "use_virtual_" + n)()
+        self.draws = 0
         self.page = page_rect; self.glyphs = glyphs; self.walker = _Walker()
         self.ops, self.hard, self.stack = [], [], []
         self.dead = 0; self.error = None; self.colors = {}; self.t0 = time.monotonic(); self.full = False
@@ -113,15 +145,17 @@ class _Reader(mupdf.FzDevice2):
         self.stack.append((kind, path, box)); self.dead += kind == "dead"
 
     def _pop(self):
-        if self.stack:
-            self.dead -= self.stack.pop()[0] == "dead"
+        if self.stack and self.stack.pop()[0] == "dead":
+            self.dead -= 1
+            if self.dead == 0 and self.hard:
+                self.hard[-1][2] = self.draws       # เนื้อหาข้างในจบตรงนี้
 
     def _hard(self, box: QRectF):
         """บริเวณที่ต้องเป็นภาพ."""
         if self.dead == 0:
             b = box.intersected(self._clip_box())
             if b.width() > 0 and b.height() > 0:
-                self.hard.append(b)
+                self.hard.append([b, len(self.ops), self.draws])
 
     def _add(self, kind, data, color, box: QRectF):
         lim = self._clip_box()
@@ -148,6 +182,7 @@ class _Reader(mupdf.FzDevice2):
         return self.walker.read(mupdf.FzPath(mupdf.ll_fz_keep_path(path)))
 
     def fill_path(self, ctx, path, even_odd, ctm, cs, color, alpha, params):
+        self.draws += 1
         if self._skip():
             return
         p = _qt(ctm).map(self._path(path)); p.setFillRule(Qt.OddEvenFill if even_odd else Qt.WindingFill)
@@ -180,6 +215,7 @@ class _Reader(mupdf.FzDevice2):
         self._add("stroke", (p, t, pen, w, k), self._color(cs, color), box.adjusted(-g, -g, g, g))
 
     def stroke_path(self, ctx, path, stroke, ctm, cs, color, alpha, params):
+        self.draws += 1
         if not self._skip():
             p = self._path(path)
             if p.elementCount():
@@ -222,6 +258,7 @@ class _Reader(mupdf.FzDevice2):
         return type3, out, _qt(t)
 
     def fill_text(self, ctx, text, ctm, cs, color, alpha, params):
+        self.draws += 1
         if self._skip():
             return
         type3, gl, t = self._runs(text, ctm)
@@ -235,6 +272,7 @@ class _Reader(mupdf.FzDevice2):
             self._add("text", p, rgb, p.boundingRect())
 
     def stroke_text(self, ctx, text, stroke, ctm, cs, color, alpha, params):
+        self.draws += 1
         if self._skip():
             return
         type3, gl, _ = self._runs(text, ctm)
@@ -254,6 +292,7 @@ class _Reader(mupdf.FzDevice2):
 
     # ---- รูป
     def fill_image(self, ctx, image, ctm, alpha, params):
+        self.draws += 1
         if self._skip():
             return
         t = _qt(ctm); box = t.mapRect(QRectF(0, 0, 1, 1)); img = mupdf.FzImage(mupdf.ll_fz_keep_image(image))
@@ -263,11 +302,12 @@ class _Reader(mupdf.FzDevice2):
 
     def fill_image_mask(self, ctx, image, ctm, cs, color, alpha, params):
         """รูปแบบแม่พิมพ์ (แฟกซ์/สแกนขาวดำ): พื้นใต้รูปว่าง = วาดเป็นรูปทึบได้ ไม่ต้องใช้ความโปร่งใส."""
+        self.draws += 1
         if self._skip():
             return
         t = _qt(ctm); box = t.mapRect(QRectF(0, 0, 1, 1))
         under = len(self.ops) > 3000 or any(o[4].intersects(box) and o[2] != WHITE for o in self.ops)
-        if alpha < 0.999 or under or not _straight(t) or any(h.intersects(box) for h in self.hard):
+        if alpha < 0.999 or under or not _straight(t) or any(h[0].intersects(box) for h in self.hard):
             return self._hard(box)
         self._add("image", (mupdf.FzImage(mupdf.ll_fz_keep_image(image)), t, self._color(cs, color)), None, box)
 
@@ -278,6 +318,7 @@ class _Reader(mupdf.FzDevice2):
 
     # ---- โปร่งใส ไล่สี ลวดลาย
     def fill_shade(self, ctx, shade, ctm, alpha, params):
+        self.draws += 1
         if not self._skip():
             self._hard(_rect(mupdf.ll_fz_bound_shade(shade, ctm)))
 
@@ -329,13 +370,16 @@ def as_rect(p: QPainterPath) -> QRectF | None:
     return p.boundingRect() if a or b else None
 
 
-def read_page(page: pymupdf.Page, annots: bool, glyphs: Glyphs) -> _Reader:
-    """จดคำสั่งวาดของหน้า. ผล: .ops, .hard (กรอบที่ต้องเป็นภาพ), .full (ซับซ้อนเกินไป ใช้ภาพทั้งหน้า)."""
-    dev = _Reader(QRectF(0, 0, page.rect.width, page.rect.height), glyphs)
-    run = mupdf.fz_run_page if annots else mupdf.fz_run_page_contents
+def run(page: pymupdf.Page, dev, annots: bool, m=None):
     p = page.this if isinstance(page.this, mupdf.FzPage) else page.this.super()
+    (mupdf.fz_run_page if annots else mupdf.fz_run_page_contents)(p, dev, m or mupdf.FzMatrix(), mupdf.FzCookie())
+
+
+def read_page(page: pymupdf.Page, annots: bool, glyphs: Glyphs) -> _Reader:
+    """จดคำสั่งวาดของหน้า. ผล: .ops, .hard, .full (ซับซ้อนเกินไป ใช้ภาพทั้งหน้า)."""
+    dev = _Reader(QRectF(0, 0, page.rect.width, page.rect.height), glyphs)
     try:
-        run(p, dev, mupdf.FzMatrix(), mupdf.FzCookie())
+        run(page, dev, annots)
         mupdf.fz_close_device(dev)
     except Exception as e:
         dev.error = e; dev.full = True
@@ -425,10 +469,10 @@ def _boxes(p: QPainterPath):
     return out
 
 
-def paint(p: QPainter, dev: _Reader, m: QTransform, gray: bool, snap: bool = True):
+def paint(p: QPainter, dev: _Reader, m: QTransform, gray: bool, snap: bool = True, start: int = 0, stop: int | None = None):
     """วาดคำสั่งที่จดไว้. m = จาก pt ของหน้าไปเป็นจุดของเครื่องพิมพ์. snap=False ใช้ตอนตรวจเทียบภาพ (สีแบบบนจอ)."""
     p.setPen(Qt.NoPen)
-    for kind, data, colors, clips, box in dev.ops:
+    for kind, data, colors, clips, box in dev.ops[start:stop]:
         if colors is not None:
             rgb = colors[0 if snap else 1]
             v = round(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]); c = QColor(v, v, v) if gray else QColor(*rgb)

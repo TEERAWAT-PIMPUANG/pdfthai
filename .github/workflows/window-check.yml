@@ -43,5 +43,13 @@ jobs:
             python tests\ci_print_check.py . $p.Name
             python tests\ci_print_check.py ..\old $p.Name
           }
-          Get-ChildItem $env:TEMP\pdftprint* -Recurse -File | Select-Object FullName,Length | Format-Table -AutoSize
+          choco install ghostscript -y --no-progress | Select-Object -Last 3
+          $gs = (Get-ChildItem "C:\Program Files\gs" -Recurse -Filter gswin64c.exe | Select-Object -First 1).FullName
+          Get-ChildItem $env:TEMP\pdftprint*\*.out | ForEach-Object {
+            $h = -join [char[]](Get-Content $_.FullName -AsByteStream -TotalCount 12); "$($_.FullName) $($_.Length) $h"
+            if ($h -match "%!PS" -or $h -match "%-12345X") {
+              & $gs -q -dNOPAUSE -dBATCH -dSAFER -r600 -sDEVICE=pngmono "-sOutputFile=$($_.FullName).%d.png" $_.FullName 2>&1 | Select-Object -First 5
+            }
+          }
+          python tests\crop_tmp.py
           exit 0

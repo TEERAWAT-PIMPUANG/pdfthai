@@ -85,7 +85,8 @@ class PrintDialog(QDialog):
         self.ck_rotate = QCheckBox("หมุนหน้าแนวนอนให้พอดีกระดาษอัตโนมัติ"); self.ck_rotate.setChecked(True)
         self.ck_annots = QCheckBox("พิมพ์ไฮไลต์ / โน้ต / คอมเมนต์"); self.ck_annots.setChecked(True)
         self.ck_gray = QCheckBox("พิมพ์ขาวดำ (ประหยัดหมึกสี)")
-        for ck in (self.ck_rotate, self.ck_annots, self.ck_gray):
+        self.ck_image = QCheckBox("พิมพ์เป็นภาพ (ใช้เมื่อตัวหนังสือหายหรือเพี้ยนบนกระดาษ)")
+        for ck in (self.ck_rotate, self.ck_annots, self.ck_gray, self.ck_image):
             ck.toggled.connect(self._refresh); f.addRow("", ck)
         left.addStretch(1)
 
@@ -123,7 +124,7 @@ class PrintDialog(QDialog):
     def options(self) -> PrintOptions:
         return PrintOptions(pages=self._pages(), scaling=self.cb_scale.currentData(),
                             annots=self.ck_annots.isChecked(), auto_rotate=self.ck_rotate.isChecked(),
-                            grayscale=self.ck_gray.isChecked())
+                            grayscale=self.ck_gray.isChecked(), as_image=self.ck_image.isChecked())
 
     def _apply_to_printer(self):
         name = self.cb_printer.currentData()
