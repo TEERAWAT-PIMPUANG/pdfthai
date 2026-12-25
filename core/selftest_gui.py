@@ -866,6 +866,104 @@ def _(b):
     return not bad, "; ".join(bad or out)
 
 
+@check("F1 page lists every command that has a shortcut, fits 1280x720 without scrolling, opens and closes with the same key")
+def _(b):
+    import re
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtGui import QAction, QFontMetrics
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel
+    from . import i18n
+    from .keysheet import keys_of
+    old, out, bad = i18n.LANG, [], []
+    try:
+        for lang in ("th", "en"):
+            i18n.LANG = lang; w = b.win(pages_doc(1), size=(1280, 720)); QTest.keyClick(w, Qt.Key_F1); b.pump(150); s = w.key_sheet
+            shown = {k for _n, ks in s.rows for k in ks}; short = {k.split("+")[-1] for _n, ks in s.rows if len(ks) > 1 for k in ks}
+            miss = [a.text() for a in w.findChildren(QAction) if a.shortcuts() and "+".join(keys_of(a)) not in shown and not (a in (w.a_zout, w.a_rot_l) and "-" in short)]
+            thai = [n for n, ks in s.rows if lang == "en" and re.search("[\u0e00-\u0e7f]", n + "".join(ks))] + [x.text() for x in s.findChildren(QLabel) if lang == "en" and re.search("[\u0e00-\u0e7f]", x.text())]
+            if miss or thai or len(s.rows) < 50 or not s.isVisible():
+                bad.append((lang, "missing", miss, "not translated", thai, len(s.rows), s.isVisible()))
+            shut = []
+            for key in (Qt.Key_F1, Qt.Key_Escape):
+                s.isVisible() or w.show_keys(); QTest.keyClick(s, key); shut.append(not s.isVisible())
+            for width, height in ((1280, 720), (1092, 614), (800, 500)):
+                s.area = QRect(0, 0, width, height); s.popup(w.all_btn); b.pump(80); bars = s.scroll.verticalScrollBar().maximum(), s.scroll.horizontalScrollBar().maximum()
+                cut = [x.text() for x in s.findChildren(QLabel) if QFontMetrics(x.font()).horizontalAdvance(x.text()) > x.width() + 1]
+                if s.width() > width or s.height() > height or cut or width > 1000 and any(bars):
+                    bad.append((lang, width, s.width(), s.height(), bars, cut))
+                out.append(f"{lang} {width}: {s.width()}x{s.height()}"); s.close()
+            chip = next((c for c, a in w.all_tools.chips if a is w.a_keys), None); w.all_tools.popup(w.all_btn); chip and chip.click(); b.pump(100)
+            if shut != [True, True] or not chip or not s.isVisible() or w.all_tools.isVisible():
+                bad.append((lang, "closes with F1, Esc", shut, "from All tools", bool(chip), s.isVisible()))
+            s.close(); b.close()
+    finally:
+        i18n.LANG = old
+    return not bad, str(bad or out)
+
+
+@check("Thai keyboard: Ctrl with = - ] [ works (zoom, rotate, text size, picture layer, compare), Thai letters on those keys are still typed, other keyboards keep their own signs")
+def _(b):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from . import keys
+    C, S = Qt.ControlModifier, Qt.ShiftModifier; SIGN = {"=": (0x0E0A, 0xBB), "-": (0x0E02, 0xBD), "]": (0x0E25, 0xDD), "[": (0x0E1A, 0xDB)}      # ช ข ล บ + รหัสปุ่มของ Windows
+    ODD = {("-", C | S): 0x5F, ("[", C): 0x25}; board, ask = {vk: ch for ch, vk in SIGN.values()}, keys._prints      # ที่ Windows ส่งมาจริงแทนตัวไทย (จาก ci_keys_check)
+
+    def press(to, sign, mods=C):
+        k, vk = SIGN[sign]; k = ODD.get((sign, mods), k)
+        for t in (QEvent.KeyPress, QEvent.KeyRelease):
+            b.qa.sendEvent(to, QKeyEvent(t, k, mods, 0, vk, 0, "" if mods & C else chr(k)))
+        b.pump(40)
+    d = pages_doc(1); d[0].insert_image((60, 500, 160, 560), pixmap=pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 40, 24), False)); bad = []; keys._prints = lambda vk: board.get(vk, 0)
+    try:
+        n, turn = _thai_keys(b, d, press, SIGN, bad)
+        board = {0xDB: 0xDF, 0xBB: 0x2B, 0xDD: 0x800000B4}      # แป้นเยอรมัน: ß + และปุ่มเน้นเสียง
+        same = [k for k, vk in ((0xDF, 0xDB), (int(Qt.Key_Plus), 0xBB), (int(Qt.Key_A), 0x41), (int(Qt.Key_Dead_Acute), 0xDD)) if int(keys.real_key(QKeyEvent(QEvent.KeyPress, k, C, 0, vk, 0, ""))) != k]
+        if same:
+            bad.append(f"German keyboard changed {same}")
+    finally:
+        keys._prints = ask
+    return not bad, "; ".join(bad) or f"text size {n}, turned {turn}"
+
+
+def _thai_keys(b, d, press, SIGN, bad):
+    from PySide6.QtCore import Qt
+    C, S = Qt.ControlModifier, Qt.ShiftModifier
+    w = b.win(d); v = w.viewer; w.activateWindow(); b.pump(80); z = [v.zoom]
+    for s in "=-":
+        press(v, s); z.append(v.zoom)
+    if not z[1] > z[0] or not z[2] < z[1]:
+        bad.append(f"zoom {z}")
+    turn = [w.doc[0].rotation]
+    for s in "=--":
+        press(v, s, C | S); turn.append(w.doc[0].rotation)
+    if turn != [0, 90, 0, 270]:
+        bad.append(f"rotate {turn}")
+    while w.doc[0].rotation:                                # กลับหน้าตรงโดยไม่พึ่งคีย์ลัด
+        w.rotate(90)
+    w.set_mode("edittext"); b.pump(60); w._start_inline(0, v.paras_on(0)[0]); ed = v.inline.edit; size = v.inline.size_box; n = [size.value()]
+    for s in "][[":
+        press(ed, s); n.append(size.value())
+    if n != [n[0], n[0] + 1, n[0], n[0] - 1]:
+        bad.append(f"text size {n}")
+    before = ed.toPlainText(); [press(ed, s, Qt.NoModifier) for s in "=-]["]
+    if len(ed.toPlainText()) != len(before) + 4 or not all(chr(SIGN[s][0]) in ed.toPlainText() for s in SIGN):
+        bad.append(f"typed letters {ed.toPlainText()!r}")
+    v.inline.cancel(); b.pump(60); v.select_obj(0, v.objs_on(0)[0].rect); b.pump(60); layer = []
+    for s in "][":
+        press(v.pages[0], s); b.pump(120); o = v.selected_obj(0); layer.append(o and v.layer_of(0, o))
+    if layer != ["front", "back"]:
+        bad.append(f"picture layer {layer}")
+    c = w.compare_files(); c.activateWindow(); b.pump(80); z = [c.panes[0].zoom]
+    for s in "=-":
+        press(c, s); z.append(c.panes[0].zoom)
+    if not z[1] > z[0] or not z[2] < z[1]:
+        bad.append(f"compare zoom {z}")
+    c.close()
+    return n, turn
+
+
 @check("the title bar (move, minimize, maximize, close) is always inside the screen: opened, restored from full screen, minimized then a file opened, tab moved out, compare")
 def _(b):
     from PySide6.QtCore import QRect

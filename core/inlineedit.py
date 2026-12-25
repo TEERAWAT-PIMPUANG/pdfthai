@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QLabe
 
 from . import reflow
 from .chrome import NumBox, StyleRow, build_inspector
+from .keys import real_key
 from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, clean_text, draw_underlines
 from .thaitext import tokenize
 
@@ -254,7 +255,7 @@ class _Edit(QTextEdit):
 
     # ---- แป้นพิมพ์
     def keyPressEvent(self, e):
-        k, mods = e.key(), e.modifiers() & ~Qt.KeypadModifier
+        k, mods = real_key(e), e.modifiers() & ~Qt.KeypadModifier
         if mods & Qt.ControlModifier and k in (Qt.Key_Greater, Qt.Key_Less, Qt.Key_BracketRight, Qt.Key_BracketLeft):
             self.size_step.emit(1.0 if k in (Qt.Key_Greater, Qt.Key_BracketRight) else -1.0); return   # Ctrl+] / Ctrl+[ = ขยาย/ย่อ
         if k in (Qt.Key_Return, Qt.Key_Enter) and mods & Qt.ControlModifier:

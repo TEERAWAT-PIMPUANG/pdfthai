@@ -41,6 +41,14 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.84: หน้าคีย์ลัดทั้งหมด (F1)
+    "คีย์ลัดทั้งหมด": "Keyboard shortcuts", "F1 หรือ Esc = ปิด": "F1 or Esc = close", "เครื่องมือ (กดตัวเดียว)": "Tools (one key)", "แก้ไขและค้นหา": "Edit and find",
+    "หน้าจอและหน้า": "View and pages", "ตอนพิมพ์ข้อความ": "While typing", "บนหน้า": "On the page", "หน้าต่างเปรียบเทียบ": "Compare window",
+    "จุดต่างถัดไป / ก่อนหน้า": "Next / previous difference", "ตัวหนา / เอียง / ขีดเส้นใต้": "Bold / italic / underline", "ตัวอักษรใหญ่ขึ้น / เล็กลง": "Bigger / smaller text",
+    "ช่องฟอร์มถัดไป": "Next form field", "ลบสิ่งที่เลือก": "Delete selected", "ขยับ 1 pt (Shift = 10 pt)": "Move 1 pt (Shift = 10 pt)", "เก็บข้อความที่พิมพ์": "Finish typing", "เลือกข้อความทั้งหน้า": "Select all text on page",
+    "กลับเครื่องมือชี้": "Back to Pointer", "ซูมด้วยเมาส์": "Zoom with the mouse", "แสดง/ซ่อนแถบเมนู": "Show / hide menu bar", "หน้าคีย์ลัดนี้": "This page",
+    "ล้อเมาส์": "Wheel", "จุดที่พบถัดไป / ก่อนหน้า": "Next / previous match", "หน้าก่อน / ถัดไป": "Previous / next page", "ซูมเข้า / ออก": "Zoom in / out", "หมุนขวา / ซ้าย": "Rotate right / left",
+    "เลิกทำ / ทำซ้ำ": "Undo / redo", "พับแผงขวา": "Collapse right panel", "รูป: ไว้หน้า / หลังข้อความ": "Image: before / behind text",
     # v0.6.80: บันทึกปลอดภัย (ไดรฟ์เครือข่าย / คนอื่นแก้ไฟล์เดียวกัน / ลายเซ็นดิจิทัล)
     "ไฟล์นี้มีลายเซ็นดิจิทัล — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้ (โปรแกรมจะถามก่อนบันทึกทับ)": "This file has a digital signature — editing and saving makes the signature invalid (you will be asked before it is overwritten)",
     "[มีลายเซ็นดิจิทัล] เปิดไฟล์แล้ว — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้": "[Digitally signed] File opened — editing and saving makes the signature invalid",

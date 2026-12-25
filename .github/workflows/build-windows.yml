@@ -81,6 +81,10 @@ jobs:
         shell: pwsh
         run: python tests\ci_save_check.py
 
+      - name: Test every keyboard shortcut with the English and the Thai keyboard (real key presses)
+        shell: pwsh
+        run: python tests\ci_keys_check.py
+
       - name: Test printing through a real Windows printer driver (sharp text, same look)
         shell: pwsh
         run: python tests\ci_print_check.py
