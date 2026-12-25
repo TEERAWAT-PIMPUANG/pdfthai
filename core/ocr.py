@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Callable
 
 import pymupdf
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect
+from PySide6.QtGui import QImage, QPainter
 
 from .pagetree import content_only, erase_rects, insert_pages
 from .paths import app_dir
@@ -104,24 +106,34 @@ def _run_tesseract_tsv(pix, exe, tessdata, language, workdir, page_mode: bool = 
     return words
 
 
-def _is_mark_noise(text: str) -> bool:
-    """บรรทัดขยะที่เกิดจาก Tesseract อ่านวรรณยุกต์ลอยเป็นอักษรอังกฤษ เช่น 'id pg a'."""
+def _is_mark_noise(ws: list[dict], page_h: float) -> bool:
+    """บรรทัดขยะที่เกิดจาก Tesseract อ่านวรรณยุกต์ลอยเป็นอักษรอังกฤษ เช่น 'id pg a'.
+    คำสั้นที่อ่านชัดไม่ใช่ขยะ ('B/L NO. :', 'No.', 'ETA', 'KGS'): เคยทิ้งจนคลิกแก้ไม่ได้ (LESSONS 0.6.82).
+    วัดจริง: ขยะที่ยาว 2 ตัวขึ้นไปมั่นใจไม่เกิน 40% ที่เหลือเป็นตัวเดียว เตี้ยกว่าครึ่งบรรทัด."""
+    text = " ".join(w["text"] for w in ws)
     if re.search(rf"[{_TH}0-9]", text):
         return False
-    letters = re.sub(r"[^A-Za-z]", "", text)
-    return len(letters) <= 6 and all(len(t) <= 3 for t in text.split())
+    if len(re.sub(r"[^A-Za-z]", "", text)) > 6 or any(len(t) > 3 for t in text.split()):
+        return False
+    for w in ws:
+        n = len(re.sub(r"[^A-Za-z]", "", w["text"]))
+        if n >= 2 and w["conf"] >= LOOK_CONF:
+            return False
+        if re.fullmatch(r"[A-HK-Z][.:)]?", w["text"]) and w["conf"] >= 85 and w["h"] >= 0.6 * page_h:
+            return False
+    return True
 
 
 REVIEW_CONF = 70     # คำที่ Tesseract มั่นใจต่ำกว่านี้ = ขึ้นป้าย [ตรวจ]
 
 
 def _review_boxes(ws: list[dict]) -> list[tuple]:
-    """คำที่ควรตรวจ: คำไทยที่ Tesseract มั่นใจ < 70% (วรรณยุกต์หลุดบ่อย) หรือคำใดๆ < 40%;
+    """คำที่ควรตรวจ: คำไทยที่ Tesseract มั่นใจ < 70% (วรรณยุกต์หลุดบ่อย) หรือคำใดๆ < 40% (อ่านซ้ำแล้วได้ไม่เหมือนรอบแรก: < 80%);
     คำที่ติดกันรวมเป็นกรอบเดียว (ป้ายเดียว ไม่รกหน้า)."""
     out = []
     for w in ws:
         th = bool(re.search(rf"[{_TH}]", w["text"]))
-        if w["conf"] < (REVIEW_CONF if th else 40):
+        if w["conf"] < (REVIEW_CONF if th else 80 if w.get("again") else 40):
             b = (w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"])
             if out and b[0] - out[-1][2] < 1.5 * w["h"]:
                 a = out[-1]
@@ -141,36 +153,173 @@ def join_words(ws: list[dict], h: float) -> str:
     return t.replace("ํา", "ำ")
 
 
-def _group_lines(words: list[dict], min_conf: float) -> list[dict]:
-    from .thaifix import fix_thai
-    lines: dict = {}
+def _parts(words: list[dict]) -> list[tuple]:
+    """คำ -> [(บรรทัด, ความสูงตัวอักษร, คำในช่องนั้น)].
+    Tesseract มักรวม "ป้ายชื่อ ......... ตัวเลข" ที่ห่างกันมากเป็นบรรทัดเดียว: ตัดเป็นช่องแยก
+    (ไม่งั้นแก้/ย้ายข้อความแล้วตัวอักษรถูกยืดคร่อมช่องว่าง และตำแหน่งตัวอักษรเพี้ยน)"""
+    lines, out = {}, []
     for w in words:
-        if w["conf"] < min_conf:
-            continue
         lines.setdefault(w["line"], []).append(w)
-    out = []
     for key in sorted(lines):
         ws = sorted(lines[key], key=lambda w: w["x"])
-        # Tesseract มักรวม "ป้ายชื่อ ......... ตัวเลข" ที่ห่างกันมากเป็นบรรทัดเดียว: ตัดเป็นช่องแยก
-        # (ไม่งั้นแก้/ย้ายข้อความแล้วตัวอักษรถูกยืดคร่อมช่องว่าง และตำแหน่งตัวอักษรเพี้ยน)
-        h = sorted(w["h"] for w in ws)[len(ws) // 2]
-        parts, cur = [], [ws[0]]
+        hs = sorted(w["h"] for w in ws if w["h"] >= 6) or [6]      # เส้นประในฟอร์มถูกอ่านเป็นตัวอักษรสูง 3 จุด: ไม่นับ
+        h = hs[len(hs) // 2]
+        cur = [ws[0]]
         for w in ws[1:]:
-            prev = cur[-1]
-            if w["x"] - (prev["x"] + prev["w"]) > 2.0 * h:
-                parts.append(cur); cur = []
+            if w["x"] - (cur[-1]["x"] + cur[-1]["w"]) > 2.0 * h:
+                out.append((key, h, cur)); cur = []
             cur.append(w)
-        parts.append(cur)
-        for ws in parts:
-            raw = join_words(ws, h)
-            if _is_mark_noise(raw):
+        out.append((key, h, cur))
+    return out
+
+
+LOOK_CONF = 60       # คำที่มั่นใจต่ำกว่านี้ = อ่านบรรทัดนั้นใหม่แบบตัดเฉพาะส่วน
+_size = lambda w: len(re.sub(r"[^\w]", "", w["text"]))
+
+
+_bare = lambda ws: re.sub(r"[^\w]", "", "".join(w["text"] for w in ws))
+
+
+def _sure(ws: list[dict]) -> float:
+    """ความมั่นใจเฉลี่ยต่อตัวอักษร."""
+    n = sum(_size(w) for w in ws)
+    return sum(_size(w) * w["conf"] for w in ws) / n if n else 0.0
+
+
+def _doubts(ws: list[dict]) -> list[tuple]:
+    """ช่วงคำที่ไม่มั่นใจในบรรทัด -> [(คำ, ซ้ายสุด, ขวาสุด)] ขอบ = คำที่มั่นใจข้างๆ."""
+    out, run, left = [], [], -1e9
+    for w in ws:
+        if w["conf"] >= LOOK_CONF:
+            if run:
+                out.append((run, left, w["x"]))
+            run, left = [], w["x"] + w["w"]
+        else:
+            run.append(w)
+    return out + ([(run, left, 1e9)] if run else [])
+
+
+def _span(ws: list[dict]) -> tuple:
+    return (min(w["x"] for w in ws), min(w["y"] for w in ws),
+            max(w["x"] + w["w"] for w in ws), max(w["y"] + w["h"] for w in ws))
+
+
+def _page_h(words: list[dict]) -> int:
+    """ความสูงตัวอักษรทั่วไปของหน้า."""
+    hs = sorted(w["h"] for w in words if w["h"] >= 6)
+    return hs[len(hs) // 2] if hs else 0
+
+
+def _twice(a: list[dict], b: list[dict]) -> bool:
+    """ข้อความเดียวที่ Tesseract อ่านเป็น 2 บรรทัดซ้อนกัน ('escription of Goods' + 'inti f Good')."""
+    if not all(any(_size(w) >= 2 for w in ws) for ws in (a, b)):
+        return False
+    p, q = _span(a), _span(b)
+    w, h = min(p[2], q[2]) - max(p[0], q[0]), min(p[3], q[3]) - max(p[1], q[1])
+    return w >= 0.5 * min(p[2] - p[0], q[2] - q[0]) and h >= 0.5 * min(p[3] - p[1], q[3] - q[1])
+
+
+def _second_look(pix, words: list[dict], read: Callable) -> list[dict]:
+    """อ่านส่วนที่ไม่มั่นใจซ้ำ: ข้อความคนละคอลัมน์ที่อยู่ระดับใกล้กัน Tesseract รวมเป็นบรรทัดเดียวแล้วอ่านเพี้ยน
+    (เลข B/L มั่นใจ 16% -> ตัดมาอ่านเดี่ยวๆ ได้ 83%). ตัดทุกส่วนมาเรียงในภาพเดียว = เรียก Tesseract เพิ่มแค่ 1 ครั้งต่อหน้า."""
+    todo, parts, page_h = [], _parts(words), _page_h(words)
+    while parts:
+        key, h, ws = parts.pop(0)
+        same = [p for p in parts if _twice(ws, p[2])]
+        if same:
+            parts = [p for p in parts if not any(p is q for q in same)]
+            group = sorted([(key, h, ws), *same], key=lambda p: -sum(map(_size, p[2])))
+            todo.append((*group[0][:2], [p[2] for p in group]))      # ใช้เลขบรรทัดของตัวหลัก ไม่ใช่ของเศษวรรณยุกต์
+        elif any(w["conf"] < LOOK_CONF and _size(w) >= 2 and w["h"] >= 0.5 * page_h for w in ws):
+            todo.append((key, h, [ws]))           # เตี้ยกว่าครึ่ง = เส้นประ/เศษวรรณยุกต์; ตัดทั้งช่อง (ตัดแคบกว่านี้อ่านผิดเพิ่ม)
+    if not todo:
+        return words
+    # QImage ใช้ในเธรดเบื้องหลังได้ (MuPDF ไม่ได้: หน้าจออาจกำลังวาดหน้าอยู่)
+    src = QImage.fromData(pix if isinstance(pix, bytes) else pix.tobytes("png"))
+    if src.isNull():
+        return words
+    spots, y = [], 40
+    for _, h, group in todo:
+        p, b = max(4, round(0.3 * h)), _span(sum(group, []))
+        x = max(p, round(h))                      # เผื่อข้าง 1 ตัวอักษร: ตัวแรกที่รอบแรกอ่านตก ('escription' -> 'Description')
+        r = QRect(b[0] - x, b[1] - p, b[2] - b[0] + 2 * x, b[3] - b[1] + 2 * p) & src.rect()
+        spots.append((r, y)); y += r.height() + max(40, h)
+    sheet = QImage(max(r.width() for r, _ in spots) + 80, y, QImage.Format_RGB888)
+    sheet.fill(0xFFFFFFFF)
+    sheet.setDotsPerMeterX(src.dotsPerMeterX()); sheet.setDotsPerMeterY(src.dotsPerMeterY())
+    qp = QPainter(sheet)
+    for r, y in spots:
+        qp.drawImage(QPoint(40, y), src, r)
+    qp.end()
+    buf = QBuffer(); buf.open(QIODevice.WriteOnly); sheet.save(buf, "PNG", 90)
+    new = read(bytes(buf.data()))
+    count = lambda ws: sum(map(_size, ws))
+    gone, out = set(), []
+
+    def swap(old, sub, key):
+        gone.update(id(w) for w in old)
+        out.extend({**w, "line": key, "again": True} for w in sub)
+    for (key, h, group), (r, y) in zip(todo, spots):
+        b = _span(sum(group, []))
+        rows = {}                                 # บรรทัดหลักเท่านั้น: เศษวรรณยุกต์/เส้นตารางที่ติดขอบมาเป็นบรรทัดแยก
+        for w in new:
+            if y - 10 <= w["y"] + w["h"] / 2 <= y + r.height() + 10:
+                rows.setdefault(w["line"], []).append({**w, "x": w["x"] - 40 + r.x(), "y": w["y"] - y + r.y()})
+        got = [w for w in max(rows.values(), key=count, default=[])      # เส้นตารางข้างข้อความ = '|'
+               if not re.fullmatch(r"[|¦!\[\]{}_—-]+", w["text"]) or (w["h"] < 1.5 * h and b[0] <= w["x"] + w["w"] / 2 <= b[2])]
+        if len(group) > 1:
+            if _sure(got) >= max(75, _sure(group[0]) - 5) and count(got) >= 0.9 * count(group[0]):
+                swap(sum(group, []), got, key)
+            continue
+        for run, x0, x1 in _doubts(group[0]):     # แทนเฉพาะช่วงที่ไม่มั่นใจ คำที่อ่านชัดแล้วไม่แตะ
+            sub = [w for w in got if x0 < w["x"] + w["w"] / 2 < x1]
+            if _sure(sub) < _sure(run) + 5 or count(sub) < 0.6 * count(run):
                 continue
-            text = fix_thai(raw)          # เติมวรรณยุกต์/สระที่ OCR ทำหล่น (เทียบพจนานุกรม)
-            x0 = min(w["x"] for w in ws); y0 = min(w["y"] for w in ws)
-            x1 = max(w["x"] + w["w"] for w in ws); y1 = max(w["y"] + w["h"] for w in ws)
-            review = _review_boxes(ws)
-            out.append({"text": text, "bbox": (x0, y0, x1, y1), "block": key[0],
-                        "fixed": text != raw, "review": review})
+            if re.search(f"[{_TH}]", _bare(sub)) and not re.search(f"[{_TH}]", _bare(group[0])):
+                continue                          # ทั้งช่องไม่มีไทยเลย: 'NO.' ไม่ใช่ 'เงอ'
+            if _bare(sub) == _bare(run) and min(w["conf"] for w in run) >= 30:
+                continue                          # ต่างกันแค่เครื่องหมาย (31,350.00 กับ 31.350.00): คงผลจากทั้งหน้า
+            swap(run, sub, key)
+    return [w for w in words if id(w) not in gone] + out
+
+
+def read_words(pix, exe, tessdata, language, workdir, threads: int = 0) -> list[dict]:
+    """อ่านทั้งภาพ แล้วอ่านส่วนที่ไม่มั่นใจซ้ำ (รอบสองล้ม = ใช้ผลรอบแรก)."""
+    read = lambda p: _run_tesseract_tsv(p, exe, tessdata, language, workdir, threads=threads)
+    words = read(pix)
+    try:
+        return _second_look(pix, words, read)
+    except Exception:
+        job = getattr(_running, "job", None)
+        if job is not None and job.stopped:
+            raise
+        return words
+
+
+def _keep(words: list[dict], min_conf: float) -> list[dict]:
+    """ตัดคำที่ไม่มั่นใจทิ้ง ยกเว้นคำที่อยู่ติดคำที่อ่านชัดในบรรทัดเดียวกัน (ตาเห็นว่ามีตัวหนังสือ ต้องคลิกแก้ได้; ขึ้นป้าย [ตรวจ])."""
+    out = []
+    for _, h, ws in _parts(words):
+        good = any(w["conf"] >= LOOK_CONF and _size(w) >= 2 for w in ws)
+        out += [w for w in ws if w["conf"] >= min_conf or (good and _size(w) >= 2 and 0.5 * h <= w["h"] <= 1.8 * h)]
+    return out
+
+
+def _group_lines(words: list[dict], min_conf: float) -> list[dict]:
+    from .thaifix import fix_thai
+    words = _keep(words, min_conf)
+    page_h = _page_h(words)
+    out = []
+    for key, h, ws in _parts(words):
+        raw = join_words(ws, h)
+        if _is_mark_noise(ws, page_h):
+            continue
+        text = fix_thai(raw)          # เติมวรรณยุกต์/สระที่ OCR ทำหล่น (เทียบพจนานุกรม)
+        x0 = min(w["x"] for w in ws); y0 = min(w["y"] for w in ws)
+        x1 = max(w["x"] + w["w"] for w in ws); y1 = max(w["y"] + w["h"] for w in ws)
+        review = _review_boxes(ws)
+        out.append({"text": text, "bbox": (x0, y0, x1, y1), "block": key[0],
+                    "fixed": text != raw, "review": review})
     return out
 
 
@@ -190,10 +339,16 @@ def _add_invisible_text(page: pymupdf.Page, lines: list[dict], scale: float) -> 
                          render_mode=3, morph=(origin, pymupdf.Matrix(sx, 1)))
 
 
+def drawn_text(page: pymupdf.Page) -> bool:
+    """มีรูปทึบมากพอที่จะเป็นตัวหนังสือที่ถูกแปลงเป็นลายเส้น (หน้าว่าง/ตารางเปล่ามีไม่กี่ชิ้น)."""
+    with content_only(page):
+        return sum(k[0] == "fill-path" for k in page.get_bboxlog()) > 50
+
+
 def is_scanned_page(page: pymupdf.Page) -> bool:
-    """หน้าสแกน = มีรูปแต่ไม่มีข้อความ (ต้อง OCR ก่อนจึงจะแก้ข้อความได้)."""
+    """หน้าสแกน = มีรูปหรือตัวหนังสือที่เป็นลายเส้น (Print to PDF) แต่ไม่มีข้อความ (ต้อง OCR ก่อนจึงจะแก้ข้อความได้)."""
     try:
-        return page_needs_ocr(page) and bool(page.get_images())
+        return page_needs_ocr(page) and (bool(page.get_images()) or drawn_text(page))
     except Exception:
         return False
 
@@ -210,7 +365,7 @@ def ocr_png_lines(png: bytes, tessdata: str, exe: str, language: str = "tha+eng"
     """OCR ภาพหน้าเดียว -> บรรทัด (พิกัดพิกเซล) — ทำในเธรดแยกได้."""
     pix = pymupdf.Pixmap(png)
     with tempfile.TemporaryDirectory() as tmp:
-        words = _run_tesseract_tsv(pix, exe, tessdata, language, tmp)
+        words = read_words(pix, exe, tessdata, language, tmp)
     return _group_lines(words, min_conf)
 
 
@@ -288,7 +443,7 @@ def ocr_image_lines(pix: pymupdf.Pixmap, rect: pymupdf.Rect, tessdata: str, exe:
                     min_conf: float = 30.0, dpi: int = 300) -> list[dict]:
     """OCR รูปเดียวในหน้าผสม -> บรรทัดในพิกัดของหน้า (พิกเซลที่ dpi) เหมือน ocr_png_lines. ไม่แตะเอกสาร — ใช้ในเธรดแยกได้."""
     with tempfile.TemporaryDirectory() as tmp:
-        words = _run_tesseract_tsv(pix, exe, tessdata, language, tmp)
+        words = read_words(pix, exe, tessdata, language, tmp)
     return _image_lines(words, rect, min_conf, dpi)
 
 
@@ -389,7 +544,7 @@ def read_pages(docs: list, tessdata: str, exe: str, language: str = "tha+eng", d
     def read(png):
         job.begin()
         with tempfile.TemporaryDirectory() as tmp:
-            return _run_tesseract_tsv(png, exe, tessdata, language, tmp, threads=threads if workers > 1 else 0)
+            return read_words(png, exe, tessdata, language, tmp, threads=threads if workers > 1 else 0)
 
     def prepare(d, p, scan):
         page = docs[d][p]
