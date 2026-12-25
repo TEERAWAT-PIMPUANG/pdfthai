@@ -41,7 +41,7 @@ class Input(ctypes.Structure):
 
 # ปุ่มที่ไม่ใช่ตัวอักษร: (scan code, เป็นปุ่มชุดขยาย)
 NAMED = {"Tab": (0x0F, 0), "F1": (0x3B, 0), "F3": (0x3D, 0), "F4": (0x3E, 0), "F8": (0x42, 0), "PgUp": (0x49, 1), "PgDown": (0x51, 1), "Del": (0x53, 1), "Backspace": (0x0E, 0),
-         "Ctrl": (0x1D, 0), "Shift": (0x2A, 0), "Alt": (0x38, 0), "Esc": (0x01, 0), "Return": (0x1C, 0)}
+         "Ctrl": (0x1D, 0), "Shift": (0x2A, 0), "Alt": (0x38, 0), "Home": (0x47, 1), "End": (0x4F, 1), "Esc": (0x01, 0), "Return": (0x1C, 0)}
 qa = QApplication(sys.argv); qa.setStyle("Fusion"); bad = []
 US, TH = user.LoadKeyboardLayoutW("00000409", 0), user.LoadKeyboardLayoutW("0000041E", 0)
 

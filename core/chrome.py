@@ -215,7 +215,8 @@ ICONS = {
     "note": "M5 4h14v10l-6 6H5zM13 20v-6h6", "arrow": "M5 19L19 5M10 5h9v9", "line": "M5 19L19 5", "rect": "M4 6h16v12H4z",
     "ellipse": "M12 6c5 0 9 2.700 9 6s-4 6-9 6-9-2.700-9-6 4-6 9-6z", "pen": "M4 20l1.500-5L16 4.500l3.500 3.500L9 18.500zM14 6.500l3.500 3.500",
     "list": "M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01", "save": "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
-    "caret": "M6 9l6 6 6-6", "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z", "merge": "M9 9h11v11H9zM15 9V4H4v11h5",
+    "caret": "M6 9l6 6 6-6", "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z",
+    "saveall": "M8 3h9l3 3v11H8zM11 3v4h5V3M11 17v-5h6v5M16 20.500H4V7", "merge": "M9 9h11v11H9zM15 9V4H4v11h5",
     "compare": "M3 4h7v16H3zM14 4h7v16h-7M5.500 9h2M16.500 9h2M16.500 13h2", "img2pdf": "M7 3h7l5 5v13H7zM14 3v5h5M9 18l3-4 2 2 1-1 2 3",
     "props": "M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01", "folder": "M3 19V5h6l2 2h8v3M3 19l3-9h16l-3 9z",
     "newwin": "M14 4h6v6M20 4l-9 9M17 14v6H4V7h6", "close": "M6 6l12 12M18 6L6 18",
@@ -315,6 +316,33 @@ class NumBox(_Digits, QDoubleSpinBox):
     pass
 
 
+class PageBox(IntBox):
+    """ช่องเลขหน้าที่แถบล่าง: Enter = typed, คลิกที่อื่น = left, Esc = cancelled.
+    ไม่จำกัดค่าสูงสุดที่จำนวนหน้า: ถ้าจำกัด พิมพ์ 15 ในไฟล์ 12 หน้าจะเหลือแค่ 1 แล้วพาไปหน้า 1 เงียบๆ."""
+    typed = Signal(int)
+    left = Signal(int)
+    cancelled = Signal()
+
+    def __init__(self):
+        super().__init__(); self.setRange(1, 99999)
+
+    def set_pages(self, n: int):
+        """กว้างพอดีกับจำนวนหน้าของไฟล์ (ไม่กว้างตามค่าสูงสุด 5 หลัก)."""
+        self.ensurePolished(); self.setFixedWidth(self.sizeHint().width() - (5 - min(5, max(2, len(str(n))))) * self.fontMetrics().horizontalAdvance("9"))
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        if e.reason() != Qt.PopupFocusReason:
+            self.left.emit(self.value())
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.interpretText(); self.typed.emit(self.value()); e.accept(); return
+        if e.key() == Qt.Key_Escape:
+            self.cancelled.emit(); e.accept(); return
+        super().keyPressEvent(e)
+
+
 class StatusLabel(QLabel):
     """ข้อความแถบล่าง (บรรทัดเดียวเสมอ). ยาวเกินที่ = จบด้วย "…" และเอาเมาส์ชี้อ่านเต็มได้ — เดิมขาดกลางคำเงียบๆ
     ผลของคำสั่งและข้อผิดพลาดขึ้นที่นี่ จึงต้องอ่านได้ครบ. text() คืนข้อความเต็มเสมอ."""
@@ -352,11 +380,12 @@ class AllTools(QFrame):
     """ทุกคำสั่งของโปรแกรม (Ctrl+K): 5 คอลัมน์กว้าง-สูงเท่ากัน เห็นครบโดยไม่ต้องเลื่อน, การตั้งค่าโปรแกรมแยกไว้แถบล่าง.
     พิมพ์ค้นหาได้ (Enter = คำสั่งแรกที่มีกรอบ + คำว่า Enter, ↓ = เลื่อนไปเลือกเอง). คลิก = ใช้คำสั่งแล้วปิด.
 
-    columns = [[(ชื่อหมวด, [คำสั่ง]), ...] ต่อคอลัมน์], footer = [(ป้าย, [คำสั่ง]), ...] ต่อแถว."""
+    columns = [[(ชื่อหมวด, [คำสั่ง]), ...] ต่อคอลัมน์], footer = [(ป้าย, [คำสั่ง]), ...] ต่อแถว.
+    more = (ชื่อหมวด, [คำสั่ง]) ที่มีปุ่มอยู่ที่อื่นแล้ว: ปกติไม่แสดง (แผงกระชับเท่าเดิม) แต่พิมพ์ค้นหาแล้วเจอ."""
     ROW_H = 27
     MIN_COL, GAP, PAD = 176, 8, 14
 
-    def __init__(self, parent, columns: list, footer: list = ()):
+    def __init__(self, parent, columns: list, footer: list = (), more: tuple = ()):
         super().__init__(parent, Qt.Popup)
         self.setObjectName("allTools")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -383,6 +412,11 @@ class AllTools(QFrame):
                 lab = QLabel(title); lab.setObjectName("grpTitle"); lab.setFixedHeight(self.ROW_H if n else self.ROW_H - 3); lab.setContentsMargins(8, 0, 0, 2)
                 bl.addWidget(lab); self.parts.append((lab, [self._item(a, bl) for a in acts]))
             bl.addStretch(1); self.cards.append((card, [b for _l, bs in self.parts[-len(col):] for b in bs]))
+        self.more = []                                       # เหมือน cards แต่ขึ้นเฉพาะตอนค้นหา
+        if more:
+            card = QFrame(self.body); card.setObjectName("toolCard"); card.hide(); bl = QVBoxLayout(card); bl.setContentsMargins(6, 7, 6, 7); bl.setSpacing(0)
+            lab = QLabel(more[0]); lab.setObjectName("grpTitle"); lab.setFixedHeight(self.ROW_H - 3); lab.setContentsMargins(8, 0, 0, 2); bl.addWidget(lab)
+            self.more = [(card, lab, [self._item(a, bl, keep=False) for a in more[1]])]; bl.addStretch(1)
         self.none = QLabel("ไม่พบเครื่องมือที่ค้นหา", self); self.none.setObjectName("sub"); self.none.setAlignment(Qt.AlignCenter); self.none.hide()
         sc = QScrollArea(); sc.setObjectName("allScroll"); sc.setWidget(self.body); sc.setWidgetResizable(True)
         sc.setFrameShape(QFrame.NoFrame); sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.scroll = sc
@@ -401,10 +435,15 @@ class AllTools(QFrame):
         self._ncols, self._first = 0, None
         self.area = None                                # พื้นที่จอที่ใช้ได้ (เทสต์กำหนดเอง)
 
-    def _item(self, a, lay, chip=False):
+    def _items(self) -> list:
+        return [b for b, _a in self.chips] + [b for _c, _l, bs in self.more for b in bs]
+
+    def _item(self, a, lay, chip=False, keep=True):
         b = _ToolItem(a, self.ROW_H, chip)
         b.clicked.connect(lambda _=False, a=a: (self.close(), a.trigger()))
-        lay.addWidget(b); self.chips.append((b, a))
+        lay.addWidget(b)
+        if keep:
+            self.chips.append((b, a))
         return b
 
     def _arrange_foot(self, room: int) -> int:
@@ -433,7 +472,7 @@ class AllTools(QFrame):
         while self.grid.count():
             self.grid.takeAt(0)
         n = 0
-        for card, bs in self.cards:
+        for card, bs in self.cards + [(c, bs) for c, _l, bs in self.more]:
             on = any(not b.isHidden() for b in bs); card.setVisible(on)
             if on:
                 self.grid.addWidget(card, n // self._ncols, n % self._ncols); n += 1
@@ -442,19 +481,20 @@ class AllTools(QFrame):
     def _filter(self, text: str):
         q = " ".join(text.split()).lower()
         name = lambda b: q in b.label.lower() or q in b.action_.text().lower()
-        hits = {b for lab, bs in self.parts for b in bs if not q or name(b) or q in lab.text().lower()}
+        extra = [(lab, bs) for _c, lab, bs in self.more]; parts = self.parts + extra      # extra: ชื่อหมวดไม่นับ ไม่งั้นค้น "แท็บ" ได้ทั้งหมวด
+        hits = {b for lab, bs in self.parts for b in bs if not q or name(b) or q in lab.text().lower()} | {b for _l, bs in extra for b in bs if q and name(b)}
         if not hits:                                   # ไม่มีชื่อไหนตรง ค่อยดูคำอธิบาย (ไม่งั้นได้คำสั่งที่ไม่เกี่ยวปนมา)
-            hits = {b for b, a in self.chips if q in a.toolTip().lower()}
-        for lab, bs in self.parts:
+            hits = {b for b in self._items() if q in b.action_.toolTip().lower()}
+        for lab, bs in parts:
             for b in bs:
                 b.setVisible(b in hits)
             lab.setVisible(any(b in hits for b in bs))
         self._arrange()
-        shown = [b for b, _a in self.chips if not b.isHidden()]
+        shown = [b for b in self._items() if not b.isHidden()]
         # ชื่อขึ้นต้นด้วยคำที่พิมพ์มาก่อน แล้วค่อยชื่อที่มีคำนั้น แล้วค่อยคำอธิบาย
         rank = lambda b: (0 if b.label.lower().startswith(q) else 1 if q in b.label.lower() else 2) + 3 * b.chip      # การตั้งค่าไว้หลังเครื่องมือ
         self._first = min((b for b in shown if b.isEnabled()), key=rank, default=None) if q else None
-        for b, _a in self.chips:
+        for b in self._items():
             b.mark(b is self._first)
         self.none.setVisible(not shown)
 
@@ -464,7 +504,7 @@ class AllTools(QFrame):
 
     def eventFilter(self, obj, e):
         if obj is self.find and e.type() == QEvent.KeyPress and e.key() == Qt.Key_Down:
-            b = self._first or next((b for b, _a in self.chips if not b.isHidden() and b.isEnabled()), None)
+            b = self._first or next((b for b in self._items() if not b.isHidden() and b.isEnabled()), None)
             if b is not None:
                 b.setFocus(Qt.TabFocusReason)
             return True
@@ -473,7 +513,7 @@ class AllTools(QFrame):
     def popup(self, anchor: QWidget | None = None):
         scrn = (anchor.screen() if anchor is not None else None) or QGuiApplication.primaryScreen()
         scr = self.area or scrn.availableGeometry()
-        for b, _a in self.chips:
+        for b in self._items():
             b.sync()
         room, bar = scr.width() - 20 - 2 * self.PAD - 2, self.scroll.verticalScrollBar().sizeHint().width() + 4
         n = max(1, len(self.cards))
@@ -484,7 +524,7 @@ class AllTools(QFrame):
         self._ncols = n
         need = max([b.need_width() for _c, bs in self.cards for b in bs] + [0]) + 12
         col = max(self.MIN_COL, min(need, (room - (n - 1) * self.GAP) // n))
-        for card, _bs in self.cards:
+        for card in [c for c, _bs in self.cards] + [c for c, _l, _bs in self.more]:
             card.setFixedWidth(col)
         self.find.clear(); self._filter("")
         hs = [card.sizeHint().height() for card, _bs in self.cards]                 # สูงพอดีการ์ดที่สูงสุดของแต่ละแถว

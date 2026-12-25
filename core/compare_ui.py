@@ -288,7 +288,7 @@ class CompareWindow(QMainWindow):
             cb = QComboBox(); cb.setMinimumWidth(120); cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); cb.setMinimumContentsLength(12)
             cb.activated.connect(lambda i, s=s: self._picked(s, i)); top.addWidget(cb, 1); self.combos.append(cb)
         self.go_btn = QPushButton(tr("เปรียบเทียบ")); self.go_btn.setObjectName("okBtn"); self.go_btn.clicked.connect(self.start); top.addWidget(self.go_btn)
-        for t, tip, fn in (("−", "ย่อ", lambda: self.set_zoom(self.panes[0].zoom / 1.2)), ("+", "ขยาย", lambda: self.set_zoom(self.panes[0].zoom * 1.2)), (tr("พอดี"), "พอดีความกว้าง", self.fit)):
+        for t, tip, fn in (("−", "ย่อ", lambda: self.set_zoom(self.panes[0].zoom / 1.2)), ("+", "ขยาย", lambda: self.set_zoom(self.panes[0].zoom * 1.2)), (tr("พอดี"), "กว้างพอดี", self.fit)):
             b = QPushButton(t); b.setToolTip(tr(tip)); b.clicked.connect(lambda _=False, f=fn: f()); top.addWidget(b)
         self.split = QSplitter(Qt.Horizontal); v.addWidget(self.split, 1)
         self.panes = [Pane(0), Pane(1)]
