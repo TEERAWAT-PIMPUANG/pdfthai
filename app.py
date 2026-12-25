@@ -37,6 +37,7 @@ from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
 from core import chrome
 from core.chrome import AllTools
 from core.find_ui import FindPanel
+from core.keysheet import KeySheet
 from core.inlineedit import InlineTextEditor
 from core import textbox as TB
 from core import formfield as FF
@@ -49,6 +50,7 @@ from core.image_ui import ImagePanel
 from core import i18n
 from core import onscreen, recent, recovery, safefile, start_ui
 from core.i18n import tr
+from core.keys import real_key, run_shortcut
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
@@ -864,7 +866,7 @@ class PageWidget(QLabel):
 
     def keyPressEvent(self, e):
         sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
-        k, ctrl = e.key(), bool(e.modifiers() & Qt.ControlModifier)
+        k, ctrl = real_key(e), bool(e.modifiers() & Qt.ControlModifier)
         edit = self.viewer.mode == "edittext"
         if self.viewer.mode in ("select", "area", "pointer", "comment") or (edit and not self.viewer.inline_active() and self.viewer.edge_hover is None):
             it = self.viewer.selected_ann(self.index)
@@ -2851,7 +2853,7 @@ class MainWindow(QMainWindow):
                                        "ให้ไฟล์ PDF ในเครื่องแสดงไอคอน PDFThai และดับเบิลคลิกแล้วเปิดด้วย PDFThai")
         m.addAction(self.a_default_pdf)
         m.addSeparator()
-        m.addAction(self._act("ออก", self.close, "Ctrl+Q"))
+        self.a_exit = self._act("ออก", self.close, "Ctrl+Q"); m.addAction(self.a_exit)
         self.comment_menu = QMenu("คอมเมนต์", self)
         for k in COMMENT_MODES:
             self.comment_menu.addAction(self.mode_actions[k])
@@ -2891,9 +2893,10 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.a_insert_img); m.addAction(self.a_paste)
         m.addSeparator()
-        m.addAction(self._act("ค้นหา", self._focus_search, "Ctrl+F"))
+        self.a_find = self._act("ค้นหา", self._focus_search, "Ctrl+F"); m.addAction(self.a_find)
         m.addAction(self.a_replace)
-        m.addAction(self._act("จุดที่พบถัดไป", lambda: self.do_search(1), "F3")); m.addAction(self._act("จุดที่พบก่อนหน้า", lambda: self.do_search(-1), "Shift+F3"))
+        self.a_find_next = self._act("จุดที่พบถัดไป", lambda: self.do_search(1), "F3"); self.a_find_prev = self._act("จุดที่พบก่อนหน้า", lambda: self.do_search(-1), "Shift+F3")
+        m.addAction(self.a_find_next); m.addAction(self.a_find_prev)
         m = mb.addMenu("มุมมอง")
         for a in (self.a_zin, self.a_zout, self.a_fit, None, self.a_prev, self.a_next, None,
                   self.a_next_tab, self.a_prev_tab):
@@ -2940,6 +2943,7 @@ class MainWindow(QMainWindow):
         self.a_about = self._act("เกี่ยวกับ", lambda: QMessageBox.about(
             self, APP_NAME, f"{APP_NAME} v{VERSION}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\n"
             "ใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)"))
+        self.a_keys = self._act("คีย์ลัดทั้งหมด", self.show_keys, "F1"); m.addAction(self.a_keys)
         m.addAction(self.a_about)
 
     def _build_toolbars(self):
@@ -3121,6 +3125,12 @@ class MainWindow(QMainWindow):
         for a in self._io_acts:   # จอ 1280–1366: ปุ่มเปิด/พิมพ์หลบไป (ยังใช้ Ctrl+O / Ctrl+P / 'ทั้งหมด' ได้)
             a.setVisible(w >= 1300)
 
+    def show_keys(self):
+        """F1 = หน้าคีย์ลัดทั้งหมด."""
+        if getattr(self, "key_sheet", None) is None:
+            self.key_sheet = KeySheet(self)
+        self.key_sheet.popup(self.all_btn)
+
     def _build_all_tools(self):
         """5 คอลัมน์ 10-11 แถวเท่าๆ กัน (เพิ่มคำสั่งใหม่: ใส่คอลัมน์ที่สั้นสุดที่ความหมายตรง) + การตั้งค่าโปรแกรมที่แถบล่าง."""
         ma = self.mode_actions
@@ -3150,7 +3160,7 @@ class MainWindow(QMainWindow):
         ]
         footer = [
             [("แสดง", [self.dock_thumbs.toggleViewAction(), self.dock_log.toggleViewAction(), self.a_panel, self.a_fold])],
-            [("ธีม", self.theme_actions), ("ภาษา", self.lang_actions), ("โปรแกรม", [self.a_default_pdf, self.a_check_upd, self.a_about])],
+            [("ธีม", self.theme_actions), ("ภาษา", self.lang_actions), ("โปรแกรม", [self.a_default_pdf, self.a_check_upd, self.a_keys, self.a_about])],
         ]
         self.all_tools = AllTools(self, columns, footer)
 
@@ -3169,6 +3179,7 @@ class MainWindow(QMainWindow):
         t = e.type()
         if t == QEvent.KeyPress:
             self._alt_alone = e.key() == Qt.Key_Alt and not e.isAutoRepeat()
+            return run_shortcut(e)            # แป้นไทย: Ctrl+= ฯลฯ ที่ Qt หาคำสั่งไม่เจอ
         elif t == QEvent.KeyRelease and e.key() == Qt.Key_Alt and getattr(self, "_alt_alone", False):
             self._alt_alone = False
             if QApplication.activeWindow() is self:

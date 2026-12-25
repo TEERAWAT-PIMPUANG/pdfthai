@@ -192,6 +192,7 @@ QFrame#allTools QToolButton[chip="true"] { border:1px solid %(line)s; text-align
 QFrame#allTools QToolButton[chip="true"]:checked { background:%(hover)s; border:1px solid %(sub)s; color:%(ink)s; font-weight:bold; }
 QFrame#allTools QToolButton[first="true"], QFrame#allTools QToolButton:focus { border:2px solid %(accent)s; padding:0px 6px; }
 QLabel#grpTitle { color:%(sub)s; font-weight:bold; }
+QLabel#keyCap { background:%(bar)s; border:1px solid %(sub)s; border-radius:5px; color:%(ink)s; }
 QScrollArea#allScroll, QWidget#allBody { background:transparent; border:none; }
 """
 
