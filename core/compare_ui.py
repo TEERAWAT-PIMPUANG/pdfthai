@@ -19,7 +19,7 @@ from . import chrome
 from . import compare as C, onscreen, safefile
 from .i18n import tr
 from .upright import upright
-from .ocr import OcrJob, _group_lines, _run_tesseract_tsv, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
+from .ocr import OcrJob, _group_lines, read_words, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
 
 GAP, HEAD = 14, 22
 STYLE = {   # ชนิด: (สี, ลายเส้น) — ใช้คู่กับป้ายข้อความเสมอ
@@ -490,7 +490,7 @@ class CompareWindow(QMainWindow):
             def read(png):
                 job.begin()
                 with tempfile.TemporaryDirectory() as tmp:
-                    return _group_lines(_run_tesseract_tsv(png, self.exe, self.tessdata, "tha+eng", tmp, threads=threads if workers > 1 else 0), 30.0)
+                    return _group_lines(read_words(png, self.exe, self.tessdata, "tha+eng", tmp, threads=threads if workers > 1 else 0), 30.0)
             wait, seen = deque(), {}
             for n, (s, i) in enumerate(need):
                 yield share * n / len(need), f"อ่าน OCR ไฟล์{'ใหม่' if s else 'เดิม'} หน้า {i + 1} ({n + 1}/{len(need)})"
