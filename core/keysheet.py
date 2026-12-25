@@ -21,7 +21,7 @@ def columns(w) -> list:
     two = lambda name, a, b: (name, [keys_of(a), keys_of(b)])
     last = lambda name, a, b: (name, [keys_of(a), keys_of(b)[-1:]])                 # Ctrl = / - : ปุ่มนำหน้าเหมือนกัน เขียนครั้งเดียว
     return [
-        [("ไฟล์", [one(a) for a in (w.a_open, w.a_recent, w.a_save, w.a_saveas, w.a_print, w.a_compare, w.a_txt, w.a_props, w.a_close, w.a_next_tab, w.a_prev_tab, w.a_exit)]),
+        [("ไฟล์", [one(a) for a in (w.a_open, w.a_recent, w.a_save, w.a_saveas, w.a_print, w.a_compare, w.a_txt, w.a_props, w.a_close, w.a_close_all, w.a_reopen, w.a_next_tab, w.a_prev_tab, w.a_exit)]),
          ("หน้าต่างเปรียบเทียบ", [("จุดต่างถัดไป / ก่อนหน้า", [("F8",), ("Shift", "F8")])])],
         [("เครื่องมือ (กดตัวเดียว)", [one(m["edittext"]), one(m["textbox"]), one(m["highlight"], "ไฮไลต์")]
           + [one(m[k]) for k in ("underline", "strike", "comment", "note")] + [one(w.a_stamp)]
@@ -30,8 +30,9 @@ def columns(w) -> list:
                           one(w.a_comments), one(w.a_ocr), one(w.a_ocr_all), one(w.a_paste), one(w.a_insert_img)]),
          ("ตอนพิมพ์ข้อความ", [("ตัวหนา / เอียง / ขีดเส้นใต้", [("Ctrl", "B"), ("I",), ("U",)]), ("ตัวอักษรใหญ่ขึ้น / เล็กลง", [("Ctrl", "]"), ("[",)]), ("เก็บข้อความที่พิมพ์", [("Ctrl", "Enter")]),
                             ("ช่องฟอร์มถัดไป", [("Tab",)])])],
-        [("หน้าจอและหน้า", [one(w.a_all, "เครื่องมือทั้งหมด"), last("ซูมเข้า / ออก", w.a_zin, w.a_zout), ("ซูมด้วยเมาส์", [("Ctrl", "ล้อเมาส์")]), one(w.a_fit),
-                          two("หน้าก่อน / ถัดไป", w.a_prev, w.a_next), last("หมุนขวา / ซ้าย", w.a_rot_r, w.a_rot_l), one(w.a_fold, "พับแผงขวา"), ("แสดง/ซ่อนแถบเมนู", [("Alt",)]),
+        [("หน้าจอและหน้า", [one(w.a_all, "เครื่องมือทั้งหมด"), last("ซูมเข้า / ออก", w.a_zin, w.a_zout), ("ซูมด้วยเมาส์", [("Ctrl", "ล้อเมาส์")]),
+                          ("กว้าง / ทั้งหน้า / 100%", [keys_of(w.a_fit), keys_of(w.a_fit_page)[-1:], keys_of(w.a_actual)[-1:]]),
+                          two("หน้าก่อน / ถัดไป", w.a_prev, w.a_next), two("หน้าแรก / หน้าสุดท้าย", w.a_first, w.a_last), one(w.a_goto), last("หมุนขวา / ซ้าย", w.a_rot_r, w.a_rot_l), one(w.a_fold, "พับแผงขวา"), ("แสดง/ซ่อนแถบเมนู", [("Alt",)]),
                           one(w.a_keys, "หน้าคีย์ลัดนี้")]),
          ("บนหน้า", [("กลับเครื่องมือชี้", [("Esc",), keys_of(m["pointer"])]), ("ลบสิ่งที่เลือก", [("Delete",)]), ("ขยับ 1 pt (Shift = 10 pt)", [("↑ ↓ ← →",)]),
                    ("คัดลอก", [("Ctrl", "C")]), ("เลือกข้อความทั้งหน้า", [("Ctrl", "A")]), ("รูป: ไว้หน้า / หลังข้อความ", [("Ctrl", "]"), ("[",)])])],

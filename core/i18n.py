@@ -41,6 +41,23 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.85: คำสั่งพื้นฐาน (เห็นทั้งหน้า, หน้าแรก/สุดท้าย, ไปหน้าที่, ปิดทุกแท็บ, เปิดแท็บคืน, บันทึกทุกแท็บ)
+    "เห็นทั้งหน้า": "Fit page", "หน้าแรก": "First page", "หน้าสุดท้าย": "Last page", "ไปหน้าที่…": "Go to page…",
+    "มุมมองและแท็บ": "View and tabs", "ซูมเข้า": "Zoom in", "ซูมออก": "Zoom out", "ซูมให้กว้างพอดีจอ": "Zoom to fit the width",
+    "ซูมให้เห็นทั้งหน้า": "Zoom to fit the whole page", "ซูม 100% เท่าขนาดจริง": "Zoom to 100%, the actual size", "บันทึกทุกแท็บ": "Save all tabs", "บันทึกทุกไฟล์ที่แก้ไว้ในครั้งเดียว": "Save every changed file at once",
+    "ปิดทุกแท็บ": "Close all tabs", "ปิดแท็บอื่น ({})": "Close other tabs ({})", "เปิดแท็บที่เพิ่งปิด": "Reopen closed tab",
+    "กว้าง / ทั้งหน้า / 100%": "Width / page / 100%", "หน้าแรก / หน้าสุดท้าย": "First / last page",
+    "[ไปหน้า] {} / {}": "[Page] {} / {}", "[ไม่มีหน้า {}] ไฟล์นี้มี {} หน้า": "[No page {}] This file has {} pages",
+    "[ไปหน้าที่…] พิมพ์เลขหน้า 1-{} ในช่องที่แถบล่าง แล้วกด Enter": "[Go to page] Type a page number, 1-{}, in the box at the bottom, then press Enter",
+    "[ปิดแล้ว] {} — เปิดแท็บนี้คืน: Ctrl+Shift+T": "[Closed] {} — reopen this tab: Ctrl+Shift+T",
+    "[ปิดแล้ว] {} แท็บ — เปิดคืนทีละแท็บ: Ctrl+Shift+T": "[Closed] {} tabs — reopen one at a time: Ctrl+Shift+T",
+    "[ไม่มีแท็บให้ปิด] เปิดอยู่แท็บเดียว": "[Nothing to close] Only one tab is open", "[ยกเลิก] ยังไม่ได้ปิดแท็บไหน": "[Cancelled] No tab was closed",
+    "[ไม่มีแท็บที่เพิ่งปิด] ไฟล์ที่เคยเปิดอยู่ใน 'ไฟล์ล่าสุด' (Ctrl+Shift+O)": "[No closed tab] Files you opened before are in 'Recent files' (Ctrl+Shift+O)",
+    "[ไม่พบไฟล์] {} ถูกย้าย ลบ หรือไดรฟ์ไม่ได้เชื่อมต่อ": "[File not found] {} was moved, deleted, or its drive is not connected",
+    "[เปิดแท็บคืน] {} — การแก้ที่ไม่ได้บันทึกตอนปิดไม่กลับมา": "[Reopened] {} — changes you did not save when closing are not restored", "[เปิดแท็บคืน] {}": "[Reopened] {}",
+    "[ไม่มีอะไรต้องบันทึก] ทุกแท็บบันทึกแล้ว": "[Nothing to save] Every tab is already saved",
+    "[เตือน] บันทึกได้ {} ไฟล์ ยังไม่ได้บันทึก {} ไฟล์: {}": "[Warning] {} files saved, {} not saved: {}",
+    "[บันทึกไม่สำเร็จ] ไฟล์เดิมไม่เปลี่ยน และงานที่แก้ยังอยู่ในโปรแกรม:": "[Not saved] The original files are unchanged and your work is still open here:",
     # v0.6.84: หน้าคีย์ลัดทั้งหมด (F1)
     "คีย์ลัดทั้งหมด": "Keyboard shortcuts", "F1 หรือ Esc = ปิด": "F1 or Esc = close", "เครื่องมือ (กดตัวเดียว)": "Tools (one key)", "แก้ไขและค้นหา": "Edit and find",
     "หน้าจอและหน้า": "View and pages", "ตอนพิมพ์ข้อความ": "While typing", "บนหน้า": "On the page", "หน้าต่างเปรียบเทียบ": "Compare window",
@@ -282,7 +299,7 @@ EN: dict[str, str] = {
     "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง": "Save as a new, structurally valid file",
     "ส่งออกข้อความ…": "Export text…", "ส่งออกเป็นรูปภาพ…": "Export as images…", "เลิกทำ": "Undo",
     "คุณสมบัติเอกสาร": "Document properties", "หน้าก่อน": "Previous page", "หน้าถัดไป": "Next page",
-    "ขยาย": "Zoom in", "ย่อ": "Zoom out", "พอดีความกว้าง": "Fit width", "พอดีจอ": "Fit width", "พอดี": "Fit", "ออก": "Exit",
+    "ขยาย": "Zoom in", "ย่อ": "Zoom out", "กว้างพอดี": "Fit width", "พอดี": "Fit", "ออก": "Exit",
     "ค้นหา": "Find", "ตรวจสอบอัปเดต…": "Check for updates…", "เกี่ยวกับ": "About", "ค้นหา:": "Find:",
     "พิมพ์คำแล้วกด Enter": "Type and press Enter", "แก้ไขและคอมเมนต์": "Edit and comment",
     "ลายเซ็นและฟอร์ม": "Sign and forms", "ปกป้องข้อมูล": "Protect", "หน้ากระดาษ": "Pages", "สแกนและ OCR": "Scan and OCR",

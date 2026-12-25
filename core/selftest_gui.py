@@ -851,7 +851,7 @@ def _(b):
                 n.close()
             w.set_mode("edittext"); b.pump(60); w._start_inline(0, w.viewer.paras_on(0)[0]); w.viewer.inline.edit.insertPlainText("NEWWORDS "); b.pump(60)      # ยังไม่กดตกลง
             QTimer.singleShot(150, pick); QTest.mouseClick(more, Qt.LeftButton); b.pump(400)
-            if not seen or not seen[0][0] or len(seen[0][1]) != 2 or name not in seen[0][1][1]:
+            if not seen or not seen[0][0] or len(seen[0][1]) != 3 or name not in seen[0][1][1]:
                 bad.append(f"{lang}: menu {seen}")
             if not new.exists() or "NEWWORDS" not in text(new) or f.read_bytes() != was or Path(w.path) != new or w.dirty:
                 bad.append(f"{lang}: save as: new file {new.exists()}, original same {f.read_bytes() == was}, tab {w.path}, unsaved {w.dirty}")
@@ -879,8 +879,8 @@ def _(b):
     try:
         for lang in ("th", "en"):
             i18n.LANG = lang; w = b.win(pages_doc(1), size=(1280, 720)); QTest.keyClick(w, Qt.Key_F1); b.pump(150); s = w.key_sheet
-            shown = {k for _n, ks in s.rows for k in ks}; short = {k.split("+")[-1] for _n, ks in s.rows if len(ks) > 1 for k in ks}
-            miss = [a.text() for a in w.findChildren(QAction) if a.shortcuts() and "+".join(keys_of(a)) not in shown and not (a in (w.a_zout, w.a_rot_l) and "-" in short)]
+            shown = {k for _n, ks in s.rows for k in ks} | {ks[0].rpartition("+")[0] + "+" + k for _n, ks in s.rows for k in ks[1:] if "+" not in k}      # "Ctrl = / -" ปุ่มนำหน้าเขียนครั้งเดียว
+            miss = [a.text() for a in w.findChildren(QAction) if a.shortcuts() and "+".join(keys_of(a)) not in shown]
             thai = [n for n, ks in s.rows if lang == "en" and re.search("[\u0e00-\u0e7f]", n + "".join(ks))] + [x.text() for x in s.findChildren(QLabel) if lang == "en" and re.search("[\u0e00-\u0e7f]", x.text())]
             if miss or thai or len(s.rows) < 50 or not s.isVisible():
                 bad.append((lang, "missing", miss, "not translated", thai, len(s.rows), s.isVisible()))
@@ -1259,7 +1259,7 @@ def _(b):
         bad.append(f"menu {t}")
     w._fill_files_menu(); acts = w.files_menu.actions(); t = [a.text() for a in acts]            # ปุ่ม 'ไฟล์ทั้งหมด' ตอนมีไฟล์เปิดอยู่
     k = next((i for i, x in enumerate(t) if "recent 0.pdf" in x), None)
-    if sum("recent 2.pdf" in x for x in t) != 1 or "✓" not in t[1] or k is None or "Ctrl+O" not in t[-1] or not w.files_btn.isVisible():
+    if sum("recent 2.pdf" in x for x in t) != 1 or "✓" not in t[1] or k is None or "Ctrl+O" not in t[-2] or "Ctrl+Shift+W" not in t[-1] or not w.files_btn.isVisible():
         bad.append(f"all-files menu {t}")
     else:
         acts[k].trigger(); b.pump(80)
@@ -2469,7 +2469,7 @@ def _(b):
 
 
 def run_all() -> list[tuple[str, bool, str]]:
-    from . import selftest_lessons, selftest_page, selftest_print, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
+    from . import selftest_basic, selftest_lessons, selftest_page, selftest_print, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
         return [("window checks", True, "skipped (not run from app.py)")]
