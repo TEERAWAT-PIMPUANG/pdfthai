@@ -3,6 +3,8 @@
 """
 from __future__ import annotations
 
+import tempfile
+
 import pymupdf
 
 from . import textbox as TB
@@ -318,6 +320,122 @@ def _(b):
     place_object(p, o, dst); ocr.move_image_ocr(d[0], o.rect, dst); at = [round(c[1]) for c in d[0].get_text("words") if c[4] == "WORDS"]
     if not _same(was, marks(d[0])) or len(at) != 1 or at[0] < 390:
         bad.append(f"moved picture: comments same {_same(was, marks(d[0]))}, OCR text at {at}")
+    return not bad, str(bad or "ok")
+
+
+def _bl_page() -> pymupdf.Document:
+    """แบบฟอร์มสมมติ: ที่อยู่ฝั่งซ้ายอยู่ระดับใกล้กับเลขที่เอกสารฝั่งขวา."""
+    d = pymupdf.open(); p = d.new_page()
+    for i, t in enumerate(("CONSIGNEE", "EXAMPLE POWER PRODUCTS (CITY) CO.,LTD", "NO.1, SAMPLE SOUTH ROAD, NEW AREA,", "EXAMPLE CITY, 401120", "TEL: (038) 000-111-2")):
+        _text(p, 36, 150 + i * 11.3, t, 7.5)
+    _text(p, 375, 184.9, "B/L NO. : EXMPL20301234A", 9); _text(p, 36, 300, "Item", 8); _text(p, 36, 311, "No.", 8)
+    _text(p, 120, 305, "Description of Goods", 8); _text(p, 375, 305, "31,350.00", 8); _text(p, 120, 330, "TOTAL", 8); _text(p, 375, 330, "KGS", 8)
+    return d
+
+
+@check("OCR: a line the eye sees is never dropped (short labels like B/L NO., words read with doubt); doubtful words are read again, sure words are not touched")
+def _(b):
+    from . import ocr
+    from .paths import find_tessdata, find_tesseract_exe
+    td, exe, bad = find_tessdata(), find_tesseract_exe(), []
+    if not (td and exe):
+        return False, "no tesseract"
+    word = lambda line, x, y, wd, h, conf, t: {"line": line, "x": x, "y": y, "w": wd, "h": h, "conf": conf, "text": t}
+    group = lambda ws: [(ln["text"], len(ln["review"])) for ln in ocr._group_lines(ws, 30.0)]
+    # ค่าจริงจาก Tesseract 5.5: ป้ายอ่านชัด เลขมั่นใจ 16% -> เดิมหายทั้งบรรทัด
+    bl = [word((7, 1, 9), 1560, 785, 65, 33, 92, "B/L"), word((7, 1, 9), 1639, 785, 71, 29, 93, "NO."), word((7, 1, 9), 1724, 793, 10, 21, 77, ":"),
+          word((7, 1, 9), 1750, 787, 302, 27, 16, "EKMPL203012344")]
+    body = [word((1, 1, k), 100 + 160 * j, 60 * k, 150, 31, 92, "ข้อความ") for k in range(1, 7) for j in range(3)]
+    got = group(body + bl + [word((8, 1, 1), 100, 900, 52, 24, 97, "No."), word((8, 1, 2), 100, 960, 60, 24, 95, "KGS"), word((8, 1, 3), 100, 990, 20, 24, 95, "B")])
+    if got[-4:] != [("B/L NO. : EKMPL203012344", 1), ("No.", 0), ("KGS", 0), ("B", 0)]:
+        bad.append(f"short or doubtful words: {got[-4:]}")
+    # วรรณยุกต์ลอยที่ถูกอ่านเป็นอักษรอังกฤษ: ยังต้องทิ้ง (ค่าจริงจากชุดทดสอบไทย)
+    junk = [word((9, 1, k), 100, 1000 + 40 * k, 12, h, c, t) for k, (h, c, t) in enumerate(((9, 96, "a"), (31, 36, "pg"), (29, 34, "Vv"), (14, 75, "v"), (19, 82, "&"), (10, 12, "MR")))]
+    if group(body + junk) != group(body):
+        bad.append(f"junk kept: {group(body + junk)[6:]}")
+    # เส้นประในฟอร์มอ่านเป็นตัวอักษรสูง 3 จุด: บรรทัดต้องไม่แตกเป็นเศษ
+    dots = [word((3, 1, 1), 306, 1155, 80, 50, 80, "ชื่อ"), word((3, 1, 1), 400, 1155, 90, 50, 80, "ตัวแทน")] + [word((3, 1, 1), 510 + 30 * k, 1201, 19, 3, 60, "ง") for k in range(5)]
+    if len(group(dots)) != 1:
+        bad.append(f"dotted line broke the words: {group(dots)}")
+    # อ่านซ้ำของจริง: ผลรอบแรกที่ผิดใส่เอง ภาพและรอบสองเป็นของจริง
+    d = _bl_page(); png = ocr.page_scan_png(d[0]); k = 300 / 72; calls = []
+
+    def at(t, line, conf, say=None):
+        r = d[0].search_for(t)[0] * k; return word(line, round(r.x0), round(r.y0 + r.height * .2), round(r.width), round(r.height * .6), conf, say or t)
+
+    def read(img, change=lambda t: t):
+        calls.append(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            return [{**x, "text": change(x["text"])} for x in ocr._run_tesseract_tsv(img, exe, td, "tha+eng", tmp)]
+    first = [at("EXAMPLE CITY", (5, 1, 1), 95, "SURE BUT DIFFERENT"), at("B/L", (5, 1, 1), 93, "B/X"), at("NO. :", (5, 1, 1), 92), at("EXMPL20301234A", (5, 1, 1), 16, "EKMPL2030123"),
+             at("Description of Goods", (6, 1, 1), 70, "escription of Goods"), at("ption", (6, 1, 2), 62, "inti"), at("31,350.00", (6, 1, 3), 50)]
+    ws = ocr._second_look(png, first, read); got = [ln for ln in ocr._group_lines(ws, 30.0)]; txt = [ln["text"] for ln in got]
+    if len(calls) != 1 or sorted(txt) != sorted(["SURE BUT DIFFERENT", "B/X NO. : EXMPL20301234A", "Description of Goods", "31,350.00"]):
+        bad.append(f"second look: {len(calls)} extra reads, {txt}")
+    else:
+        r, want = pymupdf.Rect(got[txt.index("B/X NO. : EXMPL20301234A")]["bbox"]) / k, d[0].search_for("B/L NO. : EXMPL20301234A")[0]
+        if abs(r.x0 - want.x0) > 2 or abs(r.x1 - want.x1) > 2 or not want.y0 < (r.y0 + r.y1) / 2 < want.y1:
+            bad.append(f"second look put the words at {r}, they are at {want}")
+    worse = ocr._second_look(png, first, lambda i: read(i, lambda t: t.replace(",", ".").replace("EXMPL20301234A", "เงอเงอเงอเงอ")))
+    if not {"31,350.00", "EKMPL2030123"} <= {x["text"] for x in worse}:
+        bad.append(f"a worse second reading was taken: {[x['text'] for x in worse]}")
+    # รอบสองล้ม = ใช้ผลรอบแรก; กดยกเลิก = หยุด
+    real, n = ocr._run_tesseract_tsv, []
+
+    def broken(*a, **kw):
+        n.append(1)
+        if len(n) % 2 == 0:
+            raise RuntimeError("second reading failed")
+        return first
+    job = ocr.OcrJob(); job.begin()
+    try:
+        ocr._run_tesseract_tsv = lambda img, *a, **kw: first if img is png else real(img, *a, **kw)
+        with tempfile.TemporaryDirectory() as tmp:
+            if "EXMPL20301234A" not in [x["text"] for x in ocr.read_words(png, exe, td, "eng", tmp)]:
+                bad.append("doubtful words were not read again")
+        ocr._run_tesseract_tsv = broken
+        if ocr.read_words(png, exe, td, "eng", ".") != first:
+            bad.append("second reading failed: the first one was lost")
+        job.stopped = True
+        try:
+            ocr.read_words(png, exe, td, "eng", "."); bad.append("cancel was ignored")
+        except RuntimeError:
+            pass
+    finally:
+        ocr._run_tesseract_tsv = real; ocr.OcrJob().begin()
+    # ทั้งขั้นตอนกับ Tesseract จริง
+    scan = pymupdf.open(); scan.new_page().insert_image(scan[0].rect, pixmap=d[0].get_pixmap(dpi=300))
+    got = ocr.read_pages([scan], td, exe)[0][0].lines; box = [pymupdf.Rect(ln["bbox"]) / k for ln in got]
+    miss = [w[4] for w in d[0].get_text("words") if any(c.isalnum() for c in w[4]) and not any(r.contains(pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for r in box)]
+    if miss or not any("B/L" in ln["text"] and "20301234A" in ln["text"] for ln in got):
+        bad.append(f"whole page: no box on {miss}, read {[ln['text'] for ln in got]}")
+    return not bad, str(bad or "ok")
+
+
+@check("page whose text is drawn as outlines (Print to PDF): read by OCR even without a picture, letter shapes are not table lines")
+def _(b):
+    from . import ocr, textedit as T
+    bad = []; src = pymupdf.open(); p = src.new_page(); rows = ("SHIPPER NAME", "THAI LILLIE RUBBER CO., LTD.", "BILL OF LADING", "TILE IN ITEM IS ILL", "PLACE OF DELIVERY", "MULTI PORT SHIPMENT")
+    for k, t in enumerate(rows):
+        _text(p, 60, 100 + 60 * k, t, 9)
+    p.draw_rect(pymupdf.Rect(50, 480, 400, 510)); p.draw_line((200, 480), (200, 510)); _text(p, 60, 498, "LEFT CELL", 9); _text(p, 204, 498, "RIGHT CELL", 9)
+    d = pymupdf.open("pdf", pymupdf.open("svg", src[0].get_svg_image(text_as_path=True).encode()).convert_to_pdf())
+    q = pymupdf.open(); q.new_page(); r = q.new_page()
+    for k in range(30):
+        r.draw_line((50, 50 + 20 * k), (500, 50 + 20 * k))
+    if [ocr.is_scanned_page(x) for x in (d[0], q[0], q[1])] != [True, False, False] or d[0].get_images() or d[0].get_text().strip():
+        bad.append(f"should be read / blank / ruled page: {[ocr.is_scanned_page(x) for x in (d[0], q[0], q[1])]}")
+    flat = sorted({round(y) for y, x0, x1 in T._page_rules(d[0])[0]})
+    if flat != [480, 510]:               # ขีดของตัว L / T / E = เส้นตาราง/ขีดเส้นใต้ปลอม
+        bad.append(f"table lines at {flat}, there are only 480 and 510")
+    for shift in (0, 1, 2, 3):           # ตำแหน่งตัวอักษรของ OCR คลาดจากของจริงได้: ช่องว่างไปตกบนก้านตัว L / I
+        e = pymupdf.open("pdf", d.tobytes()); k = 300 / 72
+        lines = [{"text": t, "bbox": tuple(v * k for v in src[0].search_for(t)[0] + (shift, 1.5, shift, -1.5))} for t in (*rows, "LEFT CELL RIGHT CELL")[:6]]
+        cell = src[0].search_for("LEFT CELL")[0] | src[0].search_for("RIGHT CELL")[0]
+        lines += [{"text": "LEFT CELL" + " " * 40 + "RIGHT CELL", "bbox": tuple(v * k for v in cell)}]
+        ocr.add_ocr_layer(e[0], lines); got = [x.text for x in T.paragraphs_on_page(e[0])]
+        if got[:6] != list(rows) or [x.strip() for x in got[6:]] != ["LEFT CELL", "RIGHT CELL"]:
+            bad.append(f"shift {shift}: {got}")
     return not bad, str(bad or "ok")
 
 

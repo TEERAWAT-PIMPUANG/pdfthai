@@ -98,6 +98,11 @@ class _Rules(tuple):
     thin: list = []
 
 
+def _is_shape(items: list) -> bool:
+    """รูปทึบที่ไม่ใช่สี่เหลี่ยม = ตัวอักษรที่ถูกแปลงเป็นลายเส้น (Print to PDF) หรือภาพวาด: ขอบของมันไม่ใช่เส้นตาราง."""
+    return any(it[0] == "c" for it in items) or sum(it[0] == "l" for it in items) > 4
+
+
 def _page_rules(page: pymupdf.Page) -> tuple[list, list]:
     """เส้นตาราง/ขอบกล่อง: (แนวนอน [(y, x0, x1)], แนวตั้ง [(x, y0, y1)]) — อ่านทีละเส้นใน path (ตารางทั้งตารางมักเป็น path เดียว)."""
     hr, vr, thin = [], [], []
@@ -130,8 +135,11 @@ def _page_rules(page: pymupdf.Page) -> tuple[list, list]:
         if not items:
             add_rect(pymupdf.Rect(d["rect"]), box_v)
             continue
+        shape = fill_only and _is_shape(items)
         for it in items:
             if it[0] == "l":
+                if shape:
+                    continue
                 a, b = it[1], it[2]
                 add_rect(pymupdf.Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)), box_v)
             elif it[0] == "re":
@@ -164,8 +172,9 @@ def _mark_underlines(lines: list[LineInfo], rules) -> None:
             break
 
 
-def _rule_between(vr, x_a: float, x_b: float, y: float) -> bool:
-    return any(x_a - 0.5 <= x <= x_b + 0.5 and y0 - 1 <= y <= y1 + 1 for x, y0, y1 in vr)
+def _rule_between(vr, x_a: float, x_b: float, y: float, size: float) -> bool:
+    """มีเส้นตั้งคั่น. เส้นที่สั้นกว่าตัวอักษร = ตัว I / l ที่เป็นลายเส้น ไม่ใช่เส้นแบ่งช่อง."""
+    return any(x_a - 0.5 <= x <= x_b + 0.5 and y0 - 1 <= y <= y1 + 1 and y1 - y0 >= 0.95 * size for x, y0, y1 in vr)
 
 
 def _cell_segments(spans: list, vr: list) -> list[list]:
@@ -183,7 +192,7 @@ def _cell_segments(spans: list, vr: list) -> list[list]:
             y = c["origin"][1] - size * 0.3
             spaced = any(not chars[k][1]["c"].strip() for k in range(prev + 1, i))
             gap = x0 - run_x1     # เส้นตารางพาดผ่านกลางคำ (ข้อความล้นช่อง) = ไม่ตัด
-            if (gap > size * 0.15 and _rule_between(vr, run_x1, x0, y)) or (gap > size * 2.0 and not spaced):
+            if (gap > size * 0.15 and _rule_between(vr, run_x1, x0, y, size)) or (gap > size * 2.0 and not spaced):
                 cuts.append((prev, i))
                 run_x1 = None
         prev = i
@@ -317,7 +326,7 @@ def _mark_cells(lines: list[LineInfo], vr: list, fields: list = ()) -> None:
                 lim_l = max(lim_l, o.bbox.x1)
             else:
                 continue
-            if gap >= L.size * 0.8 or _rule_between(vr, min(L.bbox.x1, o.bbox.x1), max(L.bbox.x0, o.bbox.x0), y):
+            if gap >= L.size * 0.8 or _rule_between(vr, min(L.bbox.x1, o.bbox.x1), max(L.bbox.x0, o.bbox.x0), y, L.size):
                 L.cell = True
         for r, filled in fields:                   # ป้ายข้างช่องฟอร์ม: ยาวขึ้นได้แค่ถึงช่อง ไม่มุดใต้ช่อง
             if r.y0 <= y <= r.y1 and (r.x0 >= L.bbox.x1 - 0.5 or r.x1 <= L.bbox.x0 + 0.5):
