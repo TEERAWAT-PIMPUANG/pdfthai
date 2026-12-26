@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import random
 import re
-from pathlib import Path
 
 import pymupdf
 
 from . import boxsize as BS
+from .paths import app_dir
 from .selftest_gui import check
 from .textedit import BlockEditor, BlockOptions, lines_on_page, paragraphs_on_page
 
-FONT = Path(__file__).resolve().parent.parent / "fonts" / "Sarabun-Regular.ttf"
+FONT = app_dir() / "fonts" / "Sarabun-Regular.ttf"      # ในโปรแกรมที่แพ็กแล้ว โฟลเดอร์ fonts อยู่ข้าง .exe ไม่ใช่ข้างโค้ด
 REMARK = "REMARK: CHANGE FROM OCEAN STAR 98 V.0123N ETD 02/01/2030 DUE TO VESSEL OMIT AT PORT"
 TERMS = "PLEASE NOTIFY MORE THAN 7 DAYS BEFORE CLOSING. FOR MORE THAN 10 TEUS, PLEASE NOTIFY 14 DAYS BEFORE ETD DATE."
 THAI = "บริษัทฯ ขอแจ้งให้ท่านทราบว่าเรือออกจากท่าล่าช้ากว่ากำหนดเนื่องจากสภาพอากาศไม่เอื้ออำนวย กรุณาตรวจสอบวันที่เรือเข้าอีกครั้งก่อนนัดรถไปรับตู้สินค้า"
