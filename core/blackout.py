@@ -9,13 +9,15 @@ import re
 
 import pymupdf
 
+from .alttext import in_step
 from .i18n import tr
 from .keepall import drop_patterns, resources
+from .linecut import cut
 from .pagetree import _ANNOTS, _M, _marks, erase_rects
 from .thaitext import FLAGS_TEXT
 
 FIELD, NOTE, LINK = "ช่องฟอร์ม", "คอมเมนต์", "ลิงก์"
-LEFT = "left"                # เส้นที่ยื่นออกนอกกรอบ: ลบบางส่วนไม่ได้ ผู้เรียกต้องเตือน
+LEFT = "left"                # รูปวาดทึบที่ยื่นออกนอกกรอบ: ลบบางส่วนไม่ได้ ผู้เรียกต้องเตือน
 _SHAPES = {"Square", "Circle", "Line", "Ink", "Polygon", "PolyLine"}      # กรอบ/เส้นที่วาดล้อมรอบกรอบดำ: เก็บไว้; อยู่ใต้กรอบทั้งชิ้น หรือเส้นลากผ่านใต้กรอบ: เอาออก
 _ON_PAGE = {"Widget", "Stamp"}            # ส่วนที่พ้นกรอบดำต้องยังเห็นอยู่ (ปิดแค่เลขท้ายในช่อง ตัวหน้าไม่หาย)
 
@@ -97,7 +99,7 @@ def _prune(arr, gone: set[int], deep: int = 0) -> None:
 
 def black_out(page: pymupdf.Page, rect) -> dict[str, int]:
     """ลบทุกอย่างใต้ rect ออกจากไฟล์แล้วทากรอบดำ. คืนจำนวนของที่วางทับหน้าและถูกเอาออกเพราะแตะกรอบ {FIELD|NOTE|LINK: จำนวน}
-    และ LEFT = เส้นที่ยังอยู่ในไฟล์เพราะยื่นออกนอกกรอบ."""
+    และ LEFT = จำนวนรูปวาดทึบที่ยังอยู่ในไฟล์เพราะยื่นออกนอกกรอบ."""
     rect, doc = pymupdf.Rect(rect), page.parent
     pg = pymupdf._as_pdf_page(page); obj, tm = pg.obj(), page.transformation_matrix
     arr = _M.pdf_dict_get(obj, _ANNOTS)
@@ -136,7 +138,8 @@ def black_out(page: pymupdf.Page, rect) -> dict[str, int]:
         erase_rects(page, [rect]); drop_patterns(page)
         if _pictured(page) and _pattern_under(page, rect):
             raise ValueError(tr("ใต้กรอบเป็นภาพแบบลวดลายเติมพื้น ลบเฉพาะส่วนไม่ได้"))
-    erase_rects(page, [rect], fill=(0, 0, 0))
+    with in_step(page):              # เส้นที่ถูกตัดก็เป็นเนื้อที่หายไป: คำสำรองของช่วงนั้นต้องไปด้วย
+        cut(page, rect); erase_rects(page, [rect], fill=(0, 0, 0))
     left = text_under(page, rect)
     if left:                         # ห้ามบอกว่าปิดแล้วทั้งที่ยังอ่านได้
         raise ValueError(tr(f"ยังมีข้อความเหลืออยู่ใต้กรอบ {len(left)} ตัวอักษร"))
@@ -170,11 +173,13 @@ def _pattern_under(page, rect) -> bool:
 
 
 def _lines_under(page, rect) -> int:
-    """เส้นโค้ง/เส้นเฉียงที่ลากผ่านใต้กรอบแต่ยื่นออกไปข้างนอก (เช่นลายเซ็นที่คลุมไม่หมด): ยังอยู่ทั้งเส้น. เส้นตาราง/กรอบสี่เหลี่ยมไม่ใช่ข้อมูล ไม่นับ."""
+    """รูปวาดทึบที่ยื่นออกนอกกรอบ (เช่น ลายเซ็นที่เป็นรูปทึบ): cut() ตัดได้เฉพาะเส้น พวกนี้ยังอยู่ทั้งชิ้น.
+    เส้นตาราง/กรอบสี่เหลี่ยม และมุมโค้งของแผ่นพื้นหลังที่ใหญ่กว่ากรอบมาก ไม่ใช่ข้อมูล ไม่นับ."""
     r, n = pymupdf.Rect(rect) + (1, 1, -1, -1), 0
     if r.is_empty:
         return 0
     for d in page.get_drawings():
+        under = 0
         for it in d["items"]:
             if it[0] == "c":
                 p = it[1:5]; pts = [pymupdf.Point(*(sum(w * getattr(q, a) for w, q in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), p)) for a in "xy")) for t in (k / 12 for k in range(13))]
@@ -182,8 +187,8 @@ def _lines_under(page, rect) -> int:
                 pts = list(it[1:3])
             else:
                 continue
-            if _through(pts, r):
-                n += 1; break
+            under += _through(pts, r)
+        n += under > 2 or bool(under) and d["rect"].width * d["rect"].height < 4 * pymupdf.Rect(rect).width * pymupdf.Rect(rect).height
     return n
 
 

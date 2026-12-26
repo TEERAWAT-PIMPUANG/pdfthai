@@ -509,10 +509,10 @@ EN: dict[str, str] = {
     "ข้อความ/ภาพใต้กรอบจะถูกลบออกจากไฟล์อย่างถาวร (ไม่ใช่แค่ทับสีดำ)\nช่องฟอร์ม คอมเมนต์ และลิงก์ที่แตะกรอบถูกเอาออกด้วย\nดำเนินการต่อ?":
         "Text/images under the box will be removed from the file permanently (not just covered in black)\n"
         "Form fields, comments and links that touch the box are removed too\nContinue?",
-    "(เอาออกด้วยเพราะแตะกรอบ: {})": "(also removed, touching the box: {})", "ใต้กรอบเป็นภาพแบบลวดลายเติมพื้น ลบเฉพาะส่วนไม่ได้": "The picture under the box is a fill pattern; part of it cannot be removed", "ปิดทับหน้า {}: ยังมีเส้นที่ยื่นออกนอกกรอบ {} เส้น": "Black out page {}: {} line(s) reach outside the box and are still there",
+    "(เอาออกด้วยเพราะแตะกรอบ: {})": "(also removed, touching the box: {})", "ใต้กรอบเป็นภาพแบบลวดลายเติมพื้น ลบเฉพาะส่วนไม่ได้": "The picture under the box is a fill pattern; part of it cannot be removed", "ปิดทับหน้า {}: ยังมีรูปวาดที่ยื่นออกนอกกรอบ {} ชิ้น": "Black out page {}: {} drawing(s) reach outside the box and are still there",
     "[มีรูปชื่อเดียวกันอยู่แล้ว {} ไฟล์] ในโฟลเดอร์นี้ เขียนทับไหม?\n\n{}": "[{} pictures with these names already exist] Replace the ones in this folder?\n\n{}", "[ยังไม่ได้ส่งออก] ไฟล์รูปเดิมไม่เปลี่ยน": "[Not exported] The existing pictures were not changed",
-    "[ปิดทับยังไม่หมด] ใต้กรอบยังมีเส้น {} เส้นที่ยื่นออกนอกกรอบ (เช่น ลายเซ็น)": "[Not fully blacked out] {} line(s) under the box reach outside it (such as a signature)",
-    "ข้อความและรูปใต้กรอบถูกลบแล้ว แต่เส้นพวกนี้ยังอยู่ในไฟล์ทั้งเส้น คนที่เอากรอบดำออกได้จะเห็น\nลากกรอบใหม่ให้คลุมทั้งเส้น": "Text and pictures under the box are gone, but these lines are still in the file; anyone who removes the black box can see them.\nDraw the box again so that it covers the whole line.",
+    "[ปิดทับยังไม่หมด] ใต้กรอบยังมีรูปวาด {} ชิ้นที่ยื่นออกนอกกรอบ (เช่น ลายเซ็น)": "[Not fully blacked out] {} drawing(s) under the box reach outside it (such as a signature)",
+    "ข้อความ รูป และเส้นใต้กรอบถูกลบแล้ว แต่รูปวาดพวกนี้ยังอยู่ในไฟล์ทั้งชิ้น คนที่เอากรอบดำออกได้จะเห็น\nลากกรอบใหม่ให้คลุมทั้งชิ้น": "Text, pictures and lines under the box are gone, but these drawings are still in the file; anyone who removes the black box can see them.\nDraw the box again so that it covers the whole drawing.",
     "ยังมีข้อความเหลืออยู่ใต้กรอบ {} ตัวอักษร": "{} letters are still there under the box",
     "กรอกข้อมูล": "Fill in", "ช่องลายเซ็นดิจิทัล — ใช้ 'ลายเซ็น/ตรายาง' วางรูปลายเซ็นแทน":
         "Digital signature field — use 'Signature / stamp' to place a signature image instead",
