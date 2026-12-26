@@ -32,9 +32,26 @@ def _kids(doc, x: int) -> list[int] | None:
     return [int(n) for n in _REF.findall(v)]
 
 
+def fix_boxes(doc: pymupdf.Document) -> int:
+    """กรอบครอปที่ไม่ทับกระดาษเลย: MuPDF แสดงหน้าเป็น 612x792 แต่ตอนเขียนกลับใช้กรอบเดิม ข้อความที่แก้จึงหายทั้งหน้า.
+    ใช้ขอบกระดาษแทน (Acrobat แสดงแบบนั้น). คืนจำนวนหน้าที่แก้."""
+    if not doc.is_pdf or doc.is_encrypted:
+        return 0
+    pdf, n = pymupdf._as_pdf_document(doc), 0
+    for i in range(doc.page_count):
+        page = _M.pdf_lookup_page_obj(pdf, i); boxes = [_M.pdf_dict_gets_inheritable(page, k) for k in ("MediaBox", "CropBox")]
+        if not all(_M.pdf_array_len(b) == 4 for b in boxes):
+            continue
+        media, crop = ([_M.pdf_to_real(_M.pdf_array_get(b, k)) for k in range(4)] for b in boxes)
+        over = [min(max(media[k], media[k + 2]), max(crop[k], crop[k + 2])) - max(min(media[k], media[k + 2]), min(crop[k], crop[k + 2])) for k in (0, 1)]
+        if min(over) <= 0 and media[0] != media[2] and media[1] != media[3]:
+            _M.pdf_dict_puts(page, "CropBox", _M.pdf_copy_array(boxes[0])); n += 1
+    return n
+
+
 def fix_tree(doc: pymupdf.Document) -> int:
     """ซ่อม /Parent และ /Count ของโหนดกลางให้ตรงกับผังจริง. คืนจำนวนจุดที่ซ่อม (0 = ปกติ)."""
-    if not doc.is_pdf or doc.needs_pass:
+    if not doc.is_pdf or doc.is_encrypted:
         return 0
     root = _ref(doc, doc.pdf_catalog(), "Pages")
     if not root:
@@ -84,7 +101,7 @@ def _list(doc, x: int, key: str) -> list[int]:
 def fix_fields(doc: pymupdf.Document) -> int:
     """ช่องฟอร์มที่อยู่บนหน้าแต่ไม่อยู่ในรายชื่อ /AcroForm/Fields: ใส่คืน (ไม่งั้นคัดลอก/รวมหน้าแล้วช่องหาย
     และโปรแกรมอื่นไม่เห็นเป็นฟอร์ม). ช่องที่แม่ไม่นับเป็นลูก (/Kids ว่างหลัง doc.select()): ใส่คืนด้วย. คืนจำนวนที่ใส่เพิ่ม."""
-    if not doc.is_pdf or doc.needs_pass:
+    if not doc.is_pdf or doc.is_encrypted:
         return 0
     tops, back = {}, 0
     for page in doc:

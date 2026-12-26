@@ -391,12 +391,14 @@ class CompareWindow(QMainWindow):
                 raise ValueError(tr("แท็บนี้ถูกปิดไปแล้ว"))
             src.viewer.finish_inline()
             return pymupdf.open("pdf", src.doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE))
-        from .repair import open_pdf
+        from .repair import open_pdf, unlock
         from .textfix import fix_document
         from .dialogs import ask_password, lost_note
         res = open_pdf(src); doc = res.doc
-        if doc is not None and doc.needs_pass and ask_password(self, doc, name) is None:
-            return None
+        if doc is not None and doc.needs_pass:
+            if ask_password(self, doc, name) is None:
+                return None
+            doc = unlock(res)
         if doc is None or not doc.page_count:
             raise ValueError(tr(res.why or "เปิดไฟล์ไม่ได้"))
         if res.lost or res.unsure:

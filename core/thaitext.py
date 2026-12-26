@@ -210,7 +210,7 @@ def fix_new_fonts(doc: pymupdf.Document, start: int, fonts: list[bytes], strict:
     for x in range(start, doc.xref_length()):
         obj = doc.xref_object(x, compressed=True)
         if "/Subtype/Type0" in obj and "/ToUnicode" in obj:
-            m = re.search(r"/ToUnicode (\d+) 0 R", obj)
+            m = re.search(r"/ToUnicode (\d+) \d+ R", obj)
             if not m:
                 continue
             fb = font_bytes

@@ -15,7 +15,7 @@ import pymupdf
 
 from . import safefile
 from .keepall import own_marks, packed
-from .pagetree import fix_fields, fix_tree
+from .pagetree import fix_boxes, fix_fields, fix_tree
 from .shrink import heal
 
 
@@ -144,6 +144,29 @@ def _rebuild(doc, data: bytes):
     return None
 
 
+def _mend(doc, res: OpenResult) -> None:
+    """ซ่อมสิ่งที่ทำให้คำสั่งในโปรแกรมพัง (ไฟล์เปิดดูได้ปกติ)."""
+    for fix in (own_marks,     # คอมเมนต์ชิ้นเดียวที่ใช้หลายหน้า (ไฟล์จากรุ่นก่อน): แยกให้หน้าละชิ้นก่อนใครแตะ
+                fix_fields,    # ช่องฟอร์มไม่อยู่ในรายชื่อของไฟล์: ใส่คืน
+                lambda d: setattr(res, "healed", 0 if res.signed else heal(d)),
+                fix_tree,      # ผังหน้าผิด (ไฟล์จากโปรแกรมรวม PDF): ไม่งั้นลบ/แทรกหน้าแล้วจำนวนหน้าไม่ตรง
+                fix_boxes):    # กรอบครอปอยู่นอกกระดาษ: ไม่งั้นข้อความที่แก้หาย
+        try:                   # อันหนึ่งไม่สำเร็จ อันอื่นต้องได้ทำ
+            fix(doc)
+        except Exception as e:
+            res.log.append(f"page tree: {e}")
+
+
+def unlock(res: OpenResult) -> pymupdf.Document:
+    """หลังใส่รหัสผ่านถูก: ทำงานต่อกับสำเนาที่ไม่เข้ารหัส (ตอนบันทึกใส่รหัสเดิมคืน).
+    ห้ามใช้ตัวที่ถอดรหัสแล้วต่อ: แค่อ่าน doc.needs_pass อีกครั้ง MuPDF ก็ลองรหัสว่างทับกุญแจเดิม
+    ส่วนที่ยังไม่ได้อ่านกลายเป็นขยะ บันทึกแล้วได้หน้าว่างทั้งไฟล์ (v0.6.87: ลบ/วาง/รวมหน้า)."""
+    doc = _writable(res.doc, _holes(res.doc)[1])
+    res.doc = pymupdf.open("pdf", doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE)); res.pages = res.doc.page_count
+    _mend(res.doc, res)
+    return res.doc
+
+
 def open_pdf(path: str) -> OpenResult:
     pymupdf.TOOLS.mupdf_display_errors(False)
     _drain_warnings()
@@ -204,13 +227,7 @@ def open_pdf(path: str) -> OpenResult:
                 if res.repaired:
                     res.lost = max(res.lost, _told(data) - doc.page_count)
             res.doc, res.pages = doc, doc.page_count
-            try:
-                own_marks(doc)         # คอมเมนต์ชิ้นเดียวที่ใช้หลายหน้า (ไฟล์จากรุ่นก่อน): แยกเป็นของแต่ละหน้า
-                fix_fields(doc)        # ช่องฟอร์มไม่อยู่ในรายชื่อของไฟล์: ใส่คืน
-                res.healed = 0 if res.signed else heal(doc)
-                fix_tree(doc)          # ผังหน้าผิด (ไฟล์จากโปรแกรมรวม PDF): ไม่งั้นลบ/แทรกหน้าแล้วจำนวนหน้าไม่ตรง
-            except Exception as e:
-                res.log.append(f"page tree: {e}")
+            _mend(doc, res)
             res.log += _drain_warnings() + bad
             if res.repaired:
                 res.log.insert(0, "ไฟล์เสีย — MuPDF สร้างโครงสร้างใหม่ให้แล้ว")

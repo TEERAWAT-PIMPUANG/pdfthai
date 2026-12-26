@@ -11,7 +11,7 @@ import re
 import pymupdf
 
 _M = pymupdf.mupdf
-_REF = re.compile(r"(\d+) 0 R\b")
+_REF = re.compile(r"(\d+) \d+ R\b")
 
 
 def _pdf(doc):
@@ -31,9 +31,21 @@ def _items(arr) -> list:
 
 
 def annots(doc, page: int) -> list[int]:
-    """เลขวัตถุทุกอันที่วางทับหน้า (page = เลขวัตถุของหน้า) — อ่านจากไฟล์ตรง ๆ: get_links() ให้ xref = 0 ทั้งหน้าถ้ามีลิงก์ที่มันไม่รู้จัก."""
-    kind, v = doc.xref_get_key(page, "Annots")
-    return [int(n) for n in _REF.findall(doc.xref_object(int(v.split()[0]), compressed=True) if kind == "xref" else v)]
+    """เลขวัตถุทุกอันที่วางทับหน้า (page = เลขวัตถุของหน้า) — อ่านจากไฟล์ตรงๆ ไม่ผ่านตัวหน้า."""
+    return [n for n in map(_M.pdf_to_num, _items(_M.pdf_dict_gets(_obj(doc, page), "Annots"))) if n]
+
+
+def _loose_marks(doc, page: int) -> None:
+    """คอมเมนต์/ลิงก์ที่เขียนเนื้อไว้ในรายการของหน้าเลย (ไม่มีเลขวัตถุ) หรือช่องว่างในรายการ: ทำให้ทุกอันมีเลข
+    ไม่งั้นคำสั่งที่จัดรายการนี้ใหม่ทำของพวกนี้หาย."""
+    pdf, obj = _pdf(doc), _obj(doc, page); marks = _items(_M.pdf_dict_gets(obj, "Annots"))
+    if all(_M.pdf_to_num(m) and _M.pdf_is_dict(m) for m in marks):
+        return
+    new = _M.pdf_new_array(pdf, len(marks))
+    for m in marks:
+        if _M.pdf_is_dict(m):
+            _M.pdf_array_push(new, m if _M.pdf_to_num(m) else _M.pdf_add_object(pdf, m))
+    _M.pdf_dict_puts(obj, "Annots", new)
 
 
 # ---------------------------------------------------------------- บันทึก
@@ -42,7 +54,7 @@ def own_marks(doc) -> None:
     ใส่ /P ให้ครบ และแยกชิ้นที่ใช้ร่วมกันอยู่แล้ว (ลิงก์ใช้ร่วมกันได้: แก้ในโปรแกรมไม่ได้)."""
     seen = set()
     for i in range(doc.page_count):
-        page = doc.page_xref(i); marks = annots(doc, page); new = list(marks)
+        page = doc.page_xref(i); _loose_marks(doc, page); marks = annots(doc, page); new = list(marks)
         for k, x in enumerate(marks):
             kind = doc.xref_get_key(x, "Subtype")[1]
             if kind in ("null", "/Link"):
@@ -197,7 +209,7 @@ def wipe(doc, gone: dict[int, list[int]]) -> None:
         _untag(tree, pages)
     for x in range(1, doc.xref_length()):
         try:
-            refs = {int(n) for n in re.findall(r"/Pg (\d+) 0 R", doc.xref_object(x, compressed=True))}
+            refs = {int(n) for n in re.findall(r"/Pg (\d+) \d+ R", doc.xref_object(x, compressed=True))}
         except Exception:
             continue
         if refs & pages:
@@ -362,7 +374,7 @@ def goal(doc, xref: int, names: dict, at: dict[int, int]) -> tuple[int, str, boo
         if kind == "xref":
             v = doc.xref_object(int(v.split()[0]), compressed=True); kind = "array" if v.startswith("[") else ""
         if kind == "array":
-            m = re.match(r"\[\s*(\d+)( 0 R)?\s*(/.*)?\]$", v, re.S)
+            m = re.match(r"\[\s*(\d+)( \d+ R)?\s*(/.*)?\]$", v, re.S)
             return ((at.get(int(m[1]), -1) if m[2] else int(m[1])), m[3] or "/Fit", False) if m else (-1, "", False)
         to = names.get(v.lstrip("/") if kind == "name" else v)
         if to and to.get("page", -1) >= 0:

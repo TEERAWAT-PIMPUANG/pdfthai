@@ -51,6 +51,9 @@ def _source_rules() -> tuple[bool, str]:
             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "save" and any(k.arg in ("garbage", "deflate") for k in n.keywords)]
     if hits:
         return False, "use safefile.put(path, doc.tobytes(...)): " + ", ".join(hits)
+    hits = [f.name for f in sorted((root / "core").glob("*.py")) if f.name not in ("repair.py", "compare_ui.py") and not f.name.startswith("selftest") and ".needs_pass" in f.read_text(encoding="utf-8")]
+    if hits:                                                # อ่าน needs_pass หลังใส่รหัส = กุญแจถอดรหัสหาย หน้าว่างทั้งไฟล์
+        return False, "use doc.is_encrypted, never needs_pass after a password: " + ", ".join(hits)
     crash = re.compile(r"aa_level\(\s*(?:9|10)\s*\)")        # MuPDF 1.28 ล้มทั้งโปรแกรมเมื่อวาดแค่บางส่วนของหน้าที่ระดับ 9/10
     hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "selftest.py"
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if crash.search(line)]

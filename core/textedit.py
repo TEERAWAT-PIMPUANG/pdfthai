@@ -375,7 +375,7 @@ def _symbols(doc, x: int) -> list[tuple[int, int]]:
     t, v = doc.xref_get_key(x, "ToUnicode")
     if t != "xref" or doc.xref_get_key(x, "Encoding")[1] != "/Identity-H":
         return []
-    sub = re.search(r"(\d+) 0 R", doc.xref_get_key(x, "DescendantFonts")[1])
+    sub = re.search(r"(\d+) \d+ R", doc.xref_get_key(x, "DescendantFonts")[1])
     if sub and doc.xref_get_key(int(sub[1]), "CIDToGIDMap")[0] == "xref":       # เลขในหน้าไม่ใช่เลขรูปอักษร
         return []
     return [(ord(u), g) for g, u in _parse_cmap(doc.xref_stream(int(v.split()[0]))).items() if len(u) == 1 and "\ue000" <= u <= "\uf8ff"]

@@ -57,8 +57,8 @@ from core import pagetools
 from core.blackout import LEFT, black_out
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
                           WatermarkDialog, ask_password, lost_note)
-from core.repair import open_pdf, save_clean
-from core.shrink import heal, shrink
+from core.repair import OpenResult, open_pdf, save_clean, unlock
+from core.shrink import shrink
 from core.pagetree import copy_pages, fix_tree, insert_file, insert_pages, remove_pages, select_pages
 from core.upright import leaning_text, seen, upright, upright_paras
 
@@ -4656,8 +4656,9 @@ class MainWindow(QMainWindow):
             pw = ask_password(self, res.doc, Path(path).name)
             if pw is None:
                 self.log(TAG_WARN, f"ยังไม่ได้เปิด {Path(path).name} — ไม่ได้ใส่รหัสผ่านที่ถูกต้อง"); return
-            res.pdf_password, res.healed = pw, 0 if res.signed else heal(res.doc)
-        guard = self._security_of(res.doc, getattr(res, "pdf_password", "") or "") if res.doc is not None else None      # อ่านก่อนซ่อม: สำเนาที่ซ่อมไม่มีรหัสแล้ว
+            guard = self._security_of(res.doc, pw); unlock(res)
+        else:
+            guard = self._security_of(res.doc, "") if res.doc is not None else None      # อ่านก่อนซ่อม: สำเนาที่ซ่อมไม่มีรหัสแล้ว
         if res.doc is not None and not res.doc.is_encrypted and res.doc.page_count:
             try:  # ซ่อมสิ่งที่มองไม่เห็น: ตัวอักษรที่ถอดเพี้ยน, รูปแบบข้อความที่ทำให้แก้แล้วคำอื่นขยับ
                 from core.textfix import fix_document
@@ -4786,6 +4787,9 @@ class MainWindow(QMainWindow):
                 if pw is None:
                     self.state_label.setText(f"[ยังไม่ได้กู้คืน] {o.name} — สำเนายังอยู่ จะถามใหม่ครั้งหน้า")
                     return False
+            guard = self._security_of(doc, pw)
+            if pw:
+                doc = unlock(OpenResult(doc=doc))
             if not doc.page_count:
                 raise ValueError(tr("เปิดไฟล์ไม่ได้"))
         except Exception as e:
@@ -4794,7 +4798,7 @@ class MainWindow(QMainWindow):
         path = o.target()
         self._new_tab(path.name if path else "ไม่มีชื่อ")
         self.doc, self.path, self.history, self.security = doc, path, [], None
-        self.security = self._security_of(doc, pw)
+        self.security = guard
         self.cur.base_msg = f"กู้คืนงานค้าง {o.name}"
         self.cur.disk = recovery.stamp(path) if path else None
         with contextlib.suppress(OSError):
@@ -5291,6 +5295,7 @@ class MainWindow(QMainWindow):
                     QApplication.restoreOverrideCursor()
                     if pw is None:
                         self.log(TAG_ERR, f"ข้ามไฟล์ {name}: รหัสผ่านไม่ถูกต้อง"); skipped.append(name); continue
+                    src = unlock(res)
                 if src is None or src.page_count == 0:
                     self.log(TAG_ERR, f"ข้ามไฟล์ {name}: {res.why or 'เปิดไม่ได้'}"); skipped.append(name); continue
                 if res.repaired:
@@ -7017,7 +7022,10 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         stem = self.path.stem if self.path else "page"
-        if self._exported(d, lambda: [p.get_pixmap(dpi=dpi).save(str(Path(d) / f"{stem}_{i + 1:03d}.png")) for i, p in enumerate(self.doc)]):
+        out = [Path(d) / f"{stem}_{i + 1:03d}.png" for i in range(self.doc.page_count)]; old = sum(f.exists() for f in out)
+        if old and QMessageBox.question(self, APP_NAME, f"[มีรูปชื่อเดียวกันอยู่แล้ว {old} ไฟล์] ในโฟลเดอร์นี้ เขียนทับไหม?\n\n{d}") != QMessageBox.Yes:
+            return self.state_label.setText("[ยังไม่ได้ส่งออก] ไฟล์รูปเดิมไม่เปลี่ยน")
+        if self._exported(d, lambda: [safefile.put(f, p.get_pixmap(dpi=dpi).tobytes("png")) for f, p in zip(out, self.doc)]):
             self.log(TAG_OK, f"ส่งออก {self.doc.page_count} รูป ไปที่ {d}")
 
 

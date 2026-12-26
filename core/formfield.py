@@ -462,7 +462,7 @@ def _twins(doc, xref: int) -> list[int]:
     if t != "xref" or doc.xref_get_key(xref, "T")[0] != "null":
         return []
     t, v = doc.xref_get_key(int(v.split()[0]), "Kids")
-    kids = [int(x) for x in re.findall(r"(\d+) 0 R", v)] if t == "array" else []
+    kids = [int(x) for x in re.findall(r"(\d+) \d+ R", v)] if t == "array" else []
     return [k for k in kids if k != xref]
 
 
