@@ -1,15 +1,11 @@
-# สร้าง PDFThai.exe แบบ portable บน Windows ทุกครั้งที่ push ขึ้น main
-# ผลลัพธ์: หน้า Releases -> ดาวน์โหลด PDFThai-windows.zip
-name: Build Windows portable
+name: Window check
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**"]   # แก้แค่เอกสาร = ไม่ออกเวอร์ชันใหม่ (ไม่ให้ผู้ใช้ต้องอัปเดตโดยไม่มีอะไรเปลี่ยน)
-  workflow_dispatch:
+    branches: [claude/print-check]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -92,15 +88,3 @@ jobs:
       - name: Test PDF file icon / open-with registration
         shell: pwsh
         run: python tests\ci_assoc_check.py dist\PDFThai
-
-      - name: Zip
-        shell: pwsh
-        run: Compress-Archive -Path dist\PDFThai -DestinationPath PDFThai-windows.zip
-
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.APP_VERSION }}
-          name: PDFThai v${{ env.APP_VERSION }}
-          files: PDFThai-windows.zip
-          body_path: notes.txt
