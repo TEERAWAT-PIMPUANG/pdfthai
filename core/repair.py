@@ -15,6 +15,7 @@ import pymupdf
 
 from . import safefile
 from .pagetree import fix_fields, fix_tree
+from .shrink import heal
 
 
 @dataclass
@@ -31,6 +32,7 @@ class OpenResult:
     log: list[str] = field(default_factory=list)
     stamp: tuple | None = None    # ลายนิ้วมือไฟล์บนดิสก์ก่อนอ่าน + เนื้อไฟล์ที่อ่านได้: ตอนบันทึกดูว่าคนอื่นแก้ไปหรือยัง
     digest: str | None = None
+    healed: int = 0               # รูปที่คำสั่งลดขนาดไฟล์รุ่นก่อน v0.6.86 ทำเสีย และกู้กลับมาแล้ว
     signed: bool = False          # มีลายเซ็นดิจิทัลที่ยังใช้ได้
 
     @property
@@ -203,6 +205,7 @@ def open_pdf(path: str) -> OpenResult:
             res.doc, res.pages = doc, doc.page_count
             try:
                 fix_fields(doc)        # ช่องฟอร์มไม่อยู่ในรายชื่อของไฟล์: ใส่คืน
+                res.healed = 0 if res.signed else heal(doc)
                 fix_tree(doc)          # ผังหน้าผิด (ไฟล์จากโปรแกรมรวม PDF): ไม่งั้นลบ/แทรกหน้าแล้วจำนวนหน้าไม่ตรง
             except Exception as e:
                 res.log.append(f"page tree: {e}")

@@ -56,6 +56,18 @@ def _source_rules() -> tuple[bool, str]:
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if crash.search(line)]
     if hits:
         return False, "MuPDF crashes at anti-alias level 9/10, use 0-8: " + ", ".join(hits)
+    hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]      # ทำรูปเทา/CMYK อ่านไม่ได้ และย่อโลโก้ที่ใช้ซ้ำทุกหน้าจนเบลอ
+            for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))) if isinstance(n, ast.Attribute) and n.attr == "rewrite_images"]
+    if hits:
+        return False, "rewrite_images() damages pictures, use core/shrink.py: " + ", ".join(hits)
+    real = []             # เลขบัตรประชาชน/เลขผู้เสียภาษีจริง (เลขท้ายตรงตามสูตร) ห้ามอยู่ในโค้ดหรือเอกสาร: ใช้ 0123456789012 แทน (กฎข้อ 13)
+    for f in [root / "app.py", *sorted((root / "core").glob("*.py")), *sorted((root / "tests").glob("*.py")), *sorted(root.glob("*.md")), *sorted((root / "docs").glob("*.md"))]:
+        for m in re.finditer(r"(?<![\d.])(?:\d{13}|\d([ -])\d{4}\1\d{5}\1\d\d\1\d)(?![\d.])", f.read_text(encoding="utf-8") if f.exists() else ""):
+            d = [int(c) for c in m[0] if c.isdigit()]
+            if (11 - sum(k * (13 - i) for i, k in enumerate(d[:12])) % 11) % 10 == d[12]:
+                real.append(f.name)
+    if real:
+        return False, "a real tax / ID number is in: " + ", ".join(real)
     twice = []            # คำแปลซ้ำคนละความหมาย: ตัวหลังทับตัวหน้าเงียบๆ (เคยทำชื่อสี "น้ำเงิน" กลายเป็น Navy ทั้งโปรแกรม)
     for d in ast.walk(ast.parse((root / "core" / "i18n.py").read_text(encoding="utf-8"))):
         if isinstance(d, ast.Dict):
@@ -234,7 +246,7 @@ def run() -> int:
         hd = pymupdf.open(); hp = hd.new_page(width=400, height=60)
         hp.insert_font(fontname="th", fontfile=str(font))
         hp.insert_text((10, 25), "บริษัท ขนส่งไทย จำกัด", fontname="th", fontsize=14)
-        hp.insert_text((10, 48), "TAX ID NO. 0105545030181", fontname="th", fontsize=12)
+        hp.insert_text((10, 48), "TAX ID NO. 0123456789012", fontname="th", fontsize=12)
         md = pymupdf.open(); mp = md.new_page()
         mp.insert_image(pymupdf.Rect(50, 40, 450, 100), stream=hp.get_pixmap(dpi=200).tobytes("png"))
         mp.insert_text((60, 200), "Real body text of this letter stays as it is.", fontsize=11)
@@ -243,9 +255,9 @@ def run() -> int:
             px = render_object(mp, ob, 300, alpha=False); px.set_origin(0, 0)
             got += ocr_image_lines(px, ob.rect, td, exe)
         add_ocr_layer(mp, lines_clear_of_text(mp, got))
-        at0 = mp.search_for("0105545030181")
+        at0 = mp.search_for("0123456789012")
         move_image_ocr(mp, pymupdf.Rect(50, 40, 450, 100), pymupdf.Rect(50, 340, 450, 400))
-        at1 = mp.search_for("0105545030181")
+        at1 = mp.search_for("0123456789012")
         ok = (len(at0) == 1 and len(at1) == 1 and abs(at1[0].y0 - at0[0].y0 - 300) < 2
               and mp.get_text().count("Real body") == 1)
         fails += not ok; lines.append(f"[{'PASS' if ok else 'FAIL'}] ocr of images on a mixed page: {[g['text'] for g in got]} {at0} {at1}")
@@ -316,7 +328,7 @@ def run() -> int:
         # แก้บรรทัดที่เป็นรูป: ตัวเอียง/ตัวหนา/สี ต้องเหมือนต้นฉบับ (อังกฤษ = Arial ของ Windows, ไทย = Sarabun ในโปรแกรม)
         from .textedit import _scan_font_files, BlockEditor as _BE, BlockOptions as _BO
         want, seen = [], []
-        for txt, col in (("TAX ID NO. 0105545030181", (0.22, 0.25, 0.24)), ("บริษัท ขนส่งไทย จำกัด 99/1", (0.1, 0.2, 0.6))):
+        for txt, col in (("TAX ID NO. 0123456789012", (0.22, 0.25, 0.24)), ("บริษัท ขนส่งไทย จำกัด 99/1", (0.1, 0.2, 0.6))):
             files = _scan_font_files("บ" in txt)
             for b, it in ((0, 0), (0, 1), (1, 0), (1, 1)):
                 sd = pymupdf.open(); sp = sd.new_page(width=400, height=60)
