@@ -1,7 +1,7 @@
 """ข้อความที่วางทับกันอยู่คนละชั้น: ลบ/ย้ายอันหนึ่งโดยอีกอันไม่หาย.
 
 เครื่องมือลบของ MuPDF ลบ "ทุกตัวอักษรในกรอบ" ไม่ว่าเป็นของใคร -> ลากกล่องไปทับข้อความอื่นแล้วลากออก ข้อความที่ถูกทับหาย และกล่องที่ลากก็หาย.
-ข้อความที่โปรแกรมวาง (ย้าย พิมพ์ใหม่ ปรับกรอบ) อยู่ใน Form XObject ของตัวเอง จึงแยกเนื้อหน้าออกเป็นสองส่วนได้:
+ข้อความที่โปรแกรมวาง (ย้าย พิมพ์ใหม่ ปรับกรอบ) อยู่ใน Form XObject ของตัวเอง ส่วนที่ทับกันมาในไฟล์อยู่คนละคำสั่งเขียน จึงแยกเนื้อหน้าออกเป็นสองส่วนได้:
 ส่วนที่มีข้อความของเรา กับส่วนที่เหลือ แล้วลบเฉพาะในส่วนของเรา."""
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from .pagetree import content_only, insert_pages
 from .thaitext import FLAGS_TEXT
 
 _PAINT = {"S", "s", "f", "F", "f*", "B", "B*", "b", "b*"}
+_SAYS = {"Tj", "TJ", "'", '"'}
+_TINTS = {"g", "G", "rg", "RG", "k", "K", "cs", "CS", "sc", "SC", "scn", "SCN", "Tr"}
 _MOST = 200                    # ชั้นมากกว่านี้ = ไฟล์ที่วาดทุกคำเป็นชั้นของตัวเอง: ไม่คุ้มแยก
 
 
@@ -137,20 +139,91 @@ def apart(page, lines: list) -> tuple[bytes, bytes, bool, list] | None:
         ops = [(list(a), str(o)) for a, o in pikepdf.parse_content_stream(pikepdf.Stream(pdf, page.read_contents()))]
     except pikepdf.PdfError:
         return None
+    return _by_form(page, lines, over, ops) or _by_text(page, lines, over, ops)
+
+
+def _pack(ops: list) -> bytes:
+    import pikepdf
+    return pikepdf.unparse_content_stream([(a, pikepdf.Operator(o)) for a, o in ops])
+
+
+def _unsaid(a: list, o: str) -> list:
+    """คำสั่งเขียนข้อความที่ไม่เขียน แต่ยังเลื่อนบรรทัด/ตั้งระยะเหมือนเดิม."""
+    return [(a[:1], "Tw"), (a[1:2], "Tc"), ([], "T*")] if o == '"' else [([], "T*")] if o == "'" else []
+
+
+def _only(ops: list, keep: set) -> bytes:
+    """สถานะ (q Q cm gs …) อยู่ครบ ไม่วาดอะไรนอกจากคำสั่งที่เลือก."""
+    new = []
+    for i, (a, o) in enumerate(ops):
+        if i in keep:
+            new.append((a, o))
+        elif o in _SAYS:
+            new += _unsaid(a, o)
+        elif o not in ("Do", "sh", "INLINE IMAGE", "BI", "ID", "EI"):
+            new.append(([], "n") if o in _PAINT else (a, o))
+    return _pack(new)
+
+
+def _without(ops: list, gone: set) -> bytes:
+    return _pack([q for i, (a, o) in enumerate(ops) for q in ([(a, o)] if i not in gone else _unsaid(a, o))])
+
+
+def _by_text(page, lines: list, over: list, ops: list) -> tuple[bytes, bytes, bool, list] | None:
+    """ทับกันมาตั้งแต่ในไฟล์ (ชื่อที่พิมพ์บนเส้น ____ ของแบบฟอร์ม): แยกตามคำสั่งเขียนข้อความ.
+    ระบายสีไม่ซ้ำกันให้แต่ละคำสั่งในสำเนา แล้วอ่านกลับว่าตัวอักษรไหนมาจากคำสั่งไหน. นับตัวอักษรก่อนใช้: ไม่ครบหรือขยับ = ไม่แยก."""
+    if any(o == "Tr" and a and int(a[0]) > 3 for a, o in ops) or _M.pdf_dict_gets(_M.pdf_dict_gets(resources(page), "ColorSpace"), "DefaultRGB").m_internal:
+        return None
+    unit, units, probe = 0, {}, []                       # คำสั่งที่เขียนต่อกันโดยไม่ตั้งตำแหน่งใหม่ = ชุดเดียว (เอาตัวหน้าออก ตัวหลังขยับ)
+    fresh = True
+    for i, (a, o) in enumerate(ops):
+        if o in _SAYS:
+            if fresh or o in ("'", '"'):
+                unit += 1; units[unit] = set()
+            units[unit].add(i); fresh = False
+            rgb = [round((unit >> k & 255) / 255, 5) for k in (16, 8, 0)]
+            probe += [(rgb, "rg"), (a, o)]
+        elif o not in _TINTS:
+            fresh = fresh or o in ("Td", "TD", "Tm", "T*", "BT")
+            probe.append((a, o) if o != "Do" else ([], "n"))
+    if len(units) < 2 or unit >= 1 << 24:
+        return None
+    tmp = pymupdf.open(); insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
+    before = _chars(tmp[0]); _put(tmp[0], _pack(probe))
+    own, size = _own(lines), max(ln.size for ln in lines)
+    mine = {u: 0 for u in units}; found = 0; seen: dict = {}
+    for b in _raw(tmp[0]):
+        for s in (s for ln in b.get("lines", ()) for s in ln["spans"]):
+            for c in (c for c in s["chars"] if not c["c"].isspace()):
+                seen.setdefault(s["color"], []).append((*c["origin"], c["c"]))
+                if s["color"] in mine and _alike(own, *c["origin"], c["c"]):
+                    mine[s["color"]] += 1; found += 1
+    ours = {u for u, n in mine.items() if n}
+    if found < sum(len(g) for g in own.values()) or not ours <= set(units):
+        return None
+    letters = [p for g in own.values() for p in g]
+    twin = lambda q: any(c == q[2] and abs(x - q[0]) < size * 0.12 and abs(y - q[1]) < size * 0.12 for x, y, c in letters)
+    hit = _grid(over)
+    ours |= {u for u in set(units) - ours if (cs := [c for c in seen.get(u, ()) if _alike(hit, *c)]) and all(map(twin, cs))}      # เขียนคำเดิมซ้ำเหลื่อมนิดเดียวให้ดูหนา/มีเงา = ของเรา
+    if not any(_alike(hit, *c) for u in set(units) - ours for c in seen.get(u, ())):
+        return None
+    keep = {i for u in ours for i in units[u]}
+    a, b = _only(ops, keep), _without(ops, keep)
+    spot = lambda cs: sorted((round(x, 1), round(y, 1), c) for x, y, c in cs if not c.isspace())
+    _put(tmp[0], a); got = _chars(tmp[0]); _put(tmp[0], b); got += _chars(tmp[0])
+    old, new = spot(before), spot(got)
+    if len(old) != len(new) or any(c != d or abs(x - u) > 0.15 or abs(y - v) > 0.15 for (x, y, c), (u, v, d) in zip(old, new)):
+        return None
+    return a, b, False, []
+
+
+def _by_form(page, lines: list, over: list, ops: list) -> tuple[bytes, bytes, bool, list] | None:
+    """ข้อความที่โปรแกรมวาง อยู่คนละ Form XObject."""
     xo = _M.pdf_dict_gets(resources(page), "XObject")
     forms = [i for i, (a, o) in enumerate(ops) if o == "Do" and a and _M.pdf_to_name(_M.pdf_dict_gets(_M.pdf_dict_gets(xo, str(a[0])[1:]), "Subtype")) == "Form"]
     if not forms or len(forms) > _MOST:
         return None
-    pack = lambda new: pikepdf.unparse_content_stream([(a, pikepdf.Operator(o)) for a, o in new])
-    without = lambda gone: pack([p for i, p in enumerate(ops) if i not in gone])
-
-    def only(keep) -> bytes:         # สถานะ (q Q cm gs …) อยู่ครบ ไม่วาดอะไรนอกจากชั้นที่เลือก
-        new = []
-        for i, (a, o) in enumerate(ops):
-            if o == "Do" and i not in keep or o in ("Tj", "TJ", "'", "sh", "INLINE IMAGE", "BI", "ID", "EI"):
-                continue
-            new += [(a[:1], "Tw"), (a[1:2], "Tc")] if o == '"' else [([], "n")] if o in _PAINT else [(a, o)]
-        return pack(new)
+    only, without = lambda keep: _only(ops, keep), lambda gone: _without(ops, gone)
     tmp = pymupdf.open(); insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
     inside = {}
     for i in forms:
@@ -251,7 +324,8 @@ def erase_apart(page, parts: tuple, erase) -> None:
     else:
         top = layer(page, mine)
         erase(top[0]); _put(page, rest)
-        forget(page, names)
+        if names:
+            forget(page, names)
         if not top[0].get_bboxlog():
             return
         top = slim(top)

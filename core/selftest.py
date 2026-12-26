@@ -66,6 +66,7 @@ def _source_rules() -> tuple[bool, str]:
     hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if not f.name.startswith("selftest") and f.name != "textmove.py"      # ตัวกรองของ MuPDF ทำข้อความในหน้าขยับ
             for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))) if isinstance(n, ast.Attribute) and n.attr == "clean_contents"
             or isinstance(n, ast.Call) and any(k.arg == "clean" and getattr(k.value, "value", False) for k in n.keywords)]
+    hits = [h for h in hits if "steady(" not in (root / "core" / h.split(":")[0] if h[:4] != "app." else root / "app.py").read_text(encoding="utf-8").splitlines()[int(h.split(":")[1]) - 1]]
     if hits:
         return False, "clean=True / clean_contents() moves text on the page, call textfix.steady() first or do not clean: " + ", ".join(hits)
     real = []             # เลขบัตรประชาชน/เลขผู้เสียภาษีจริง (เลขท้ายตรงตามสูตร) ห้ามอยู่ในโค้ดหรือเอกสาร: ใช้ 0123456789012 แทน (กฎข้อ 13)

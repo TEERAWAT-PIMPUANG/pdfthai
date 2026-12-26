@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 from pathlib import Path
 
 import pymupdf
@@ -84,10 +85,52 @@ def _(b):
             if got != sorted([*want, "THIRD", "LINE", "HERE"]):
                 bad.append(f"{name}, {way}: {got}")
             raw = pymupdf.open("pdf", d.tobytes(garbage=4))
-            left = [x for x in range(1, raw.xref_length()) if raw.xref_get_key(x, "Subtype")[1] == "/Form" and len(raw.xref_stream(x) or b"") > 120]
+            left = [x for x in range(1, raw.xref_length()) if raw.xref_get_key(x, "Subtype")[1] == "/Form" and re.search(rb"T[jJ]", raw.xref_stream(x) or b"")]
             if way == "delete" and left:
                 bad.append(f"{name}: the deleted text still lies in the file")
+    d = _doc((60, 100, "9876543210"), (60, 200, "0123456789"))               # ตัวเลขกว้างเท่ากันทุกตัว: ทับกันพอดีทุกตำแหน่ง ต่างกันแค่ตัวอักษร
+    move_paragraph(d, _find(paragraphs_on_page(d[0]), "987"), 0, 100)
+    pa = next((q for q in paragraphs_on_page(d[0]) if "987" in q.text), None)
+    if pa is None:
+        bad.append("digits: box not found on top")
+    else:
+        delete_paragraph(d, pa)
+        if _words(d[0]) != ["0123456789"]:
+            bad.append(f"digits exactly on digits, delete: {_words(d[0])}")
     return not bad, "; ".join(bad)[:900]
+
+
+@check("words filled in on a form's ____ or .... line: delete, move, type or resize them, the form's own text stays; a word written twice to look bold goes as one")
+def _(b):
+    from .textmove import delete_paragraph, move_paragraph
+    bad, forms = [], ("CONSIGNEE NAME: ______________________________", "............................................................", "PAYMENT TERMS THIRTY DAYS AFTER THE INVOICE DATE")
+    for t in forms:
+        for name in ("SAMPLE NAME", "ท่าเรือตัวอย่าง"):
+            blank = _doc((60, 200, t), (60, 300, "LAST LINE HERE"))
+            see = blank[0].get_pixmap(clip=(0, 180, 595, 215)).samples
+            for way in ("delete", "move", "type", "narrow"):
+                d = _doc((60, 200, t), (110, 198.6, name), (60, 300, "LAST LINE HERE"))
+                pa = next((q for q in paragraphs_on_page(d[0]) if q.text.strip() == name), None)
+                if pa is None:
+                    bad.append(f"{name} on {t[:9]}: not a box of its own"); continue
+                if way == "delete":
+                    delete_paragraph(d, pa)
+                elif way == "move":
+                    move_paragraph(d, pa, 20, 60)
+                elif way == "type":
+                    BlockEditor(d, pa).commit("OTHER", BlockOptions())
+                else:
+                    _pull(d, pa, "right", -30, 0)
+                got = d[0].get_text()
+                if way in ("delete", "move") and d[0].get_pixmap(clip=(0, 180, 595, 215)).samples != see:
+                    bad.append(f"{name} on {t[:9]}, {way}: the form does not look like the empty form")
+                if t not in got.replace("\n", " ") or "LAST LINE HERE" not in got or (way != "narrow" and (name in got) != (way == "move")) or way == "type" and "OTHER" not in got:
+                    bad.append(f"{name} on {t[:9]}, {way}: {got.split(chr(10))}")
+    d = _doc((60, 200, "TOTAL AMOUNT"), (60.3, 200, "TOTAL AMOUNT"), (60, 300, "LAST LINE HERE"))
+    delete_paragraph(d, _find(paragraphs_on_page(d[0]), "TOTAL"))
+    if "TOTAL" in d[0].get_text():
+        bad.append("a word written twice to look bold: one of the two stays after deleting")
+    return not bad, bad[:4] or "ok"
 
 
 @check("lines set tightly under each other: typing more lines pushes the ones below down, none is lost or cut")
@@ -116,11 +159,24 @@ def _(b):
 
 @check("text grows down to a ruled line: the line moves down with what is below it, once; the text never lies on it")
 def _(b):
-    d = _form(); pa = _find(paragraphs_on_page(d[0]), "REMARK"); was = _rules(d[0])
-    r = BlockEditor(d, pa).commit(pa.text + "\nSECOND\nTHIRD", BlockOptions())
-    now, low = _rules(d[0]), max(ln.bbox.y1 for ln in lines_on_page(d[0]) if ln.text == "THIRD")
-    ok = r.ok and r.pushed > 5 and len(now) == len(was) == 3 and now[:2] == was[:2] and abs(now[2] - was[2] - r.pushed) < 0.2 and now[2] > low - 3.5
-    return ok, f"rules {was} -> {now}, pushed {r.pushed:.1f}, text ends {low:.1f}"
+    bad = []
+    for gap, wide, drawn in ((10, 0.8, "one by one"), (4, 0.8, "one by one"), (6, 2, "one by one"), (4, 0.8, "with the line above"), (7, 1.5, "with the line above")):
+        d = _doc((45, 160, "ABOVE MARK"), (45, 200, REMARK), (45, 230, "TERMS AND CONDITIONS"), (45, 250, "END OF PAGE MARK"))
+        sh = d[0].new_shape()
+        for y in (170, 200 + gap):
+            sh.draw_line((40, y), (555, y))
+            if drawn == "one by one":
+                sh.finish(width=wide)
+        if drawn != "one by one":
+            sh.finish(width=wide)
+        sh.commit()
+        see = lambda: sorted({round(q.y, 1) for c in d[0].get_cdrawings() for it in c["items"] if it[0] == "l" for q in (pymupdf.Point(it[1]),)})
+        pa, was = _find(paragraphs_on_page(d[0]), "REMARK"), see()
+        r = BlockEditor(d, pa).commit(pa.text + "\nSECOND\nTHIRD", BlockOptions())
+        now, low = see(), max(ln.origin.y for ln in lines_on_page(d[0]) if ln.text == "THIRD")
+        if not (r.ok and r.pushed > 5 and len(now) == len(was) == 2 and now[0] == was[0] and abs(now[1] - was[1] - r.pushed) < 0.2 and now[1] > low):
+            bad.append(f"line {gap} pt below, {wide} pt wide, {drawn}: {was} -> {now}, pushed {r.pushed:.1f}, text ends {low:.1f}")
+    return not bad, "; ".join(bad)[:900]
 
 
 @check("the same box dragged ten times: the file does not grow with every drag and typing still uses the font in the file")
@@ -140,6 +196,15 @@ def _(b):
     if _words(d[0]) != words:
         bad.append("words changed")
     return not bad, "; ".join(bad)
+
+
+def _uneven(pa) -> str:
+    """ย่อหน้าชิดสองขอบ: ช่องว่างในแถวเดียวกันต้องกว้างเท่ากัน (ไม่นับแถวท้าย)."""
+    for ln in pa.lines[:-1]:
+        g = [ln.at[i + 1] - ln.at[i] for i in range(len(ln.at) - 1) if (ln.lead + ln.text)[i] == " "]
+        if g and max(g) - min(g) > 0.6:
+            return f"{min(g):.1f} to {max(g):.1f} in {ln.text[:20]!r}"
+    return ""
 
 
 @check("box size, any side, at random: every word stays, the letters keep their size, what you see while dragging is what is saved")
@@ -170,6 +235,8 @@ def _(b):
                 bad.append(f"{at}: box lost"); break
             rest = sorted(" ".join(q.text for q in paras if q is not pa).split())
             wide = max(ln.bbox.x1 for ln in pa.lines) - o.box[2]
+            if seed == 2 and (void := _uneven(pa)):
+                bad.append(f"{at}: gaps between words in one line {void}"); break
             if pa.text != text or rest != ["ABOVE", "BELOW", "SIDE"] or any(abs(ln.size - z) > 0.2 for ln in pa.lines) or wide > max(2, (o.box[2] - o.box[0]) * 0.04):
                 bad.append(f"{at}: text same {pa.text == text}, others {rest}, sizes {[round(ln.size, 1) for ln in pa.lines]}, sticks out {wide:.1f}"); break
         if len(_rules(d[0])) != 1:
@@ -337,7 +404,7 @@ def _(b):
         if v.mode != "edittext" if hasattr(v, "mode") else False:
             w.set_mode("edittext")
         b.pump(60)
-        at = m.spot("REMARK", "r"); m.press(at); m.pull(-200 * z, 0)
+        at = m.spot("REMARK", "r"); m.hover(at); b.pump(30); seen = m.pw.grab().toImage(); m.press(at); m.pull(-200 * z, 0)
         if not (m.pw.para_size and m.pw.para_size["live"]):
             bad.append(f"{name}: drag did not start"); m.to = None; continue
         act(); b.pump(120)
@@ -346,6 +413,9 @@ def _(b):
         if name in ("Esc", "delete key"):
             QTest.keyClick(m.pw, Qt.Key_Escape)
         m.release()
+        m.hover(at); b.pump(60)
+        if name == "Esc" and m.pw.grab().toImage() != seen:
+            bad.append("Esc: the page on the screen does not look as before the drag")
         if name == "Esc" and "[ยกเลิกแล้ว]" not in w.state_label.text():
             bad.append(f"Esc says {w.state_label.text()!r}")
         if m.para("REMARK") is None or not same():
@@ -408,8 +478,9 @@ def _(b):
     m.drag(m.spot("BRAVO", "r"), -200 * z, 0); box = m.para("BRAVO").box
     if not box:
         return False, "no box after the drag"
+    m.drag(m.spot("BRAVO", "b"), 0, 50 * z); box = m.para("BRAVO").box
     m.drag(m.spot("BRAVO", "t") + QPointF(-50, 0), 30 * z, 40 * z); now = m.para("BRAVO").box
-    if not now or max(abs(now[0] - box[0] - 30), abs(now[1] - box[1] - 40)) > 1.5:
+    if not now or not box[3] or max(abs(now[0] - box[0] - 30), abs(now[1] - box[1] - 40), abs(now[3] - box[3] - 40)) > 1.5:
         bad.append(f"moved: {box} -> {now}")
     w.reorder_pages([1, 0, 2]); b.pump(200)
     at = next(i for i in range(3) if "BRAVO" in v.doc[i].get_text())

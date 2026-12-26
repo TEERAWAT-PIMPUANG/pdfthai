@@ -721,7 +721,7 @@ class PageWidget(QLabel):
         sel, over = v.selected_para(self.index), None
         for pa in ([sel] if sel is not None else []) + [p for p in v.paras_on(self.index) if p is not sel]:
             f = self.para_frame(pa)
-            side = boxsize.side_at(f, pos.x(), pos.y()) if f.adjusted(-9, -9, 9, 9).contains(pos) else None
+            side = boxsize.side_at(f, pos.x(), pos.y()) if f.adjusted(-12, -12, 12, 12).contains(pos) else None
             if side is None:
                 continue
             if pa is not sel:
@@ -783,7 +783,7 @@ class PageWidget(QLabel):
         p.save(); p.setRenderHint(QPainter.Antialiasing)
         p.setPen(QPen(QColor(255, 255, 255), 1.5)); p.setBrush(QBrush(HIT_PEN))
         for k, (x, y) in boxsize.middle(f).items():
-            n = 8.0 if k == held else 6.0
+            n = 10.0 if k == held else 8.0
             dx, dy = {"l": (-1, 0), "r": (1, 0), "t": (0, -1), "b": (0, 1)}[k]
             p.drawPolygon([QPointF(x + dx * (n + 1), y + dy * (n + 1)), QPointF(x + dx + dy * n * 0.8, y + dy + dx * n * 0.8),
                            QPointF(x + dx - dy * n * 0.8, y + dy - dx * n * 0.8)])
@@ -1085,7 +1085,7 @@ class PageWidget(QLabel):
             p.setPen(QPen(HIT_PEN, 2, Qt.SolidLine if ie.held else Qt.DashLine)); p.setBrush(Qt.NoBrush)
             p.drawRect(fr)
             f = p.font(); f.setPointSizeF(8); p.setFont(f)
-            self._tag(p, fr, ie.label() if ie.held and ie.held[5] else "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก", 9)
+            self._tag(p, fr, ie.label() if ie.held and ie.held[5] else "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก", 12)
             self._arrows(p, fr, ie.held and ie.held[0])
         if self.viewer.mode == "edittext" and not self.viewer.inline_active():
             rv = self.viewer.ocr_review.get(self.index)
@@ -1107,7 +1107,7 @@ class PageWidget(QLabel):
                 f = p.font(); f.setPointSizeF(8); p.setFont(f)
                 eh = self.viewer.edge_hover
                 self._tag(p, hr, SIDE_TIP[self._grip] if self._grip else "ลากขอบ = ย้าย • Delete = ลบกล่องนี้ • คลิกขอบ = เลือก" if eh and eh[0] == self.index
-                          else "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย • ลากลูกศร = ปรับขนาด", 9)
+                          else "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย • ลากลูกศร = ปรับขนาด", 12)
                 self._arrows(p, hr, self._grip)
             if sp is not None and d is None and not size:   # กล่องที่เลือก: เส้นทึบหนา + ป้าย (ไม่ใช้สีอย่างเดียว)
                 sr = self.para_frame(sp)
@@ -1115,7 +1115,7 @@ class PageWidget(QLabel):
                 p.drawRect(sr)
                 f = p.font(); f.setPointSizeF(8); p.setFont(f)
                 on = self._grip if over and over[1] == tuple(sp.frame) else None
-                self._tag(p, sr, SIDE_TIP[on] if on else "[เลือกอยู่] Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศร = ปรับขนาด", 9)
+                self._tag(p, sr, SIDE_TIP[on] if on else "[เลือกอยู่] Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศร = ปรับขนาด", 12)
                 self._arrows(p, sr, on)
             if d is not None:   # กำลังย้าย: ที่เดิมจาง + ภาพข้อความตามเมาส์ + ป้ายบอก
                 if d["cur"] != d["orig"]:
@@ -1237,9 +1237,14 @@ class PageWidget(QLabel):
     @staticmethod
     def _tag(p: QPainter, r: QRectF, text: str, up: int = 0):
         """ป้ายเหนือกรอบ r. up = เว้นที่ให้ลูกศรบนขอบ."""
-        text = tr(text)
-        fm = p.fontMetrics()
-        w, h = fm.horizontalAdvance(text) + 8, fm.height() + 2
+        fm, rows = p.fontMetrics(), []
+        for t in tr(text).split(" • "):          # ยาวกว่าหน้า (จอเล็ก/ซูมออก): ขึ้นบรรทัดใหม่ที่จุดคั่น ไม่ถูกตัดหาย
+            if rows and fm.horizontalAdvance(f"{rows[-1]} • {t}") + 10 < p.window().width():
+                rows[-1] += " • " + t
+            else:
+                rows.append(t)
+        text = "\n".join(rows)
+        w, h = max(fm.horizontalAdvance(t) for t in rows) + 8, fm.height() * len(rows) + 2
         y = r.top() - up - h if r.top() - up - h >= 0 else r.top() - h if r.top() - h >= 0 else r.top()
         x = max(0.0, min(r.left(), p.window().width() - w - 1))       # กรอบชิดขอบขวาของหน้า: ป้ายไม่ถูกตัด
         box = QRectF(x, y, w, h)
