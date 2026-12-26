@@ -6147,13 +6147,13 @@ class MainWindow(QMainWindow):
         if w.field_flags & T.PDF_FIELD_IS_READ_ONLY:
             self.state_label.setText(f"ช่อง '{name}' เป็นแบบอ่านอย่างเดียว"); return
         ft = w.field_type
-        if ft == T.PDF_WIDGET_TYPE_CHECKBOX:
-            new = not (w.field_value not in (False, "Off", "", None))
-            w.field_value = w.on_state() if new else "Off"
-            msg = f"ติ๊ก '{name}': {'เลือก' if new else 'ไม่เลือก'}"
-        elif ft == T.PDF_WIDGET_TYPE_RADIOBUTTON:
-            w.field_value = w.on_state()
-            msg = f"เลือก '{name}' = {w.on_state()}"
+        if ft in (T.PDF_WIDGET_TYPE_CHECKBOX, T.PDF_WIDGET_TYPE_RADIOBUTTON):
+            x = w.xref
+            del w, page
+            self._snapshot()
+            on, val, pages = FF.tick(self.doc, index, x)
+            msg = f"เลือก '{name}' = {val}" if ft == T.PDF_WIDGET_TYPE_RADIOBUTTON else f"ติ๊ก '{name}': {'เลือก' if on else 'ไม่เลือก'}"
+            return self._changed(msg, rebuild=False, pages=pages)
         elif ft in (T.PDF_WIDGET_TYPE_TEXT, T.PDF_WIDGET_TYPE_COMBOBOX):
             x = w.xref
             del w, page
@@ -6167,23 +6167,23 @@ class MainWindow(QMainWindow):
             return self.state_label.setText(f"[แก้ข้อความบนหน้า] ข้อความนี้พิมพ์ทับไว้ ไม่ได้อยู่ในช่อง '{name}' — แก้ได้เลย, คลิกที่อื่น = ตกลง (ลบข้อความนี้ออกแล้วจึงกรอกลงช่องได้)")
         elif ft == T.PDF_WIDGET_TYPE_LISTBOX:
             opts = [o[1] if isinstance(o, (list, tuple)) else o for o in (w.choice_values or [])]
-            m = chrome.once_menu(self)
+            m = chrome.once_menu(self); now = FF.info(page, w).value
             for o in opts:
-                a = m.addAction(o); a.setCheckable(True); a.setChecked(o == w.field_value)
+                a = m.addAction(o); a.setCheckable(True); a.setChecked(o == now)
             pw = self.viewer.pages[index]
             if not opts:
                 self.state_label.setText(f"[ใช้ไม่ได้] ช่อง '{name}' ไม่มีตัวเลือกให้เลือก"); return
             a = m.exec(pw.mapToGlobal(pw.disp_rect(pymupdf.Rect(w.rect)).bottomLeft().toPoint()))
             if a is None:
                 return
-            w.field_value = a.text(); msg = f"เลือก '{name}' = {a.text()}"
+            x = w.xref
+            del w, page
+            self._snapshot()
+            return self._changed(f"เลือก '{name}' = {a.text()}", rebuild=False, pages=FF.choose(self.doc, index, x, a.text()))
         elif ft == T.PDF_WIDGET_TYPE_SIGNATURE:
             self.state_label.setText("ช่องลายเซ็นดิจิทัล — ใช้ 'ลายเซ็น/ตรายาง' วางรูปลายเซ็นแทน"); return
         else:
-            self.state_label.setText(f"[ใช้ไม่ได้] '{name}' เป็นปุ่มสั่งงานในฟอร์ม โปรแกรมนี้ไม่รันคำสั่งในไฟล์"); return
-        self._snapshot()
-        w.update()
-        self._changed(msg, rebuild=False, pages=[index])
+            self.state_label.setText(f"[ใช้ไม่ได้] '{name}' เป็นปุ่มสั่งงานในฟอร์ม โปรแกรมนี้ไม่รันคำสั่งในไฟล์")
 
     # ---------------------------------------------------------------- กรอกช่องฟอร์มบนหน้า + แผงฟอนต์/ขนาด/สีทางขวา
     def _ff(self):
@@ -6288,6 +6288,7 @@ class MainWindow(QMainWindow):
             return
         self._snapshot()
         pages = []
+        FF.drop_xfa(self.doc)
         for p in self.doc:
             for w in list(p.widgets() or []):
                 FF.clear(p, w.xref)       # ฟอนต์/ขนาด/สีที่ตั้งไว้ยังอยู่ กรอกใหม่ได้เลย

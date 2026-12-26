@@ -72,10 +72,20 @@ def join_contents(doc, many: int = 8) -> None:
             doc.xref_set_key(page, "Contents", f"{x} 0 R")
 
 
+def _drop_usage(doc) -> None:
+    """สิทธิ์พิเศษของ Adobe Reader (UR3) เป็นลายเซ็นที่ผูกกับไฟล์เดิมทั้งไฟล์: เขียนไฟล์ใหม่แล้วใช้ไม่ได้
+    และ Reader จะเตือนพร้อมไม่ให้กรอกฟอร์มต่อ. เอาออก = เป็นฟอร์มธรรมดาที่กรอกได้."""
+    perms = _M.pdf_dict_gets(_root(doc), "Perms")
+    if _M.pdf_is_dict(perms) and any(_M.pdf_dict_gets(perms, k).m_internal for k in ("UR3", "UR")):
+        _M.pdf_dict_dels(perms, "UR3"); _M.pdf_dict_dels(perms, "UR")
+        if not _M.pdf_dict_len(perms):
+            _M.pdf_dict_dels(_root(doc), "Perms")
+
+
 def packed(doc, **kw) -> bytes:
     """doc.tobytes(garbage=4) แล้วซ่อมตัวที่เปิดอยู่: MuPDF จัดเลขวัตถุใหม่แต่ลืมจุดชี้ XMP (/Metadata) ของสารบบไฟล์
     บันทึกครั้งที่สองจึงได้ไฟล์ที่ XMP หาย หรือชี้ไปวัตถุอื่น."""
-    own_marks(doc); join_contents(doc); cat = doc.pdf_catalog()
+    own_marks(doc); join_contents(doc); _drop_usage(doc); cat = doc.pdf_catalog()
     xml = doc.get_xml_metadata() if doc.xref_get_key(cat, "Metadata")[0] == "xref" else ""
     data = doc.tobytes(garbage=4, deflate=True, **kw)
     if xml:

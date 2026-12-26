@@ -14,6 +14,7 @@ import pymupdf
 
 from . import fontstyle
 from . import textbox as T
+from .keepall import _M, _obj
 
 FF_KEY = "PDFThaiFF"
 PAD = 2.0                  # ระยะขอบในช่อง (pt) เท่ากับ Acrobat
@@ -72,8 +73,11 @@ def info(page, w) -> Field:
     col = lambda c: tuple(c) if c and len(c) == 3 else (tuple(c) * 3 if c and len(c) == 1 else None)
     opts = tuple((o[1] if isinstance(o, (list, tuple)) else o) for o in (w.choice_values or []))
     v = w.field_value
+    v = "" if v in (None, False) else str(v).replace("\r\n", "\n").replace("\r", "\n")
+    if w.field_type in (COMBO, LIST):       # /V เก็บรหัส (THLCH) แต่บนหน้าเห็นชื่อ (Laem Chabang)
+        v = next((o[1] for o in w.choice_values or [] if isinstance(o, (list, tuple)) and o[0] == v), v)
     return Field(w.xref, page.number, w.field_type, w.field_label or w.field_name or "", pymupdf.Rect(w.rect),
-                 "" if v in (None, False) else str(v).replace("\r\n", "\n").replace("\r", "\n"), multi, comb,
+                 v, multi, comb,
                  w.field_type == TEXT and bool(fl & pymupdf.PDF_TX_FIELD_IS_PASSWORD),
                  bool(fl & pymupdf.PDF_FIELD_IS_READ_ONLY), maxlen, int(q[1]) if q[0] == "int" else 0,
                  col(w.fill_color), col(w.border_color), float(w.border_width or 0) if w.border_color else 0.0,
@@ -261,7 +265,16 @@ def _appearance(doc, f: Field, text: str, st: T.TBStyle, turn: int) -> int:
         tp.draw_rect(pymupdf.Rect(b, b, w - b, h - b), color=f.border if f.bw else None, fill=f.fill, width=f.bw if f.border else 0)
     pad, t = _inner(f), _shown(f, text)
     top = baseline(f, t, st, turn) - st.size * (0.35 + lead(t) / 2)
-    if t and f.multiline:
+    if f.kind == LIST:
+        t = "\n".join(f.choices); rh = st.size * lead(t); fit = max(1, int((h - 2 * pad) / rh))
+        pick = next((i for i, o in enumerate(f.choices) if o == text), -1); top = max(0, pick - fit + 1)
+        for k, o in enumerate(f.choices[top: top + fit]):
+            y = pad + k * rh
+            if top + k == pick:              # แถบทึบบนแถวที่เลือก (แบบเดียวกับ Acrobat)
+                tp.draw_rect(pymupdf.Rect(pad / 2, y, w - pad / 2, y + rh), color=None, fill=(0.6, 0.757, 0.855))
+            if o.strip():
+                _put(tp, pymupdf.Rect(pad, y, pad + 8000, y + 500), o, st)
+    elif t and f.multiline:
         _put(tp, pymupdf.Rect(pad, top, w - pad, 4000), t, st, f.align)
     elif t and f.comb:
         cw = w / f.comb
@@ -305,13 +318,6 @@ def paint(page, w, text: str, st: T.TBStyle, auto: bool = False) -> None:
     doc.xref_set_key(w.xref, "AP", f"<</N {_appearance(doc, f, text, st, _turn(doc, w.xref))} 0 R>>")
 
 
-def repaint(page, w) -> None:
-    """ช่องถูกย้าย/อัปเดตด้วยคำสั่งอื่น: MuPDF วาดใหม่ด้วยฟอนต์มาตรฐาน -> วาดทับด้วยรูปแบบที่ตั้งไว้คืน."""
-    st = saved_style(page.parent, w.xref)
-    if st and w.field_type in (TEXT, COMBO):
-        paint(page, w, info(page, w).value, st, is_auto(page, w))
-
-
 def put_value(doc, xref: int, val: str) -> None:
     """เก็บงานที่ PyMuPDF ไม่ทำ: ค่าว่างไม่ถูกเขียน (ช่องล้างไม่ลง) และค่าแบบ rich text เดิม (/RV) ค้างอยู่."""
     own = xref
@@ -331,7 +337,7 @@ def clear(page, xref: int) -> None:
     """ล้างค่าช่องเดียว คงฟอนต์/ขนาด/สีที่ตั้งไว้."""
     w = widget(page, xref)
     if w.field_type in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
-        w.field_value = "Off"; w.update(); return
+        return _mark(page.parent, xref, "Off", set())
     if w.field_type not in (TEXT, COMBO, LIST):
         return
     st, auto = saved_style(page.parent, xref), is_auto(page, w)
@@ -339,8 +345,29 @@ def clear(page, xref: int) -> None:
     w = widget(page, xref)              # อ่านใหม่หลังล้างค่า แล้ววาดช่องเปล่า
     w.field_value = ""
     w.update()
-    if st and w.field_type != LIST:
+    if w.field_type == LIST:
+        page.parent.xref_set_key(_owner(page.parent, xref), "I", "null"); _paint_list(page, w, "")
+    elif st:
         paint(page, w, "", st, auto)
+
+
+def _put_code(doc, w, val: str) -> None:
+    """รายการเลือก: เก็บรหัสตามมาตรฐาน ไม่ใช่ชื่อที่เห็น (ปลายทางอ่านฟอร์มด้วยรหัส). เรียกหลัง w.update()."""
+    opts = [tuple(o[:2]) if isinstance(o, (list, tuple)) else (o, o) for o in w.choice_values or []]
+    i = next((i for i, o in enumerate(opts) if o[1] == val), None)
+    own = _owner(doc, w.xref)
+    if i is not None and opts[i][0] != val:
+        doc.xref_set_key(own, "V", pymupdf.get_pdf_str(opts[i][0]))
+        if own != w.xref:
+            doc.xref_set_key(w.xref, "V", "null")
+    if w.field_type == LIST:
+        doc.xref_set_key(own, "I", "null" if i is None else f"[{i}]")
+
+
+def _paint_list(page, w, shown: str) -> None:
+    """กล่องรายการ: MuPDF วาดรายชื่อเฉยๆ ไม่บอกว่าเลือกตัวไหน และวาดไทยไม่ได้ -> วาดเองให้เห็นแถวที่เลือก."""
+    f = info(page, w); st = with_glyphs(replace(style_of(page, w, f), size=w.text_fontsize or 12.0), "\n".join(f.choices))
+    page.parent.xref_set_key(w.xref, "AP", f"<</N {_appearance(page.parent, f, shown, st, _turn(page.parent, w.xref))} 0 R>>")
 
 
 def _write(page, w, val: str, st: T.TBStyle, auto: bool) -> None:
@@ -349,12 +376,84 @@ def _write(page, w, val: str, st: T.TBStyle, auto: bool) -> None:
     w.field_value = val
     w.update()
     put_value(doc, w.xref, val)
+    if w.field_type == COMBO:
+        _put_code(doc, w, val)
     n = Path(st.font_path).stem.lower() + st.font_name.lower()
     font = "TiRo" if "times" in n or ("serif" in n and "sans" not in n) else "Cour" if "cour" in n or "mono" in n else "Helv"
     c = " ".join(f"{v:g}" for v in st.color)
     # เขียนที่ตัวช่องเอง: PyMuPDF ไม่ยอมเขียน /DA ให้ช่องที่มีช่องแม่ (ขนาด/สีจะค้างค่าเดิม)
     doc.xref_set_key(w.xref, "DA", pymupdf.get_pdf_str(f"{c} rg /{font} {0 if auto else st.size:g} Tf"))
     paint(page, w, val, st, auto)
+
+
+def _owner(doc, xref: int) -> int:
+    """ตัวที่ถือชื่อและค่าของช่อง (ช่องที่วางหลายที่ เก็บค่าไว้ที่แม่)."""
+    if doc.xref_get_key(xref, "T")[0] == "null":
+        t, v = doc.xref_get_key(xref, "Parent")
+        return int(v.split()[0]) if t == "xref" else xref
+    return xref
+
+
+def drop_xfa(doc) -> None:
+    """ฟอร์ม XFA เก็บค่าทุกช่องไว้อีกชุด และ Acrobat แสดงชุดนั้น: กรอกแล้วต้องเอาออก ไม่งั้นปลายทางเห็นค่าเดิม."""
+    cat = doc.pdf_catalog()
+    t, v = doc.xref_get_key(cat, "AcroForm")
+    path = (int(v.split()[0]), "XFA") if t == "xref" else (cat, "AcroForm/XFA")
+    if t != "null" and doc.xref_get_key(*path)[0] != "null":
+        doc.xref_set_key(*path, "null")
+
+
+def _pages_of(doc, xrefs: set[int], index: int) -> list[int]:
+    if len(xrefs) < 2:
+        return [index]
+    return sorted({index} | {i for i in range(doc.page_count) if any(a[0] in xrefs for a in doc[i].annot_xrefs())})
+
+
+def _states(doc, xref: int) -> list[str]:
+    """ค่า "ติ๊กอยู่" ของช่องนี้ (ชื่อรูปเครื่องหมายที่ไม่ใช่ Off)."""
+    ap = _M.pdf_dict_getp(_obj(doc, xref), "AP/N")
+    if _M.pdf_is_stream(ap) or not _M.pdf_is_dict(ap):
+        return []
+    return [n for n in (_M.pdf_to_name(_M.pdf_dict_get_key(ap, i)) for i in range(_M.pdf_dict_len(ap))) if n != "Off"]
+
+
+def _mark(doc, xref: int, value: str, on: set[int]) -> None:
+    """ค่า value ลงตัวที่ถือชื่อช่อง และเครื่องหมายของทุกช่องชื่อเดียวกัน (on = ช่องที่ติ๊ก)."""
+    own = _owner(doc, xref)
+    for x in {xref, *_twins(doc, xref)}:
+        o = _obj(doc, x)
+        _M.pdf_dict_puts(o, "AS", _M.pdf_new_name(value if x in on else "Off"))
+        if x != own:
+            _M.pdf_dict_dels(o, "V")
+    _M.pdf_dict_puts(_obj(doc, own), "V", _M.pdf_new_name(value if on else "Off"))
+
+
+def tick(doc, index: int, xref: int) -> tuple[bool, str, list[int]]:
+    """คลิกช่องติ๊ก/ปุ่มเลือก. คืน (ติ๊กอยู่ไหม, ค่า, หน้าที่เปลี่ยน). ช่องชื่อเดียวกันที่อยู่ที่อื่นเปลี่ยนตามมาตรฐาน:
+    ค่าอยู่ที่แม่ และทุกช่องที่มีค่านั้นติ๊กพร้อมกัน (ปุ่มเลือก: เฉพาะปุ่มที่คลิก เว้นแต่ฟอร์มสั่งให้พร้อมกัน)."""
+    page = doc[index]; w = widget(page, xref)
+    if w is None:
+        raise ValueError("ไม่พบช่องฟอร์ม")
+    radio, unison = w.field_type == pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON, bool((w.field_flags or 0) & 1 << 25)
+    was = _M.pdf_to_name(_M.pdf_dict_gets(_obj(doc, xref), "AS"))
+    if not _states(doc, xref):              # ฟอร์มที่ไม่มีรูปเครื่องหมายมาให้: ให้ไลบรารีวาด
+        w.field_value = "Off"; w.update()
+    mine = next(iter(_states(doc, xref)), "Yes")
+    on = radio or was != mine
+    kin = {xref, *_twins(doc, xref)}
+    drop_xfa(doc)
+    _mark(doc, xref, mine, {x for x in kin if x == xref or ((not radio or unison) and mine in _states(doc, x))} if on else set())
+    return on, mine, _pages_of(doc, kin, index)
+
+
+def choose(doc, index: int, xref: int, shown: str) -> list[int]:
+    """เลือกรายการในกล่องรายการ (list box)."""
+    kin = {xref, *_twins(doc, xref)}; pages = _pages_of(doc, kin, index); drop_xfa(doc)
+    for i in pages:
+        page = doc[i]
+        for w in [w for w in page.widgets() or [] if w.xref in kin]:
+            w.field_value = shown; w.update(); put_value(doc, w.xref, shown); _put_code(doc, w, shown); _paint_list(page, w, shown)
+    return pages
 
 
 def _twins(doc, xref: int) -> list[int]:
@@ -375,7 +474,7 @@ def set_field(doc, index: int, xref: int, text: str | None, st: T.TBStyle, auto:
         raise ValueError("ไม่พบช่องฟอร์ม")
     old = info(page, w).value
     val = old if text is None else text
-    _settle(doc)
+    _settle(doc); drop_xfa(doc)
     _write(page, w, val, st, auto)
     pages = {index}
     twins = set(_twins(doc, xref)) if val != old else set()
@@ -410,7 +509,7 @@ def _settle(doc) -> None:
 def style_all(doc, st: T.TBStyle, auto: bool = False) -> tuple[int, list[int], int]:
     """ใช้รูปแบบเดียวกับทุกช่องข้อความในไฟล์ (รวมช่องที่ยังว่าง). คืน (จำนวนช่อง, หน้าที่เปลี่ยน, จำนวนช่องที่ข้อความล้น)."""
     n, pages, over = 0, set(), 0
-    _settle(doc)
+    _settle(doc); drop_xfa(doc)
     for p in doc:
         for w in list(p.widgets() or []):
             f = info(p, w)
