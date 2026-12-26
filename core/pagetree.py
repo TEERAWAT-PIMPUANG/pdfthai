@@ -267,9 +267,10 @@ def erase_rects(page: pymupdf.Page, rects, fill=False, **how) -> None:
     rects = [pymupdf.Rect(r) for r in rects]
     if not rects:
         return
+    from .alttext import in_step
     from .textfix import steady
     steady(page)
-    with content_only(page):
+    with in_step(page), content_only(page):
         for r in rects:
             page.add_redact_annot(r, fill=fill)
         page.apply_redactions(**how)

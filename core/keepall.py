@@ -84,10 +84,52 @@ def packed(doc, **kw) -> bytes:
     return data
 
 
+def resources(page):
+    """ทะเบียนของที่หน้านี้ใช้ (ฟอนต์ รูป ลวดลาย): บางไฟล์เก็บไว้ที่ส่วนกลางให้ทุกหน้ายืม ไม่ได้อยู่ในตัวหน้า."""
+    return _M.pdf_dict_gets_inheritable(_M.pdf_lookup_page_obj(_pdf(page.parent), page.number), "Resources")
+
+
+def add_resource(page, kind: str, name: str, value: str) -> str:
+    """เพิ่มของในทะเบียนของหน้านี้หน้าเดียว คืนชื่อที่ได้ (ชื่อถูกใช้แล้ว = เติมเลข). แก้ในสำเนา: ทะเบียนเดิมอาจใช้ร่วมหลายหน้า
+    และถ้าหน้ายืมจากส่วนกลาง การสร้างทะเบียนใหม่เปล่าๆ ทำให้ฟอนต์ทั้งหน้าหาย."""
+    doc = page.parent; pdf = _pdf(doc); obj = _M.pdf_lookup_page_obj(pdf, page.number); res = resources(page)
+    res = _M.pdf_copy_dict(res) if _M.pdf_is_dict(res) else _M.pdf_new_dict(pdf, 2); old = _M.pdf_dict_gets(res, kind)
+    part = _M.pdf_copy_dict(old) if _M.pdf_is_dict(old) else _M.pdf_new_dict(pdf, 2); free, n = name, 1
+    while _M.pdf_dict_gets(part, free).m_internal:
+        n += 1; free = f"{name}{n}"
+    x = doc.get_new_xref(); doc.update_object(x, value)
+    _M.pdf_dict_puts(part, free, _obj(doc, x)); _M.pdf_dict_puts(res, kind, part); _M.pdf_dict_puts(obj, "Resources", res)
+    return free
+
+
+def drop_patterns(page) -> None:
+    """ลวดลายเติมพื้นที่ไม่มีอะไรใช้วาดแล้ว: เอาออกจากทะเบียนของหน้า (รูปข้างในไม่งั้นยังอยู่ในไฟล์หลังปิดทับ)."""
+    import pikepdf
+    old = _M.pdf_dict_gets(resources(page), "Pattern"); names = {_M.pdf_to_name(_M.pdf_dict_get_key(old, i)) for i in range(_M.pdf_dict_len(old))}
+    now, stack, used, pdf = {}, [], set(), pikepdf.new()
+    for operands, op in pikepdf.parse_content_stream(pikepdf.Stream(pdf, page.read_contents())) if names else ():
+        op = str(op); v = str(operands[-1])[1:] if operands and isinstance(operands[-1], pikepdf.Name) else None
+        if op == "q":
+            stack.append(dict(now))
+        elif op == "Q" and stack:
+            now = stack.pop()
+        elif op in ("scn", "SCN"):
+            now[op] = v
+        elif op in ("cs", "CS", "g", "G", "rg", "RG", "k", "K", "sc", "SC"):
+            now.pop("scn" if op.islower() else "SCN", None)
+        elif op in ("f", "F", "f*", "B", "B*", "b", "b*", "S", "s", "Tj", "TJ", "'", '"', "Do", "INLINE IMAGE"):
+            used |= set(now.values())
+    if names - used:
+        res, new = _M.pdf_copy_dict(resources(page)), _M.pdf_copy_dict(old)
+        for n in names - used:
+            _M.pdf_dict_dels(new, n)
+        _M.pdf_dict_puts(res, "Pattern", new); _M.pdf_dict_puts(_M.pdf_lookup_page_obj(_pdf(page.parent), page.number), "Resources", res)
+
+
 def drop_images(page, names: set[str]) -> None:
     """รูป/ฟอร์มที่หน้านี้เลิกใช้แล้ว: เอาออกจากทะเบียนของหน้า ไม่งั้นรูปที่ลบยังซ่อนอยู่ในไฟล์ที่บันทึก.
     ทะเบียนอาจใช้ร่วมกับหน้าอื่น จึงแก้ในสำเนาของหน้านี้."""
-    pdf = _pdf(page.parent); obj = _M.pdf_lookup_page_obj(pdf, page.number); res = _M.pdf_dict_gets_inheritable(obj, "Resources")
+    pdf = _pdf(page.parent); obj = _M.pdf_lookup_page_obj(pdf, page.number); res = resources(page)
     xo = _M.pdf_dict_gets(res, "XObject")
     kids = [_M.pdf_dict_get_val(xo, i) for i in range(_M.pdf_dict_len(xo))]
     if any(_M.pdf_to_name(_M.pdf_dict_gets(k, "Subtype")) == "Form" and not _M.pdf_is_dict(_M.pdf_dict_gets(k, "Resources")) for k in kids):

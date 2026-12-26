@@ -54,7 +54,7 @@ from core.keys import real_key, run_shortcut
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
-from core.blackout import black_out
+from core.blackout import LEFT, black_out
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
                           WatermarkDialog, ask_password, lost_note)
 from core.repair import open_pdf, save_clean
@@ -5569,9 +5569,14 @@ class MainWindow(QMainWindow):
             del page
             ok, gone = self._attempt("ปิดทับข้อมูล", lambda: black_out(self.doc[index], rect), self.doc.page_count)
             if ok:
+                left = gone.pop(LEFT, 0)
                 also = ", ".join(f"{tr(k)} {n}" for k, n in gone.items())
                 self._changed(tr(f"ปิดทับข้อมูลถาวร หน้า {index + 1}") + (" " + tr(f"(เอาออกด้วยเพราะแตะกรอบ: {also})") if also else ""),
                               rebuild=False, pages=[index])
+                if left:
+                    self.log(TAG_WARN, f"ปิดทับหน้า {index + 1}: ยังมีเส้นที่ยื่นออกนอกกรอบ {left} เส้น")
+                    QMessageBox.warning(self, APP_NAME, tr(f"[ปิดทับยังไม่หมด] ใต้กรอบยังมีเส้น {left} เส้นที่ยื่นออกนอกกรอบ (เช่น ลายเซ็น)") + "\n"
+                                        + tr("ข้อความและรูปใต้กรอบถูกลบแล้ว แต่เส้นพวกนี้ยังอยู่ในไฟล์ทั้งเส้น คนที่เอากรอบดำออกได้จะเห็น\nลากกรอบใหม่ให้คลุมทั้งเส้น"))
 
     # ---------------------------------------------------------------- คำสั่งจากแถบเลือกข้อความ
     def _sel_action(self, kind, index, p):
