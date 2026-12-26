@@ -56,6 +56,18 @@ def _source_rules() -> tuple[bool, str]:
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if crash.search(line)]
     if hits:
         return False, "MuPDF crashes at anti-alias level 9/10, use 0-8: " + ", ".join(hits)
+    hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]      # ทำรูปเทา/CMYK อ่านไม่ได้ และย่อโลโก้ที่ใช้ซ้ำทุกหน้าจนเบลอ
+            for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))) if isinstance(n, ast.Attribute) and n.attr == "rewrite_images"]
+    if hits:
+        return False, "rewrite_images() damages pictures, use core/shrink.py: " + ", ".join(hits)
+    real = []             # เลขบัตรประชาชน/เลขผู้เสียภาษีจริง (เลขท้ายตรงตามสูตร) ห้ามอยู่ในโค้ดหรือเอกสาร: ใช้ 0123456789012 แทน (กฎข้อ 13)
+    for f in [root / "app.py", *sorted((root / "core").glob("*.py")), *sorted((root / "tests").glob("*.py")), *sorted(root.glob("*.md")), *sorted((root / "docs").glob("*.md"))]:
+        for m in re.finditer(r"(?<![\d.])(?:\d{13}|\d([ -])\d{4}\1\d{5}\1\d\d\1\d)(?![\d.])", f.read_text(encoding="utf-8") if f.exists() else ""):
+            d = [int(c) for c in m[0] if c.isdigit()]
+            if (11 - sum(k * (13 - i) for i, k in enumerate(d[:12])) % 11) % 10 == d[12]:
+                real.append(f.name)
+    if real:
+        return False, "a real tax / ID number is in: " + ", ".join(real)
     twice = []            # คำแปลซ้ำคนละความหมาย: ตัวหลังทับตัวหน้าเงียบๆ (เคยทำชื่อสี "น้ำเงิน" กลายเป็น Navy ทั้งโปรแกรม)
     for d in ast.walk(ast.parse((root / "core" / "i18n.py").read_text(encoding="utf-8"))):
         if isinstance(d, ast.Dict):

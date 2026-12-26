@@ -58,6 +58,7 @@ from core.blackout import black_out
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
                           WatermarkDialog, ask_password, lost_note)
 from core.repair import open_pdf, save_clean
+from core.shrink import heal, shrink
 from core.pagetree import fix_tree, insert_pages, remove_pages, select_pages
 from core.upright import leaning_text, seen, upright, upright_paras
 
@@ -4655,7 +4656,7 @@ class MainWindow(QMainWindow):
             pw = ask_password(self, res.doc, Path(path).name)
             if pw is None:
                 self.log(TAG_WARN, f"ยังไม่ได้เปิด {Path(path).name} — ไม่ได้ใส่รหัสผ่านที่ถูกต้อง"); return
-            res.pdf_password = pw
+            res.pdf_password, res.healed = pw, 0 if res.signed else heal(res.doc)
         if res.doc is not None and res.doc.page_count and not getattr(res, "pdf_password", None) and not res.doc.needs_pass:
             try:  # ซ่อมสิ่งที่มองไม่เห็น: ตัวอักษรที่ถอดเพี้ยน, รูปแบบข้อความที่ทำให้แก้แล้วคำอื่นขยับ
                 from core.textfix import fix_document
@@ -4685,7 +4686,7 @@ class MainWindow(QMainWindow):
         if nfields:
             self.log(TAG_INFO, f"ไฟล์นี้มีฟอร์ม {nfields} ช่อง (กรอบน้ำเงินเส้นประ) — คลิกช่องเพื่อกรอก")
         self.viewer.hits = []
-        self.dirty = res.repaired or res.converted
+        self.dirty = res.repaired or res.converted or bool(res.healed)
         got = f"กู้ได้ {res.pages} จาก {res.pages + res.lost} หน้า"
         if res.repaired:
             self.log(TAG_WARN, f"ไฟล์เสีย — ซ่อมแล้วด้วย {res.method} กด 'บันทึกเป็น…' เพื่อเก็บไฟล์ที่ซ่อมแล้ว")
@@ -4695,6 +4696,9 @@ class MainWindow(QMainWindow):
                                      "[เตือน] ไฟล์นี้ถูกซ่อม — ยังไม่ได้บันทึก")
         elif res.converted:
             self.log(TAG_WARN, "ไฟล์นี้เป็นรูปภาพ ไม่ใช่ PDF — แปลงเป็น PDF ให้แล้ว ยังไม่ได้บันทึก")
+        elif res.healed:
+            self.log(TAG_WARN, f"กู้รูป {res.healed} รูปที่เสียจากคำสั่งลดขนาดไฟล์ของรุ่นก่อน — ยังไม่ได้บันทึก กดบันทึกเพื่อเก็บ")
+            self.state_label.setText(f"[กู้รูปแล้ว] {res.healed} รูปกลับมาอ่านได้ — ยังไม่ได้บันทึก")
         else:
             self.log(TAG_OK, f"เปิดได้ปกติ ({self.doc.page_count} หน้า)")
             self.state_label.setText("[ปกติ] เปิดไฟล์แล้ว")
@@ -6966,20 +6970,21 @@ class MainWindow(QMainWindow):
         self.viewer.finish_inline()
         before = len(self.doc.tobytes(deflate=True))       # บีบอัดแบบเดียวกับตอนบันทึก ไม่งั้นบอกว่าลดได้เกินจริง
 
-        def shrink():
-            self.doc.rewrite_images(dpi_threshold=dpi + 10, dpi_target=dpi, quality=qual)
-            self.doc.subset_fonts()
-            n = len(self.doc.tobytes(garbage=4, deflate=True))
+        def small():
+            out = shrink(self.doc, dpi, qual)          # ตรวจทุกหน้าว่าหน้าตาเหมือนเดิม (กฎข้อ 4)
             self.viewer.renumbered()         # garbage จัดเลขวัตถุใหม่ในไฟล์ที่เปิดอยู่ด้วย (กฎข้อ 10)
-            return n
-        ok, after = self._attempt("ลดขนาด", shrink, self.doc.page_count)
+            return out
+        ok, out = self._attempt("ลดขนาด", small, self.doc.page_count)
         if not ok:
             return
+        after, kept = out
         if after > before * 0.98:
             self._rollback()             # ไม่เล็กลง: คงรูปความละเอียดเดิมไว้
             return self.log(TAG_WARN, f"[ไม่ได้ลด] ไฟล์นี้เล็กอยู่แล้ว ({before / 1024:,.0f} KB) — ไฟล์ไม่ถูกแก้")
         self._changed(f"ลดขนาด: {before / 1024:,.0f} KB → ประมาณ {after / 1024:,.0f} KB "
                       f"({(1 - after / max(before, 1)):.0%} เล็กลง) — กดบันทึกเพื่อเก็บ")
+        if kept:
+            self.log(TAG_WARN, f"คงรูปเดิมไว้ {kept} หน้า เพราะย่อแล้วหน้าตาเปลี่ยน")
 
     def export_text(self):
         self.viewer.finish_inline()

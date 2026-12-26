@@ -441,6 +441,10 @@ EN: dict[str, str] = {
     "ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{})": "You have the latest version (v{})",
     "พิมพ์ไม่สำเร็จ: {}": "Printing failed: {}", "พิมพ์ไม่สำเร็จ:\n{}": "Printing failed:\n{}",
     "ลดขนาดไม่สำเร็จ: {}": "Size reduction failed: {}",
+    "หน้า {} หน้าตาเปลี่ยนไป": "Page {} no longer looks the same",
+    "คงรูปเดิมไว้ {} หน้า เพราะย่อแล้วหน้าตาเปลี่ยน": "Kept the original images on {} page(s): they looked different after reducing",
+    "กู้รูป {} รูปที่เสียจากคำสั่งลดขนาดไฟล์ของรุ่นก่อน — ยังไม่ได้บันทึก กดบันทึกเพื่อเก็บ": "Recovered {} image(s) damaged by Reduce file size in an older version — not saved yet, press Save to keep",
+    "[กู้รูปแล้ว] {} รูปกลับมาอ่านได้ — ยังไม่ได้บันทึก": "[Recovered] {} image(s) readable again — not saved yet",
     "{} v{}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\nใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)":
         "{} v{}\nPDF editor for internal company use\nUses MuPDF (AGPL), qpdf, Tesseract, Sarabun font (OFL)",
     "ซ่อมการอ่านตัวอักษรที่เพี้ยน {} รูปอักษร (เช่น วรรณยุกต์/ตัวเลข) — ค้นหา/คัดลอกได้ถูกต้องแล้ว":

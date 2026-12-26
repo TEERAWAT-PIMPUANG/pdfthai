@@ -1,4 +1,4 @@
-"""แก้จุดที่ PyMuPDF 2.2 คำนวณผิด ก่อนส่วนอื่นของโปรแกรมใช้งาน (อัปเกรดไลบรารีแล้วลองเอาออก: เทสต์ยังผ่าน = ไลบรารีแก้แล้ว)."""
+"""แก้จุดที่ PyMuPDF คำนวณผิด (ยังผิดใน 2.3) ก่อนส่วนอื่นของโปรแกรมใช้งาน (อัปเกรดไลบรารีแล้วลองเอาออก: เทสต์ยังผ่าน = ไลบรารีแก้แล้ว)."""
 import pymupdf as _mu
 
 _m = _mu.mupdf
@@ -35,3 +35,6 @@ def _rotate_matrix(pg):
 _mu.Page.transformation_matrix = property(_page_matrix)
 _mu.JM_rotate_page_matrix = _rotate_matrix
 _mu.Page.derotation_matrix = property(lambda page: ~page.rotation_matrix)      # ของเดิมคิดแยกใน C++ ไม่ตรงกับตัวบน: กรอบคอมเมนต์ (annot.rect) เคลื่อน
+# 2.3 เปลี่ยน Annot.rect เป็นกรอบใน "Rect" ของคอมเมนต์: ไฮไลต์/เส้น/ลายมือไม่มี (เตือนรัวๆ) และกรอบสี่เหลี่ยมไม่รวมเส้นขอบ.
+# ทั้งโปรแกรมใช้ rect = กรอบที่วาดจริงบนจอ (ค่าเดิม) ซึ่ง 2.3 ย้ายไปชื่อ bounds
+_mu.Annot.rect = _mu.Annot.bounds
