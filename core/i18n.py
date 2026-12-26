@@ -470,6 +470,8 @@ EN: dict[str, str] = {
     "เปิดเป็นแท็บใหม่": "Open in new tabs", "รวมต่อท้ายไฟล์นี้": "Append to this file", "รหัสผ่าน": "Password",
     "ไฟล์นี้มีรหัสผ่าน:": "This file has a password:", "เปิดไฟล์ไม่ได้ — ไฟล์เสียเกินกว่าจะกู้": "Cannot open — the file is damaged beyond repair",
     "เปิดไฟล์ไม่ได้: ไฟล์เสียเกินกว่าจะกู้\nดูรายละเอียดในบันทึกการทำงาน": "Cannot open: the file is damaged beyond repair\nSee the activity log for details",
+    "ไฟล์นี้จำกัดสิทธิ์ไว้ (เช่น ห้ามพิมพ์/ห้ามแก้) — ตอนบันทึกจะคงไว้ (เปลี่ยน/ลบได้ที่ 'รหัสผ่าน/สิทธิ์')":
+        "This file has restrictions (such as no printing or editing) — they are kept when you save (change or remove them in 'Password / permissions')",
     "ไฟล์นี้มีรหัสผ่าน — ตอนบันทึกจะคงการป้องกันไว้ (เปลี่ยน/ลบได้ที่ 'รหัสผ่าน/สิทธิ์')":
         "This file has a password — protection is kept when saving (change/remove it in 'Password / permissions')",
     "[เตือน] ไฟล์นี้ถูกซ่อม — ยังไม่ได้บันทึก": "[Warning] This file was repaired — not saved",
@@ -844,6 +846,7 @@ EN: dict[str, str] = {
     "ไฟล์แนบ": "Attached files", "ไฟล์อื่นที่ฝังมากับ PDF": "Other files embedded in this PDF", "สคริปต์และคำสั่งอัตโนมัติ": "Scripts and automatic actions", "โค้ดที่ทำงานเองเมื่อเปิดไฟล์": "Code that runs by itself when the file is opened",
     "ลิงก์ไปไฟล์ในเครื่อง": "Links to files on your computer", "บอกชื่อโฟลเดอร์/เซิร์ฟเวอร์ของบริษัท (ลิงก์เว็บไซต์ไม่ถูกลบ)": "They reveal company folder/server names (web links are kept)",
     "ข้อมูลในรูปถ่าย": "Photo details", "วันที่ถ่าย รุ่นกล้อง พิกัด GPS (ภาพไม่เปลี่ยน)": "Date taken, camera, GPS position (the picture does not change)",
+    "หน้าที่ซ่อนอยู่ในไฟล์": "Hidden pages in the file", "หน้าที่ถูกลบหรือไม่ได้เลือกตอนแยกไฟล์ แต่เนื้อหายังอยู่ในไฟล์": "Pages that were deleted or not chosen when splitting, but whose content is still in the file",
     "ข้อมูลที่โปรแกรมอื่นฝังไว้": "Data left by other programs", "ข้อมูลภายในของโปรแกรมที่ใช้ทำไฟล์ และภาพย่อเก่า": "Private data of the program that made the file, and old thumbnails",
     "ข้อความ OCR ที่มองไม่เห็น": "Invisible OCR text", "ลบแล้วไฟล์สแกนจะค้นหา/คัดลอกข้อความไม่ได้": "If removed, a scanned file can no longer be searched or copied",
     "ช่องฟอร์มที่ยังแก้ได้": "Editable form fields", "ฝังค่าที่กรอกลงหน้า ผู้รับแก้ไม่ได้": "Puts the filled-in values on the page so the recipient cannot change them",

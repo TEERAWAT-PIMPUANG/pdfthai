@@ -1357,11 +1357,13 @@ def _(b):
         p.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(50, 400, 100, 420), "uri": uri})
     d.set_metadata({"author": "AUTHORNAME", "title": "TITLENAME"}); d.set_xml_metadata("<x>AUTHORNAME</x>")
     d.xref_set_key(d.pdf_catalog(), "OpenAction", "<</S/JavaScript/JS(SCRIPTCODE)>>"); d.xref_set_key(p.xref, "PieceInfo", "<</P<</Private(PRIVATEDATA)>>>>")
+    old, ink = d.get_new_xref(), d.get_new_xref(); d.update_object(ink, "<<>>"); d.update_stream(ink, b"BT (HIDDENPAGE) Tj ET"); d.update_object(old, f"<</Type/Page/MediaBox[0 0 9 9]/Contents {ink} 0 R>>")
+    d.xref_set_key(d.pdf_catalog(), "Names/Templates", f"<</Names[(t) {old} 0 R]>>")      # หน้าที่ไม่อยู่ในผังหน้า
     d = pymupdf.open("pdf", d.tobytes()); before = d.tobytes(no_new_id=True); f = C.scan(d); keys = {k for k, v in C.ITEMS.items() if v[1]}; bad = []
     if set(f.count) != keys | {"ocr"} or not f.covered or "COVERED" not in f.covered[0][1] or "grey" in f.covered[0][1]:
         bad.append(f"found {f.count} covered {f.covered}")
     o = C.clean(d, keys); raw = o.tobytes(expand=255)
-    left = [w for w in (b"AUTHORNAME", b"TITLENAME", b"REMARK", b"COSTFILE", b"SERVERNAME", b"SCRIPTCODE", b"PRIVATEDATA", b"CAMERANAME") if w in raw]
+    left = [w for w in (b"AUTHORNAME", b"TITLENAME", b"REMARK", b"COSTFILE", b"SERVERNAME", b"SCRIPTCODE", b"PRIVATEDATA", b"CAMERANAME", b"HIDDENPAGE") if w in raw]
     if left or set(C.scan(o).count) & keys or b"example.com" not in raw:
         bad.append(f"left {left} {C.scan(o).count}")
     clip = pymupdf.Rect(0, 0, 480, 480); x, y = (q[0].get_pixmap(clip=clip) for q in (d, o))      # โน้ตกับหมุดไฟล์แนบอยู่นอกกรอบนี้
@@ -2469,7 +2471,7 @@ def _(b):
 
 
 def run_all() -> list[tuple[str, bool, str]]:
-    from . import selftest_basic, selftest_lessons, selftest_page, selftest_print, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
+    from . import selftest_basic, selftest_keep, selftest_lessons, selftest_page, selftest_print, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
         return [("window checks", True, "skipped (not run from app.py)")]

@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
+from .keepall import annots, attached, hidden_pages, no_strays
+from .textfix import steady
+
 META = {"title": "ชื่อเรื่อง", "author": "ผู้สร้าง", "subject": "หัวข้อ", "keywords": "คำค้น", "creator": "สร้างด้วยโปรแกรม",
         "producer": "แปลงด้วยโปรแกรม", "creationDate": "วันที่สร้าง", "modDate": "วันที่แก้ไข"}
 # key: (ชื่อ, ลบให้เลยไหม, คำอธิบาย)
@@ -16,6 +19,7 @@ ITEMS = {
     "script": ("สคริปต์และคำสั่งอัตโนมัติ", True, "โค้ดที่ทำงานเองเมื่อเปิดไฟล์"),
     "links": ("ลิงก์ไปไฟล์ในเครื่อง", True, "บอกชื่อโฟลเดอร์/เซิร์ฟเวอร์ของบริษัท (ลิงก์เว็บไซต์ไม่ถูกลบ)"),
     "photos": ("ข้อมูลในรูปถ่าย", True, "วันที่ถ่าย รุ่นกล้อง พิกัด GPS (ภาพไม่เปลี่ยน)"),
+    "pages": ("หน้าที่ซ่อนอยู่ในไฟล์", True, "หน้าที่ถูกลบหรือไม่ได้เลือกตอนแยกไฟล์ แต่เนื้อหายังอยู่ในไฟล์"),
     "private": ("ข้อมูลที่โปรแกรมอื่นฝังไว้", True, "ข้อมูลภายในของโปรแกรมที่ใช้ทำไฟล์ และภาพย่อเก่า"),
     "ocr": ("ข้อความ OCR ที่มองไม่เห็น", False, "ลบแล้วไฟล์สแกนจะค้นหา/คัดลอกข้อความไม่ได้"),
     "form": ("ช่องฟอร์มที่ยังแก้ได้", False, "ฝังค่าที่กรอกลงหน้า ผู้รับแก้ไม่ได้"),
@@ -64,8 +68,16 @@ def _jpegs(doc):
 _LOCAL = re.compile(r"^(file:|[a-z]:[\\/]|\\\\)", re.I)
 
 
-def _local(link: dict) -> bool:
-    return link["kind"] in (pymupdf.LINK_LAUNCH, pymupdf.LINK_GOTOR) or link["kind"] == pymupdf.LINK_URI and bool(_LOCAL.match(link.get("uri") or ""))
+def _local_links(doc, page) -> list[tuple[int, str]]:
+    """[(เลขวัตถุ, ที่อยู่)] ลิงก์ที่บอกที่อยู่ไฟล์ในเครื่อง/เครือข่าย."""
+    out = []
+    for x in annots(doc, page.xref):
+        kind = doc.xref_get_key(x, "A/S")[1] if doc.xref_get_key(x, "Subtype")[1] == "/Link" else ""
+        if kind in ("/Launch", "/GoToR", "/GoToE"):
+            out.append((x, next((v for k in ("A/F/UF", "A/F/F", "A/F", "A/Win/F") for t, v in [doc.xref_get_key(x, k)] if t == "string"), "")))
+        elif kind == "/URI" and _LOCAL.match(doc.xref_get_key(x, "A/URI")[1]):
+            out.append((x, doc.xref_get_key(x, "A/URI")[1]))
+    return out
 
 
 def _info_xref(doc) -> int:
@@ -134,7 +146,8 @@ def scan(doc: pymupdf.Document) -> Found:
             hit("meta", 1, (k, doc.xref_get_key(ix, k)[1]))
     if doc.xref_get_key(doc.pdf_catalog(), "Metadata")[0] != "null" and not f.count.get("meta"):
         hit("meta", 1, ("XMP", ""))
-    hit("files", doc.embfile_count(), *[("", n) for n in doc.embfile_names()])
+    names = [n for n, _spec in attached(doc)]
+    hit("files", len(names), *[("", n) for n in names])
     fields = 0
     for page in doc:
         for a in page.annots() or []:
@@ -142,15 +155,16 @@ def scan(doc: pymupdf.Document) -> Found:
                 hit("files", 1, ("", (a.file_info or {}).get("filename", ""))); continue
             i = a.info
             hit("comments", 1, (i.get("title") or "", (i.get("content") or "").replace("\n", " ")[:80]))
-        for k in page.get_links():
-            if _local(k):
-                hit("links", 1, ("", k.get("file") or k.get("uri") or ""))
+        for _x, to in _local_links(doc, page):
+            hit("links", 1, ("", to))
         fields += sum(1 for _w in page.widgets() or [])
         if any(s["type"] == 3 and any(c[0] > 32 for c in s["chars"]) for s in page.get_texttrace()):
             hit("ocr", 1, ("", f"หน้า {page.number + 1}"))
         t = _covered(page)
         if t:
             f.covered.append((page.number, t[:80]))
+    if hidden_pages(doc):       # นับเฉพาะที่ยังมีอะไรชี้ถึง: ที่เหลือหายเองตอนบันทึก
+        hit("pages", len(hidden_pages(pymupdf.open("pdf", doc.tobytes(garbage=1)))))
     hit("form", fields)
     hit("script", len(_script_keys(doc)))
     hit("private", len(_private_keys(doc)))
@@ -175,17 +189,19 @@ def _date(s: str) -> str:
 def clean(src: pymupdf.Document, keys: set) -> pymupdf.Document:
     """คืนเอกสารใหม่ที่ลบสิ่งที่เลือกแล้ว (src ไม่เปลี่ยน)."""
     doc = pymupdf.open("pdf", src.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE))
+    if "pages" in keys:
+        no_strays(doc, 1)
     if "links" in keys:
         for page in doc:
-            for k in page.get_links():
-                if _local(k):
-                    page.delete_link(k)
+            gone = [x for x, _to in _local_links(doc, page)]
+            if gone:
+                doc.xref_set_key(page.xref, "Annots", "[" + " ".join(f"{x} 0 R" for x in annots(doc, page.xref) if x not in gone) + "]")
     if "script" in keys:
         for x, k in _script_keys(doc):
             doc.xref_set_key(x, k, "null")
     if "files" in keys:
-        for n in list(doc.embfile_names()):
-            doc.embfile_del(n)
+        if attached(doc):
+            doc.xref_set_key(doc.pdf_catalog(), "Names/EmbeddedFiles", "null")
         for page in doc:
             for a in [a.xref for a in page.annots(types=[pymupdf.PDF_ANNOT_FILE_ATTACHMENT]) or []]:
                 page.delete_annot(page.load_annot(a))
@@ -203,6 +219,8 @@ def clean(src: pymupdf.Document, keys: set) -> pymupdf.Document:
     if "form" in keys:
         doc.bake(annots=False, widgets=True)
     if "ocr" in keys:
+        for page in doc:
+            steady(page)                                  # scrub() กรองเนื้อหน้า: ข้อความที่เหลือต้องไม่ขยับ
         doc.scrub(attached_files=False, clean_pages=True, embedded_files=False, hidden_text=True, javascript=False, metadata=False, redactions=False,
                   remove_links=False, reset_fields=False, reset_responses=False, thumbnails=False, xml_metadata=False)
     if "private" in keys:

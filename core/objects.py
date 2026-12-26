@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 import pymupdf
+from .keepall import drop_images
 from .pagetree import content_only, erase_rects, flat_rect, insert_pages
 
 TILE = 6.0  # ด้านสั้นกว่านี้ = ชิ้นส่วนของรูป
@@ -194,7 +195,7 @@ def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.
         return 0
     tm = page.transformation_matrix
     targets = [pymupdf.Rect(r) for r in parts]
-    ctm, stack, out, removed = (1, 0, 0, 1, 0, 0), [], [], 0
+    ctm, stack, out, removed, gone = (1, 0, 0, 1, 0, 0), [], [], 0, set()
     for operands, op in ops:
         name = str(op)
         if name == "q":
@@ -213,6 +214,8 @@ def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.
                 hit = targets[hit]
                 targets.remove(hit)
                 removed += 1
+                if name == "Do":
+                    gone.add(str(operands[0])[1:])
                 continue
         out.append((operands, op))
     if removed:
@@ -221,6 +224,9 @@ def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.
         doc.update_object(x, "<<>>")
         doc.update_stream(x, pikepdf.unparse_content_stream(out))
         page.set_contents(x)
+        gone -= {str(o[0])[1:] for o, op in out if str(op) == "Do"}
+        if gone:
+            drop_images(page, gone)
     return removed
 
 

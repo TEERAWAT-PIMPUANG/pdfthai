@@ -23,7 +23,7 @@ import pymupdf
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect
 from PySide6.QtGui import QImage, QPainter
 
-from .pagetree import content_only, erase_rects, insert_pages
+from .pagetree import content_only, erase_rects
 from .paths import app_dir
 from .upright import seen, upright
 
@@ -505,6 +505,18 @@ def move_image_ocr(page: pymupdf.Page, src: pymupdf.Rect, dst: pymupdf.Rect | No
     return len(mine)
 
 
+def _swap_content(page: pymupdf.Page, new: pymupdf.Document) -> None:
+    """แทนเนื้อของหน้าด้วยหน้าแรกของ new (ภาพตามที่ตาเห็น + ข้อความ). ตัวหน้าและของที่วางทับไม่ถูกแตะ."""
+    doc, rot = page.parent, page.rotation
+    x = doc.get_new_xref(); doc.update_object(x, "<<>>"); doc.update_stream(x, b" ")
+    page.set_contents(x); doc.xref_set_key(page.xref, "Resources", "<<>>")
+    page.set_rotation(0)
+    try:
+        page.show_pdf_page(page.rect, new, 0, rotate=rot, keep_proportion=False)
+    finally:
+        page.set_rotation(rot)
+
+
 def _ocr_page_builtin(pix, tessdata, language) -> tuple[bytes, str]:
     data = pix.pdfocr_tobytes(language=language, tessdata=tessdata)
     return data, pymupdf.open("pdf", data)[0].get_text("text")
@@ -664,24 +676,22 @@ def ocr_document(
         if len(reads) < doc.page_count:
             log.append("ยกเลิกโดยผู้ใช้")
         return out, text, log
-    # สำรอง: ไม่มี tesseract.exe — ใช้ตัวที่ฝังใน MuPDF (สร้างหน้าใหม่ทีละหน้า)
-    out, texts, total = pymupdf.open(), [], doc.page_count
+    # สำรอง: ไม่มี tesseract.exe — ใช้ตัวที่ฝังใน MuPDF. เปลี่ยนเฉพาะเนื้อของหน้าที่อ่าน: คอมเมนต์ ลิงก์ ฟอร์ม สารบัญ อยู่ครบ
+    out, texts, total = pymupdf.open("pdf", doc.tobytes()), [], doc.page_count
     for i, page in enumerate(doc):
         if progress and progress(i, total, f"หน้า {i + 1}/{total}") is False:
             log.append("ยกเลิกโดยผู้ใช้")
             break
         if not force and not page_needs_ocr(page):
-            insert_pages(out, doc, from_page=i, to_page=i)
             texts.append(page.get_text("text"))
             log.append(f"หน้า {i + 1}: มีข้อความอยู่แล้ว — ข้าม")
             continue
-        pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+        pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
         pix.set_dpi(dpi, dpi)
         try:
             data, raw = _ocr_page_builtin(pix, tessdata, language)
-            insert_pages(out, pymupdf.open("pdf", data))
+            _swap_content(out[i], pymupdf.open("pdf", data))
         except Exception as e:
-            insert_pages(out, doc, from_page=i, to_page=i)
             texts.append("")
             log.append(f"หน้า {i + 1}: OCR ล้มเหลว ({e}) — คงหน้าเดิมไว้")
             continue

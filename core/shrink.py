@@ -13,6 +13,8 @@ from operator import sub
 
 import pymupdf
 
+from .keepall import packed
+
 _CHANNELS = {"/DeviceGray": 1, "/CalGray": 1, "/G": 1, "/DeviceRGB": 3, "/CalRGB": 3, "/Lab": 3, "/RGB": 3, "/DeviceCMYK": 4, "/CMYK": 4}
 LOOK_DPI, LOOK_SHRINK = 144, 4     # เทียบภาพย่อ: 1 จุด = 8/72 นิ้ว (ความคมที่หายไปไม่นับ สีและรูปทรงที่เปลี่ยนนับ)
 GAIN = .95                         # เปลี่ยนรูปเฉพาะเมื่อเล็กลงจริง
@@ -159,4 +161,4 @@ def shrink(doc, dpi: int, quality: int) -> tuple[int, int]:
         still = _changed(before, doc)
         if still:
             raise ValueError(f"หน้า {still[0] + 1} หน้าตาเปลี่ยนไป")
-    return len(doc.tobytes(garbage=4, deflate=True)), len(kept)
+    return len(packed(doc)), len(kept)

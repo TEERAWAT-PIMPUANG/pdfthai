@@ -215,6 +215,11 @@ class SecurityDialog(QDialog):
             self.ed_open.setText(current.get("user_pw", ""))
             self.ck_perm.setChecked(bool(current.get("owner_pw")) and current.get("owner_pw") != current.get("user_pw"))
             self.ed_owner.setText(current.get("owner_pw", ""))
+            perms = current.get("permissions", -1)
+            for ck, bit in ((self.ck_print, pymupdf.PDF_PERM_PRINT), (self.ck_copy, pymupdf.PDF_PERM_COPY),
+                            (self.ck_edit, pymupdf.PDF_PERM_MODIFY), (self.ck_annot, pymupdf.PDF_PERM_ANNOTATE)):
+                if self.ck_perm.isChecked():
+                    ck.setChecked(bool(perms & bit))              # แสดงสิทธิ์เดิม ไม่งั้นกด OK แล้วสิทธิ์เปลี่ยนเอง
         self._sync()
 
     def _sync(self):

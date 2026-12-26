@@ -59,7 +59,7 @@ from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, Securi
                           WatermarkDialog, ask_password, lost_note)
 from core.repair import open_pdf, save_clean
 from core.shrink import heal, shrink
-from core.pagetree import fix_tree, insert_pages, remove_pages, select_pages
+from core.pagetree import copy_pages, fix_tree, insert_file, insert_pages, remove_pages, select_pages
 from core.upright import leaning_text, seen, upright, upright_paras
 
 APP_NAME = "PDFThai"
@@ -159,7 +159,7 @@ class OcrWorker(QThread):
             for k, d in enumerate(docs):
                 cb = lambda i, n, m, k=k, b=base: (self.progressed.emit(b + i, total, k, (b + i) / total), not self.cancel)[1]
                 o, _text, log = ocr_document(d, self.tessdata, None, progress=cb)
-                out.append({"out": o, "log": log, "done": o.page_count == d.page_count})
+                out.append({"out": o, "log": log, "done": not self.cancel})
                 base += d.page_count
             self.finished_ok.emit(out)
         except Exception as e:
@@ -4657,7 +4657,8 @@ class MainWindow(QMainWindow):
             if pw is None:
                 self.log(TAG_WARN, f"ยังไม่ได้เปิด {Path(path).name} — ไม่ได้ใส่รหัสผ่านที่ถูกต้อง"); return
             res.pdf_password, res.healed = pw, 0 if res.signed else heal(res.doc)
-        if res.doc is not None and res.doc.page_count and not getattr(res, "pdf_password", None) and not res.doc.needs_pass:
+        guard = self._security_of(res.doc, getattr(res, "pdf_password", "") or "") if res.doc is not None else None      # อ่านก่อนซ่อม: สำเนาที่ซ่อมไม่มีรหัสแล้ว
+        if res.doc is not None and not res.doc.is_encrypted and res.doc.page_count:
             try:  # ซ่อมสิ่งที่มองไม่เห็น: ตัวอักษรที่ถอดเพี้ยน, รูปแบบข้อความที่ทำให้แก้แล้วคำอื่นขยับ
                 from core.textfix import fix_document
                 g, pg = fix_document(res.doc)
@@ -4678,10 +4679,10 @@ class MainWindow(QMainWindow):
         self.doc, self.path, self.history = res.doc, Path(path), []
         self.cur.base_msg = f"เปิดไฟล์ {Path(path).name}"; self.cur.disk, self.cur.digest, self.cur.signed = res.stamp, res.digest, res.signed
         self._remember(path)
-        self.security = None
-        if res.doc.is_encrypted or getattr(res, "pdf_password", None):
-            self.security = self._security_of(res.doc, getattr(res, "pdf_password", "") or "")
-            self.log(TAG_INFO, "ไฟล์นี้มีรหัสผ่าน — ตอนบันทึกจะคงการป้องกันไว้ (เปลี่ยน/ลบได้ที่ 'รหัสผ่าน/สิทธิ์')")
+        self.security = guard
+        if guard:
+            self.log(TAG_INFO, "ไฟล์นี้มีรหัสผ่าน — ตอนบันทึกจะคงการป้องกันไว้ (เปลี่ยน/ลบได้ที่ 'รหัสผ่าน/สิทธิ์')" if guard["user_pw"] else
+                     "ไฟล์นี้จำกัดสิทธิ์ไว้ (เช่น ห้ามพิมพ์/ห้ามแก้) — ตอนบันทึกจะคงไว้ (เปลี่ยน/ลบได้ที่ 'รหัสผ่าน/สิทธิ์')")
         nfields = sum(len(list(p.widgets() or [])) for p in res.doc)
         if nfields:
             self.log(TAG_INFO, f"ไฟล์นี้มีฟอร์ม {nfields} ช่อง (กรอบน้ำเงินเส้นประ) — คลิกช่องเพื่อกรอก")
@@ -4793,8 +4794,7 @@ class MainWindow(QMainWindow):
         path = o.target()
         self._new_tab(path.name if path else "ไม่มีชื่อ")
         self.doc, self.path, self.history, self.security = doc, path, [], None
-        if doc.is_encrypted or pw:
-            self.security = self._security_of(doc, pw)
+        self.security = self._security_of(doc, pw)
         self.cur.base_msg = f"กู้คืนงานค้าง {o.name}"
         self.cur.disk = recovery.stamp(path) if path else None
         with contextlib.suppress(OSError):
@@ -4818,11 +4818,17 @@ class MainWindow(QMainWindow):
         return True
 
     @staticmethod
-    def _security_of(doc, pw: str) -> dict:
-        """ค่าป้องกันเดิมของไฟล์ (ตอนบันทึกจะคงไว้)."""
+    def _security_of(doc, pw: str) -> dict | None:
+        """ค่าป้องกันเดิมของไฟล์ (ตอนบันทึกจะคงไว้). None = ไม่ได้ป้องกันอะไร.
+        ไฟล์ที่ห้ามพิมพ์/แก้แต่เปิดได้เลย: is_encrypted เป็น False ต้องดู metadata. รหัสเจ้าของไม่รู้ = สุ่มใหม่ (ห้ามซ้ำกับรหัสเปิด สิทธิ์จะไม่มีผล)."""
         import secrets
-        perms = doc.permissions
-        return {"user_pw": pw, "owner_pw": pw or secrets.token_hex(16), "permissions": perms if perms != -1 else -1}
+        if not (pw or (doc.metadata or {}).get("encryption")):
+            return None
+        every, perms = 3900, doc.permissions                          # 3900 = ทุกสิทธิ์ที่ PDF มี
+        free = perms & every == every
+        if free and not pw:
+            return None
+        return {"user_pw": pw, "owner_pw": pw if free else secrets.token_hex(16), "permissions": -1 if free else perms}
 
     # ------------------------------------------------------------ ล้างข้อมูลแฝง
     def clean_hidden(self):
@@ -5129,7 +5135,7 @@ class MainWindow(QMainWindow):
             f"ขนาดหน้าแรก: {r.width * 25.4 / 72:.0f} × {r.height * 25.4 / 72:.0f} มม.",
             f"ชื่อเรื่อง: {m.get('title') or '-'}", f"ผู้สร้าง: {m.get('author') or '-'}",
             f"สร้างด้วย: {m.get('creator') or '-'} / {m.get('producer') or '-'}",
-            f"PDF เวอร์ชัน: {m.get('format') or '-'}", f"เข้ารหัส: {'ใช่' if self.doc.is_encrypted else 'ไม่'}",
+            f"PDF เวอร์ชัน: {m.get('format') or '-'}", f"เข้ารหัส: {'ใช่' if self.security else 'ไม่'}",
             f"ฟอนต์ ({len(fonts)}): " + (", ".join(fonts[:12]) + (" …" if len(fonts) > 12 else "")),
         ]))
 
@@ -5259,9 +5265,7 @@ class MainWindow(QMainWindow):
             return
 
         def write():
-            out = pymupdf.open()
-            for i in pages:
-                insert_pages(out, self.doc, from_page=i, to_page=i)
+            out = copy_pages(self.doc, pages)
             if out.page_count != len(pages):
                 raise ValueError(tr(f"ได้ {out.page_count} หน้า แต่ควรได้ {len(pages)} หน้า"))
             safefile.put(f, out.tobytes(garbage=4, deflate=True))
@@ -5293,7 +5297,13 @@ class MainWindow(QMainWindow):
                     self.log(TAG_WARN, f"{name} เสีย — ซ่อมก่อนรวม")
                 if res.lost or res.unsure:
                     short.append(f"{name}: " + tr(f"กู้ได้ {res.pages} จาก {res.pages + res.lost} หน้า" if res.lost else f"กู้ได้ {res.pages} หน้า ไม่รู้ว่าเดิมมีกี่หน้า"))
-            insert_pages(doc, src, start_at=-1 if at is None else at + added)
+            if src.is_pdf:                   # เหมือนตอนเปิดไฟล์: ตัวอักษรที่ถอดเพี้ยน
+                try:
+                    from core.textfix import fix_document
+                    fix_document(src)
+                except Exception as e:
+                    self.log(TAG_WARN, f"ซ่อมชั้นข้อความไม่สำเร็จ: {e}")
+            insert_file(doc, src, -1 if at is None else at + added)
             added += src.page_count
             if doc.page_count != start + added:
                 raise ValueError(f"{name}: " + tr(f"ได้ {doc.page_count - start} หน้า แต่ควรได้ {added} หน้า"))
@@ -5397,12 +5407,10 @@ class MainWindow(QMainWindow):
             return
         self.viewer.finish_inline()
         pages = self._target_pages()
-        out = pymupdf.open()
-        for i in pages:
-            insert_pages(out, self.doc, from_page=i, to_page=i)
+        out = copy_pages(self.doc, pages)
         head = {"n": len(pages), "name": self.path.name if self.path else tr("ไม่มีชื่อ")}
         md = QMimeData()
-        md.setData(PAGES_MIME, json.dumps(head).encode() + b"\n" + out.tobytes(garbage=3, deflate=True))
+        md.setData(PAGES_MIME, json.dumps(head).encode() + b"\n" + out.tobytes(garbage=4, deflate=True))      # 3 ช้ากว่า 4 มาก (หลายร้อยหน้า = เป็นนาที)
         QApplication.clipboard().setMimeData(md)
         self.state_label.setText(f"[คัดลอกแล้ว] หน้า {self._fmt(pages)} ({len(pages)} หน้า) — ไปที่ไฟล์ปลายทาง คลิกขวาที่แถบหน้า → วาง (หรือ Ctrl+V)")
 
@@ -5427,9 +5435,7 @@ class MainWindow(QMainWindow):
         self.viewer.finish_inline()
         if isinstance(win, MainWindow) and win.doc:
             win.viewer.finish_inline()
-        out = pymupdf.open()
-        for i in source.selected_pages():
-            insert_pages(out, source._doc, from_page=i, to_page=i)
+        out = copy_pages(source._doc, source.selected_pages())
         name = win.path.name if isinstance(win, MainWindow) and win.path else tr("ไม่มีชื่อ")
         self._insert_copied(pymupdf.open("pdf", out.tobytes()), name, at)
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import re
+from decimal import Decimal
 
 import pymupdf
 
@@ -240,93 +241,92 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
     return fixed_total
 
 
-# ------------------------------------------------------------------ แก้บั๊ก MuPDF: ฟอนต์ใหญ่มาก + ตัวคูณเล็กมาก
-_BIG_TF = re.compile(rb"\s\d{3,}(\.\d+)?\s+Tf")
+# ------------------------------------------------------------------ แก้บั๊ก MuPDF: ตัวกรองเนื้อหน้าทำระยะห่างตัวอักษรหาย
+_BIG_TF = re.compile(rb"[\s-]\d{3,}(\.\d*)?\s+Tf")
+_TZ = re.compile(rb"(-?[\d.]+)\s+Tz\b")
+
+
+def _drifts(data: bytes) -> bool:
+    """MuPDF กรองเนื้อหน้า (apply_redactions / clean_contents) แล้วระยะ TJ เพี้ยน 2 แบบ ทำให้คำอื่นในหน้าขยับ:
+    Tf หลักร้อย + Tm ย่อเล็ก (Microsoft Print to PDF) = ระยะหายหมด, บีบ/ยืดตัวอักษรด้วย Tz = ระยะผิดสัดส่วน."""
+    return bool(_BIG_TF.search(data)) or any(float(m[1]) != 100 for m in _TZ.finditer(data) if re.fullmatch(rb"-?\d*\.?\d*", m[1]) and re.search(rb"\d", m[1]))
 
 
 def needs_text_scale_fix(page: pymupdf.Page) -> bool:
-    """หน้าที่ใช้ Tf ขนาดหลักร้อย + Tm ย่อเล็ก (แบบ Microsoft Print to PDF) — MuPDF ลบข้อความแล้ว
-    ระยะห่างตัวอักษร (TJ) หาย ทำให้คำอื่นในหน้าขยับ."""
     try:
-        return bool(_BIG_TF.search(page.read_contents()))
+        return _drifts(page.read_contents())
     except Exception:
         return False
+
+
+def _even(raw: bytes) -> bytes | None:
+    """เขียน content stream ใหม่: ขนาดฟอนต์เป็นค่าปกติ และไม่มี Tz (ย้ายไปอยู่ใน Tm). ภาพเหมือนเดิมทุกจุด. None = ไม่ต้องแก้/แก้ไม่ได้.
+    ทุกคำสั่งขึ้นบรรทัด (Td TD T* ' ") กลายเป็น Tm ที่คำนวณแล้ว — ตัวเลขใน TJ ไม่ต้องเปลี่ยน."""
+    import pikepdf
+    Op, pdf, used = pikepdf.Operator, pikepdf.new(), False
+    n = lambda v: Decimal(f"{v:.9f}".rstrip("0").rstrip(".") or "0")
+
+    def state(want):                                              # เขียนเฉพาะค่าที่ต่างจากที่เขียนไปแล้ว
+        for x, y in want.items():
+            old = done.get(x, ("", 0.0) if x == "Tf" else 100.0 if x == "Tz" else 0.0)
+            if (old[0] != y[0] or abs(old[1] - y[1]) > 1e-7) if x == "Tf" else abs(old - y) > 1e-7:
+                done[x] = y; out.append(([y[0], n(y[1])] if x == "Tf" else [n(y)], Op(x)))
+    try:
+        ops = pikepdf.parse_content_stream(pikepdf.Stream(pdf, raw))
+        st = {"Tz": 1.0, "TL": 0.0}; stack, out = [], []          # ค่าในไฟล์เดิม
+        done: dict = {}; done_stack = []                          # ค่าที่เขียนออกไปแล้ว
+        line, k, h, fresh = pymupdf.Matrix(1, 1), 1.0, 1.0, False  # บรรทัดปัจจุบัน, ตัวคูณขนาด, การบีบที่อยู่ใน Tm แล้ว, รอเขียน Tm
+        for operands, op in ops:
+            name = str(op); v = [float(x) for x in operands] if name in ("Tm", "Td", "TD", "Tc", "Tw", "TL", "Ts", "Tz") else ()
+            if name == "q":
+                stack.append(dict(st)); done_stack.append(dict(done))
+            elif name == "Q" and stack:
+                st, done = stack.pop(), done_stack.pop()
+            elif name == "BT":
+                line, k, h, fresh = pymupdf.Matrix(1, 1), 1.0, 1.0, True
+            elif name == "Tm":
+                line, fresh = pymupdf.Matrix(*v), True
+                det = abs(line.a * line.d - line.b * line.c) ** 0.5; k = det if 0 < det < 0.5 else 1.0
+                continue
+            elif name in ("Td", "TD"):
+                st["TL"] = -v[1] if name == "TD" else st["TL"]
+                line, fresh = pymupdf.Matrix(1, 0, 0, 1, *v) * line, True
+                continue
+            elif name == "T*":
+                line, fresh = pymupdf.Matrix(1, 0, 0, 1, 0, -st["TL"]) * line, True
+                continue
+            elif name == "Tf":
+                st["Tf"] = (operands[0], float(operands[1])); continue
+            elif name in ("Tc", "Tw", "TL", "Ts"):
+                st[name] = v[0]; continue
+            elif name == "Tz":
+                st["Tz"] = v[0] / 100; continue
+            elif name in ("Tj", "TJ", "'", '"'):
+                if name == '"':
+                    st["Tw"], st["Tc"] = float(operands[0]), float(operands[1])
+                if name in ("'", '"'):
+                    line, fresh = pymupdf.Matrix(1, 0, 0, 1, 0, -st["TL"]) * line, True
+                k_ = k if "Tf" in st else 1.0                     # ฟอนต์มาจากหน้าที่เรียกฟอร์มนี้: ปรับขนาดไม่ได้
+                if fresh:
+                    h, fresh = st["Tz"] or 1.0, False; used = used or k_ != 1 or h != 1
+                    out.append(([*(n(x / k_) for x in (line.a * h, line.b * h, line.c, line.d)), n(line.e), n(line.f)], Op("Tm")))
+                state({"Tz": st["Tz"] / h * 100, **({"Tf": (st["Tf"][0], st["Tf"][1] * k_)} if "Tf" in st else {}),      # Tz เปลี่ยนกลางบรรทัด: เหลือส่วนต่างไว้
+                       **{x: st[x] * k_ for x in ("Tc", "Tw", "Ts") if x in st}})
+                out.append(([operands[-1]], Op("TJ" if name == "TJ" else "Tj")))
+                continue
+            elif name == "Do":                                    # ฟอร์มรับค่าตัวอักษรจากหน้าไปใช้ต่อ
+                state({"Tz": st["Tz"] * 100, **{x: st[x] for x in ("Tf", "Tc", "Tw", "TL", "Ts") if x in st}})
+            out.append((operands, op))
+        return pikepdf.unparse_content_stream(out) if used else None
+    except Exception:
+        return None
 
 
 def normalize_text_scale(page: pymupdf.Page) -> bool:
-    """เขียน content stream ใหม่ให้ขนาดฟอนต์เป็นค่าปกติ (ผลการแสดงผลเหมือนเดิมทุกจุด).
-    Tm ถูกหารด้วยตัวคูณ k, ส่วน Tf/Td/TD/TL/Tc/Tw/Ts/" คูณด้วย k — TJ ไม่ต้องเปลี่ยน."""
-    import pikepdf
-    raw = page.read_contents()
-    pdf = pikepdf.new()
-    try:
-        ops = pikepdf.parse_content_stream(pikepdf.Stream(pdf, raw))
-    except Exception:
+    """เขียนเนื้อหน้าใหม่ให้ตัวกรองของ MuPDF ไม่ทำข้อความขยับ (ผลการแสดงผลเหมือนเดิมทุกจุด)."""
+    data = _even(page.read_contents())
+    if not data:
         return False
-    out = []
-    num = float
-    k_cur = 1.0       # ตัวคูณของ BT ปัจจุบัน
-    k_emit = 1.0      # ค่าใน graphics state ปัจจุบันถูกเขียนด้วยตัวคูณเท่าไร
-    orig: dict = {}   # ค่าต้นฉบับของ text state: Tf=(font,size), Tc, Tw, TL, Ts
-    stack = []
-    changed = False
-
-    def emit_state(k):
-        if "Tf" in orig:
-            out.append(([orig["Tf"][0], round(orig["Tf"][1] * k, 6)], pikepdf.Operator("Tf")))
-        for op in ("Tc", "Tw", "TL", "Ts"):
-            if op in orig:
-                out.append(([round(orig[op] * k, 6)], pikepdf.Operator(op)))
-
-    for operands, op in ops:
-        name = str(op)
-        try:
-            if name == "q":
-                stack.append((dict(orig), k_emit))
-            elif name == "Q" and stack:
-                orig, k_emit = stack.pop()
-            elif name == "BT":
-                out.append((operands, op))
-                k_cur = 1.0
-                if k_emit != 1.0:
-                    emit_state(1.0); k_emit = 1.0
-                continue
-            elif name == "Tm":
-                a, b, c, d, e, f = (num(x) for x in operands)
-                det = abs(a * d - b * c) ** 0.5
-                k = det if 0 < det < 0.5 else 1.0
-                if k != 1.0:
-                    out.append(([round(a / k, 9), round(b / k, 9), round(c / k, 9), round(d / k, 9), e, f], op))
-                    changed = True
-                else:
-                    out.append((operands, op))
-                k_cur = k
-                if k_emit != k_cur:
-                    emit_state(k_cur); k_emit = k_cur
-                continue
-            elif name == "Tf":
-                orig["Tf"] = (operands[0], num(operands[1]))
-                if k_emit != 1.0:
-                    out.append(([operands[0], round(num(operands[1]) * k_emit, 6)], op)); continue
-            elif name in ("Tc", "Tw", "TL", "Ts"):
-                orig[name] = num(operands[0])
-                if k_emit != 1.0:
-                    out.append(([round(num(operands[0]) * k_emit, 6)], op)); continue
-            elif name in ("Td", "TD") and k_emit != 1.0:
-                if name == "TD":
-                    orig["TL"] = -num(operands[1])
-                out.append(([round(num(operands[0]) * k_emit, 6), round(num(operands[1]) * k_emit, 6)], op)); continue
-            elif name == '"' and k_emit != 1.0:
-                orig["Tw"], orig["Tc"] = num(operands[0]), num(operands[1])
-                out.append(([round(num(operands[0]) * k_emit, 6), round(num(operands[1]) * k_emit, 6), operands[2]], op)); continue
-            elif name == "TD":
-                orig["TL"] = -num(operands[1])
-        except Exception:
-            return False
-        out.append((operands, op))
-    if not changed:
-        return False
-    data = pikepdf.unparse_content_stream(out)
     doc = page.parent
     x = doc.get_new_xref()
     doc.update_object(x, "<<>>")
@@ -335,11 +335,26 @@ def normalize_text_scale(page: pymupdf.Page) -> bool:
     return True
 
 
+def steady(page: pymupdf.Page) -> None:
+    """เรียกก่อนกรองเนื้อหน้าทุกครั้ง (pagetree.erase_rects / clean_contents): ทั้งหน้า และเนื้อในฟอร์มที่หน้านั้นวางไว้."""
+    if needs_text_scale_fix(page):
+        normalize_text_scale(page)
+    doc = page.parent
+    for x in {t[0] for t in doc.get_page_xobjects(page.number)}:
+        try:
+            raw = doc.xref_stream(x)
+        except Exception:
+            continue
+        data = _even(raw) if raw and _drifts(raw) else None
+        if data:
+            doc.update_stream(x, data)
+
+
 def fix_document(doc: pymupdf.Document) -> tuple[int, int]:
     """ซ่อมสิ่งที่มองไม่เห็นแต่ทำให้แก้/ค้นหาไม่ได้. คืน (รูปอักษรที่เติมค่า, หน้าที่ปรับรูปแบบ)."""
     glyphs = repair_text_layer(doc)
     pages = 0
     for page in doc:
-        if needs_text_scale_fix(page) and normalize_text_scale(page):
+        if _BIG_TF.search(page.read_contents()) and normalize_text_scale(page):      # Tz: ปรับตอนจะลบ (steady) ไม่ใช่ทุกหน้าตอนเปิด
             pages += 1
     return glyphs, pages

@@ -11,6 +11,8 @@ from contextlib import contextmanager
 
 import pymupdf
 
+from . import keepall
+
 _REF = re.compile(r"(\d+)\s+\d+\s+R")
 
 
@@ -71,12 +73,20 @@ def _acro(doc) -> tuple[int, str]:
     return (x, "") if x else (cat, "AcroForm/") if doc.xref_get_key(cat, "AcroForm")[0] == "dict" else (0, "")
 
 
+def _list(doc, x: int, key: str) -> list[int]:
+    """เลขวัตถุในรายการ (เก็บตรง ๆ หรือเป็นวัตถุแยกก็ได้)."""
+    kind, v = doc.xref_get_key(x, key)
+    if kind == "xref":
+        v = doc.xref_object(int(_REF.match(v).group(1)))
+    return [int(n) for n in _REF.findall(v)] if kind in ("array", "xref") else []
+
+
 def fix_fields(doc: pymupdf.Document) -> int:
     """ช่องฟอร์มที่อยู่บนหน้าแต่ไม่อยู่ในรายชื่อ /AcroForm/Fields: ใส่คืน (ไม่งั้นคัดลอก/รวมหน้าแล้วช่องหาย
-    และโปรแกรมอื่นไม่เห็นเป็นฟอร์ม). คืนจำนวนที่ใส่เพิ่ม."""
+    และโปรแกรมอื่นไม่เห็นเป็นฟอร์ม). ช่องที่แม่ไม่นับเป็นลูก (/Kids ว่างหลัง doc.select()): ใส่คืนด้วย. คืนจำนวนที่ใส่เพิ่ม."""
     if not doc.is_pdf or doc.needs_pass:
         return 0
-    tops = {}
+    tops, back = {}, 0
     for page in doc:
         for x, kind, _ in page.annot_xrefs():
             if kind != pymupdf.PDF_ANNOT_WIDGET:
@@ -87,6 +97,9 @@ def fix_fields(doc: pymupdf.Document) -> int:
                 up = _ref(doc, x, "Parent")
                 if not up or doc.xref_get_key(up, "Type")[1] == "/Page":
                     break
+                kids = _list(doc, up, "Kids")
+                if x not in kids:
+                    doc.xref_set_key(up, "Kids", "[" + " ".join(f"{n} 0 R" for n in kids + [x]) + "]"); back += 1
                 x = up
             tops[x] = 1
     if not tops:
@@ -95,18 +108,20 @@ def fix_fields(doc: pymupdf.Document) -> int:
     if not x:
         doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<</Fields[]/DA(/Helv 0 Tf 0 g)>>")
         x, pre = _acro(doc)
-    kind, v = doc.xref_get_key(x, pre + "Fields")
-    if kind == "xref":
-        v = doc.xref_object(int(_REF.match(v).group(1)))
-    have = [int(n) for n in _REF.findall(v)] if kind in ("array", "xref") else []
+    have = _list(doc, x, pre + "Fields")
     new = [t for t in tops if t not in have]
     if new:
         doc.xref_set_key(x, pre + "Fields", "[" + " ".join(f"{n} 0 R" for n in have + new) + "]")
-    return len(new)
+    return len(new) + back
 
 
 def select_pages(doc: pymupdf.Document, order: list[int]) -> None:
-    """เรียง/เลือกหน้า แล้วคืนข้อมูลฟอร์มที่ doc.select() ทิ้งไป (/AcroForm: รายชื่อช่อง ฟอนต์ ค่าเริ่มต้น)."""
+    """เรียงหน้า (order มีครบทุกหน้า) = แก้เฉพาะผังหน้า ของอื่นในไฟล์ไม่ถูกแตะ.
+    เลือกบางหน้า = doc.select() แล้วคืนสิ่งที่มันทิ้ง: ฟอร์ม และข้อมูลทั้งไฟล์ที่ไม่ผูกกับหน้า."""
+    if sorted(order) == list(range(doc.page_count)):
+        keepall.reorder(doc, order)
+        return
+    cat = doc.pdf_catalog(); whole = {k: doc.xref_get_key(cat, k) for k in ("Names/EmbeddedFiles", "AF", "OutputIntents", "Metadata", "Lang", "ViewerPreferences", "PageMode", "PageLayout", "MarkInfo")}
     x, pre = _acro(doc)
     keep = {k: doc.xref_get_key(x, pre + k) for k in ("DR", "DA", "Q", "NeedAppearances")} if x else {}
     doc.select(order)
@@ -115,19 +130,61 @@ def select_pages(doc: pymupdf.Document, order: list[int]) -> None:
     for k, (kind, v) in keep.items():
         if x and kind != "null" and doc.xref_get_key(x, pre + k)[0] in ("null", "string" if k == "DA" else "null"):
             doc.xref_set_key(x, pre + k, pymupdf.get_pdf_str(v) if kind == "string" else v)
+    cat = doc.pdf_catalog()
+    for k, (kind, v) in whole.items():
+        if kind != "null" and doc.xref_get_key(cat, k)[0] == "null":
+            doc.xref_set_key(cat, k, pymupdf.get_pdf_str(v) if kind == "string" else v)
 
 
 def insert_pages(dst: pymupdf.Document, src: pymupdf.Document, **kw) -> None:
-    """dst.insert_pdf(src) โดยไม่ทำให้ไฟล์ต้นทางเสีย: PyMuPDF ล้าง /AcroForm/Fields ของต้นทางทุกครั้งที่คัดลอก
-    (เมื่อ /AcroForm เป็นวัตถุแยก — ฟอร์มจาก Acrobat เกือบทั้งหมด) ช่องฟอร์มจึงหายจากการคัดลอกครั้งถัดไปและจากไฟล์ที่บันทึก."""
+    """คัดลอกหน้าเข้า dst. ใช้แทน insert_pdf ทุกที่: PyMuPDF เขียนทับ /AcroForm/Fields ของไฟล์ต้นทาง
+    (เมื่อ /AcroForm เป็นวัตถุแยก — ฟอร์มจาก Acrobat เกือบทั้งหมด) ช่องฟอร์มจึงหายจากไฟล์ที่เปิดอยู่. links=False = ไม่เอาลิงก์, annots=False = ไม่เอาคอมเมนต์และลิงก์.
+    insert_pdf() ทิ้งของหลายอย่างเงียบๆ จึงให้มันพามาแค่เนื้อหน้ากับช่องฟอร์ม ที่เหลือ keepall.bring_* พามาเอง (later=True = ผู้เรียกเรียก _bring() เอง)."""
     x, pre = _acro(src) if src.is_pdf else (0, "")
     keep = [(k, *src.xref_get_key(x, pre + k)) for k in ("Fields", "CO")] if x else []
+    since = dst.xref_length(); notes, later = kw.pop("annots", True), kw.pop("later", False); had, links = dst.page_count, kw.pop("links", notes)
     try:
-        dst.insert_pdf(src, **kw)
+        dst.insert_pdf(src, links=False, annots=False, **kw)
     finally:
         for k, kind, v in keep:
             if src.xref_get_key(x, pre + k) != (kind, v) and kind in ("array", "xref", "null"):
                 src.xref_set_key(x, pre + k, v)
+    at = kw.get("start_at", -1); at = at if 0 <= at < had else had; n = dst.page_count - had
+    first = max(kw.get("from_page", 0), 0)
+    if not later:
+        _bring(dst, src, {first + i: at + i for i in range(n)}, since, notes, links)
+
+
+def _bring(dst, src, where: dict[int, int], since: int, notes: bool = True, links: bool = True) -> None:
+    keepall.bring_look(dst, src, where)
+    if notes:
+        keepall.bring_notes(dst, src, where)
+    keepall.bring_layers(dst, src, min(where.values(), default=0), len(where))      # หลังคอมเมนต์: คอมเมนต์ก็อยู่ในชั้นได้
+    if links:
+        keepall.bring_links(dst, src, where)
+    keepall.no_strays(dst, since)
+
+
+def insert_file(dst: pymupdf.Document, src: pymupdf.Document, at: int = -1) -> None:
+    """รวมทั้งไฟล์: หน้า + สารบัญ + ไฟล์แนบ. at = แทรกก่อนหน้านี้ (-1 = ต่อท้าย)."""
+    first = at if 0 <= at < dst.page_count else dst.page_count
+    insert_pages(dst, src, start_at=at)
+    if src.is_pdf:
+        keepall.bring_outline(dst, src, first); keepall.bring_files(dst, src)
+
+
+def copy_pages(src: pymupdf.Document, pages: list[int]) -> pymupdf.Document:
+    """เอกสารใหม่ที่มีเฉพาะหน้าเหล่านี้ ลิงก์ระหว่างหน้าที่ไปด้วยกันยังใช้ได้ (คัดลอก/แยกหน้า). ไฟล์แนบและสารบัญไม่ไป."""
+    out = pymupdf.open()
+    if len(pages) > 1 and src.is_form_pdf:      # ช่องเดียวที่อยู่หลายหน้า (เช่น เลข B/L ทุกหน้า): คัดลอกทีละหน้า = ได้ช่องซ้ำ ชื่อเปลี่ยน ผังฟอร์มวน
+        part = pymupdf.open("pdf", src.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE)); select_pages(part, pages)
+        insert_pages(out, part, later=True)
+    else:
+        for k, i in enumerate(pages):
+            insert_pages(out, src, from_page=i, to_page=i, later=True, final=k == len(pages) - 1)
+    _bring(out, src, {i: k for k, i in enumerate(pages)}, 1)
+    keepall.own_marks(out)
+    return out
 
 
 def _check(doc, want: int):
@@ -146,16 +203,17 @@ def remove_pages(doc: pymupdf.Document, pages: list[int], data: bytes) -> tuple[
 
     def direct():
         fix_tree(doc)
-        left = [doc.page_xref(i) for i in keep]
+        left, old = [doc.page_xref(i) for i in keep], keepall.footprint(doc, gone)
         doc.delete_pages(sorted(gone))
         _check(doc, len(keep))
         if [doc.page_xref(i) for i in range(len(keep))] != left:
             raise ValueError("wrong pages left")
+        keepall.wipe(doc, old); _check(doc, len(keep))
         return doc
 
     def select():
         d = pymupdf.open("pdf", data)
-        fix_tree(d); select_pages(d, keep); _check(d, len(keep))
+        fix_tree(d); old = keepall.footprint(d, gone); select_pages(d, keep); keepall.wipe(d, old); _check(d, len(keep))
         return d
 
     def qpdf():
@@ -163,7 +221,10 @@ def remove_pages(doc: pymupdf.Document, pages: list[int], data: bytes) -> tuple[
         buf = io.BytesIO()
         with pikepdf.open(io.BytesIO(data)) as pdf:
             for i in sorted(gone, reverse=True):
+                page = pdf.pages[i].obj
                 del pdf.pages[i]
+                for k in [k for k in page.keys() if k != "/Type"]:      # มีใครชี้มาอยู่ เนื้อหน้าก็ไม่ติดไปในไฟล์
+                    del page[k]
             pdf.save(buf)
         d = pymupdf.open("pdf", buf.getvalue()); _check(d, len(keep))
         return d
@@ -206,6 +267,8 @@ def erase_rects(page: pymupdf.Page, rects, fill=False, **how) -> None:
     rects = [pymupdf.Rect(r) for r in rects]
     if not rects:
         return
+    from .textfix import steady
+    steady(page)
     with content_only(page):
         for r in rects:
             page.add_redact_annot(r, fill=fill)

@@ -14,6 +14,7 @@ import pikepdf
 import pymupdf
 
 from . import safefile
+from .keepall import own_marks, packed
 from .pagetree import fix_fields, fix_tree
 from .shrink import heal
 
@@ -204,6 +205,7 @@ def open_pdf(path: str) -> OpenResult:
                     res.lost = max(res.lost, _told(data) - doc.page_count)
             res.doc, res.pages = doc, doc.page_count
             try:
+                own_marks(doc)         # คอมเมนต์ชิ้นเดียวที่ใช้หลายหน้า (ไฟล์จากรุ่นก่อน): แยกเป็นของแต่ละหน้า
                 fix_fields(doc)        # ช่องฟอร์มไม่อยู่ในรายชื่อของไฟล์: ใส่คืน
                 res.healed = 0 if res.signed else heal(doc)
                 fix_tree(doc)          # ผังหน้าผิด (ไฟล์จากโปรแกรมรวม PDF): ไม่งั้นลบ/แทรกหน้าแล้วจำนวนหน้าไม่ตรง
@@ -237,7 +239,7 @@ def open_pdf(path: str) -> OpenResult:
 
 def save_clean(doc: pymupdf.Document, out_path: str, **kw) -> str:
     """บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง (เขียน xref ใหม่ ลบ object ที่ไม่ใช้). คืน digest ของไฟล์ที่เขียน."""
-    data = doc.tobytes(garbage=4, deflate=True, clean=True, **kw)
+    data = packed(doc, **kw)                     # ห้ามใส่ clean=True: ตัวกรองของ MuPDF ทำข้อความในไฟล์ขยับ
     with pymupdf.open("pdf", data) as new:       # ตรวจผลจริงก่อนแทนไฟล์เดิม
         if not new.needs_pass and new.page_count != doc.page_count:
             raise ValueError(f"ได้ {new.page_count} หน้า แต่ควรได้ {doc.page_count} หน้า")

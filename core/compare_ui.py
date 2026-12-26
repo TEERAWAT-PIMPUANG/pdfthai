@@ -657,7 +657,7 @@ class CompareWindow(QMainWindow):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            safefile.put(f, C.report(*self.docs, *self.names, self.result, self.visible_changes(), tr).tobytes(garbage=3, deflate=True))
+            safefile.put(f, C.report(*self.docs, *self.names, self.result, self.visible_changes(), tr).tobytes(garbage=4, deflate=True))
             self.state.setText(tr(f"[บันทึกแล้ว] {Path(f).name}"))
         except Exception as e:
             self.state.setText(tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(e)))
