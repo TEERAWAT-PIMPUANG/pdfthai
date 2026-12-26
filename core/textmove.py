@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pymupdf
 
+from .layers import apart, flat, layer, others
 from .pagetree import erase_rects, insert_pages
 from .textedit import Paragraph, _erase, lines_on_page, paint_over
 
@@ -34,36 +35,32 @@ def lift(page, lines: list):
     return lambda dx, dy, onto=None: [d(dx, dy, onto) for d in drops] and None
 
 
-def _same(a, b) -> bool:
-    return abs(a.bbox.x0 - b.bbox.x0) < 0.3 and abs(a.bbox.y0 - b.bbox.y0) < 0.3 and a.text == b.text
-
-
 def _lift_vector(page, lines: list):
     box = pymupdf.Rect(lines[0].bbox)
     for ln in lines[1:]:
         box |= ln.bbox
-    box += (-1.5, -1.5, 1.5, 1.5)
+    box = (box + (-1.5, -1.5, 1.5, 1.5)) & page.rect      # ชิดขอบกระดาษ: ส่วนที่เลยขอบถูกตัด ภาพที่วางจึงเลื่อน/ยืด
     # สำเนาหน้าที่เหลือแต่ตัวอักษรของกลุ่มนี้ (ลบข้อความอื่น/รูป/เส้นที่ยื่นเข้ามาในกรอบ) -> ไม่มีข้อความแฝงซ้ำในไฟล์
     tmp = pymupdf.open()
     insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
     tp = tmp[0]
-    rest = []
-    for ln in lines_on_page(tp):
-        if not any(_same(ln, m) for m in lines):
-            y, sz = ln.origin.y, ln.size
-            for r in ln.span_bboxes:      # แถบแคบรอบเส้นฐาน (ไม่โดนตัวอักษรของกลุ่มที่ย้ายซึ่งอยู่บรรทัดข้างเคียง)
-                band = pymupdf.Rect(r.x0, y - sz * 0.55, r.x1, y + sz * 0.05)
-                if band.intersects(box):
-                    rest.append(band)
+    parts = apart(page, lines)         # มีข้อความอื่นทับอยู่: เริ่มจากสำเนาที่มีแค่ชั้นของกลุ่มนี้
+    if parts:
+        tmp = layer(page, parts[0]); tp = tmp[0]
+    rest = others(tp, lines, box)      # ทีละตัวอักษร: ข้อความอื่นที่จ่อชิดในแถวเดียวกันอ่านได้เป็นบรรทัดเดียวกับของเรา
+    own = [m for ln in lines for m in ln.marks]
+    rest += [pymupdf.Rect(x - 0.1, y - ln.size * 0.1, x + 0.15, y) for ln in lines_on_page(tp) for x, y in ln.marks       # วรรณยุกต์ท้ายบรรทัดอื่น
+             if not any(abs(x - p) < 0.3 and abs(y - q) < 0.3 for p, q in own)]
     W, H = tp.rect.width, tp.rect.height
-    rest += [r for r in (pymupdf.Rect(-10, -10, W + 10, box.y0), pymupdf.Rect(-10, box.y1, W + 10, H + 10),
-                         pymupdf.Rect(-10, box.y0, box.x0, box.y1), pymupdf.Rect(box.x1, box.y0, W + 10, box.y1))
+    far = 3000                         # รวมของที่อยู่นอกกระดาษ: มองไม่เห็นแต่เคยติดไปกับสำเนาทุกครั้งที่ย้าย
+    rest += [r for r in (pymupdf.Rect(-far, -far, W + far, box.y0), pymupdf.Rect(-far, box.y1, W + far, H + far),
+                         pymupdf.Rect(-far, box.y0, box.x0, box.y1), pymupdf.Rect(box.x1, box.y0, W + far, box.y1))
              if r.width > 0 and r.height > 0]
     how = dict(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
     erase_rects(tp, rest, **how)
     erase_rects(tp, [box], text=pymupdf.PDF_REDACT_TEXT_NONE, **how)    # ย้ายเฉพาะตัวอักษร: ไม่เอาเส้น/พื้น/รูปในกรอบไปด้วย
     tp.clean_contents()
-    src = pymupdf.open("pdf", tmp.tobytes(garbage=4, deflate=True))   # ทิ้งฟอนต์/รูปที่ไม่ได้ใช้
+    src = pymupdf.open("pdf", flat(tmp.tobytes(garbage=4)))   # ทิ้งฟอนต์/รูปที่ไม่ได้ใช้
     # ลบที่เดิมก่อน (ถ้าย้ายนิดเดียว ที่ใหม่ทับที่เดิม จะไม่โดนลบไปด้วย)
     _erase(page, lines)
 

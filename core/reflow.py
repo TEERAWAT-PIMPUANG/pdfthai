@@ -42,9 +42,18 @@ class Row:
     parts: list = field(default_factory=list)      # [(เริ่ม, จบ, x)] แต่ละคำอยู่ตรงไหน
     line: int = -1              # >= 0: บรรทัดเดิมบรรทัดนี้ ไม่ได้แก้
     dy: float = 0.0             # บรรทัดเดิมที่ต้องเลื่อนลง (หน้าตาเดิม)
+    dx: float = 0.0             # บรรทัดเดิมที่ต้องเลื่อนไปด้านข้าง (ลากขอบซ้าย/บนของกรอบ)
     like: int = -1              # แถวใหม่ที่มาแทนบรรทัดเดิมบรรทัดนี้ (ระยะบรรทัด)
     hard: bool = False          # แถวแรกของย่อหน้า (ต้นข้อความ/หลัง Enter)
     at: list = field(default_factory=list)         # บรรทัดเดิม: จุดเริ่มของแต่ละตัวบนหน้าจริง
+
+
+@dataclass
+class Frame:
+    """กรอบที่ผู้ใช้ลากขนาดเอง (core/boxsize.py): ข้อความตัดบรรทัดใหม่ตามความกว้าง ตัวอักษรขนาดเดิม แล้วเลื่อนทั้งก้อนตามขอบซ้าย/บน."""
+    was: float                  # ขอบขวาของกรอบก่อนลาก
+    dx: float = 0.0
+    dy: float = 0.0
 
 
 @dataclass
@@ -52,6 +61,12 @@ class Plan:
     rows: list
     k: float = 1.0              # ขนาดตัวอักษรเป็นกี่เท่าของเดิม
     adv: list = field(default_factory=list)     # กว้างของตัวอักษรทีละตัวตามฟอนต์ที่จะวาง
+    least: float = 0.0          # กรอบแคบสุดที่ไม่ต้องหั่นคำ (คิดเฉพาะตอนมี Frame)
+
+    @property
+    def still(self) -> bool:
+        """ทุกแถวเป็นบรรทัดเดิมที่เดิม = ไม่มีอะไรต้องเขียนลงหน้า."""
+        return all(r.line >= 0 and not r.dx and not r.dy for r in self.rows)
 
     @property
     def fresh(self) -> list:
@@ -250,9 +265,33 @@ def rough(para, text: str, uk: float = 1.0) -> Plan:
     return Plan(rows, uk, adv)
 
 
-def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 1.0, scale: float = 1.0) -> Plan:
-    """แบ่ง text เป็นแถว. left/right/lh = textedit.block_room(); uk = ขนาดที่ผู้ใช้ตั้ง, scale = ย่อให้พอดี (เท่าของเดิม)."""
+def _shift(rows: list, fr: Frame | None) -> list:
+    """เลื่อนทุกแถวตามขอบซ้าย/บนของกรอบ (บรรทัดเดิมยังเป็นบรรทัดเดิม แค่ย้ายที่)."""
+    for r in rows if fr and (fr.dx or fr.dy) else []:
+        r.x += fr.dx; r.y += fr.dy
+        r.at = [v + fr.dx for v in r.at]
+        r.parts = [(a, z, v + fr.dx) for a, z, v in r.parts]
+        if r.line >= 0:
+            r.dx += fr.dx; r.dy += fr.dy
+    return rows
+
+
+def _least(para, text: str, wide: list, left: float) -> float:
+    """กว้างของคำที่ยาวที่สุด รวมระยะที่บรรทัดเยื้องเข้าไป."""
+    most, at = 0.0, 0
+    for t in tokenize(text):
+        most, at = max(most, sum(wide[at:at + len(t.rstrip())])), at + len(t)
+    return most + max(0.0, max(ln.origin.x for ln in para.lines) - left) * (para.align == "left")
+
+
+def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 1.0, scale: float = 1.0, frame: Frame | None = None) -> Plan:
+    """แบ่ง text เป็นแถว. left/right/lh = textedit.block_room(); uk = ขนาดที่ผู้ใช้ตั้ง, scale = ย่อให้พอดี (เท่าของเดิม).
+    frame = กรอบที่ผู้ใช้ลากขนาดเอง: left/right คือขอบของกรอบนั้น."""
     lines, first, k = para.lines, para.first, uk * scale
+    if frame:                                            # คิดที่ตำแหน่งเดิมก่อน แล้วค่อยเลื่อนทั้งก้อน: บรรทัดที่ตัดที่เดิมยังเป็นบรรทัดเดิม
+        left, right = left - frame.dx, right - frame.dx
+    turn = frame is not None and abs(right - frame.was) > 0.01      # กว้างเปลี่ยน = ตัดบรรทัดใหม่
+    was_right = frame.was if turn else right
     n, n1 = len(lines), len(text)
     old, st0, spans = para.joined()
     un0 = para.underlines()
@@ -270,14 +309,14 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
             if st0[i1 + d] == st1[j1 + d] and un0[i1 + d] == un1[j1 + d]:
                 src[j1 + d] = i1 + d
 
-    if same_size and not sf.whole and n1 == len(old) and src == list(range(n1)):       # ยังไม่ได้แก้อะไร: บรรทัดเดิมทุกบรรทัด
+    if same_size and not turn and not sf.whole and n1 == len(old) and src == list(range(n1)):       # ยังไม่ได้แก้อะไร: บรรทัดเดิมทุกบรรทัด
         rows = [Row(s, e, spans[i + 1][0] if i + 1 < n else n1, ln.origin.x, ln.origin.y, ln.bbox.x1 - ln.origin.x, line=i, like=i,
                     hard=not i or para.breaks[i - 1] == "\n",
                     at=ln.at[len(ln.at) - (e - s):] if len(ln.at) >= e - s else [])
                 for i, (ln, (s, e)) in enumerate(zip(lines, spans))]
         for r in rows:
             r.parts = [] if r.at else [(r.a, r.z, r.x)]
-        return Plan(rows, k, adv)
+        return Plan(_shift(rows, frame), k, adv, _least(para, text, adv, left) if frame else 0.0)
 
     # ---- ย่อหน้าจริง (คั่นด้วย Enter) ของบรรทัดเดิม
     head = [0] * n
@@ -285,7 +324,7 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
         head[i] = i if para.breaks[i - 1] == "\n" else head[i - 1]
     last = [i == n - 1 or para.breaks[i] == "\n" for i in range(n)]
     cont = [lines[i].origin.x for i in range(n) if head[i] != i]
-    single = n == 1 and para.align in ("right", "center")
+    single = para.align in ("right", "center") and (n == 1 or frame is not None)
 
     # ---- วัดบรรทัดเดิมจากตำแหน่งจริงของตัวอักษร -> คำที่ไม่ได้แก้อยู่ที่เดิม และตัดบรรทัดที่เดิม แม้ฟอนต์ที่จะวางกว้างไม่เท่ากัน
     a0 = advances(old, st0, sf.fonts, first.size, 1.0)
@@ -305,9 +344,9 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
         kept = q >= 0 and 0 <= d < len(was[here].real)
         real.append(was[here].real[d] * k if kept else adv[i] * was[here].ratio)
         tight.append(was[here].tight[d] * k if kept else adv[i] * was[here].ratio)
-    over = max((o.need / (right - o.x) - 1 for o in was if right > o.x + 1), default=0.0)
+    over = max((o.need / (was_right - o.x) - 1 for o in was if was_right > o.x + 1), default=0.0)
     over = min(max(0.0, over), WIDER)
-    edge = max((was[i].end for i in range(n) if not last[i]), default=right)     # ขอบขวาของบรรทัดที่เต็ม
+    edge = right if turn else max((was[i].end for i in range(n) if not last[i]), default=right)     # ขอบขวาของบรรทัดที่เต็ม
 
     def at(hard: bool, j: int) -> float:
         """ขอบซ้ายของแถว: แถวแรกของย่อหน้า / แถวต่อ."""
@@ -331,6 +370,8 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
         s, e = spans[j]
         if q + e - s > n1 or any(src[q + d] != s + d for d in range(e - s)):
             return -1
+        if turn and para.justified and not last[j] and abs(was[j].end - right) > 0.5:
+            return -1                                    # ชิดสองขอบ: ตัดที่เดิมแต่ขอบขวาย้ายแล้ว ต้องยืด/หดตามกรอบ
         return j if (head[j] == j) == hard or abs(lines[j].origin.x - at(hard, j)) < 0.05 else -1
 
     walls: set = set()                                   # แถวห้ามเลยจุดนี้
@@ -350,8 +391,10 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
             e = e if 0 < e <= b else b
             if (was[i].big or was[i + 1].big) and b - e == spans[i + 1][0] - spans[i][1]:
                 walls.add(b)                             # บรรทัดแบบฟอร์มที่จัดด้วยช่องว่างกว้าง: ไม่ไหลรวมกับบรรทัดอื่น
-            room = right - lines[i].origin.x
-            free = (room * (1 + over) + 0.3 - was[i].need + 2 * lines[i].size) * k      # ลบไม่กี่ตัว: ยังไม่ดึงคำขึ้นมา บรรทัดที่เหลือไม่ขยับ
+            if turn and right < was_right:
+                continue                                 # กรอบแคบลง: คำไหลลงอย่างเดียว ไม่มีอะไรต้องดึงขึ้น
+            room = was_right - lines[i].origin.x
+            free = (room * (1 + over) + 0.3 - was[i].need + 2 * lines[i].size * (not turn)) * k      # ลบไม่กี่ตัว: ยังไม่ดึงคำขึ้นมา บรรทัดที่เหลือไม่ขยับ
             for c in sorted(c for c in out if c > b):
                 if c >= z or sum(tight[e:c]) > free:
                     out -= {m for m in out if b < m < c}
@@ -368,6 +411,7 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
         x = at(hard, cur if cur >= 0 else ref)
         room = right - x
         end = _fill_row(text, q, cuts, tight, room * (1 + over) + 0.3, walls)
+        end = q + len(text[q:end].rstrip()) if text[q:end].strip() else end       # "TIME / " ช่องว่างติดมากับเครื่องหมาย: เป็นช่องว่างระหว่างแถว
         j = untouched(q, hard)
         if j >= 0 and end == q + spans[j][1] - spans[j][0]:       # เนื้อเดิม ตัดที่เดิม: ไม่แตะ
             p = _skip(text, end)
@@ -411,6 +455,8 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
             stops |= {c for c in _cuts(text, r.a, r.z) if r.a < c < r.z and text[r.a:c].strip()}
             stops |= _apart(text, r.a, r.z, stops, real, adv, first.size * k * 0.012)
         stops = sorted(stops)
+        # ชิดสองขอบ: คำจากหลายบรรทัดมาอยู่แถวเดียวกัน ช่องว่างที่บรรทัดเดิมยืดไว้ไม่เท่ากัน -> เริ่มจากช่องว่างปกติแล้วยืดเท่ากันทั้งแถว
+        void = tight if para.justified and (turn or len({home[i] for i in inside if src[i] >= 0}) > 1) else real
         pen, xs, o = r.x, [r.x], was[r.like] if 0 <= r.like < n else None
         for a, b in zip([r.a, *stops], stops):
             word = len(text[a:b].rstrip()) + a
@@ -419,7 +465,7 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
             if o and same_size and 0 <= d < len(o.at) and home[b] == r.like and d in o.big:
                 pen = max(o.at[d], pen + sum(tight[word:b]))              # คอลัมน์ที่จัดด้วยช่องว่าง: คำหลังช่องว่างอยู่ที่เดิม
             else:
-                pen += sum(real[word:b])
+                pen += sum(void[word:b])
             xs.append(pen)
         tail = [r.a, *stops][-1]
         r.width = pen + sum(real[tail:r.z]) - r.x
@@ -430,7 +476,7 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
                 extra = edge - r.x - r.width
             elif r.width > room + 0.3:
                 extra = room - r.width
-            low = -min(sum(real[len(text[r.a:g].rstrip()) + r.a:g]) for g in gaps) * 0.6 * len(gaps)
+            low = -min(sum(void[len(text[r.a:g].rstrip()) + r.a:g]) for g in gaps) * 0.6 * len(gaps)
             extra = max(extra, low)
             if extra > len(gaps) * 0.7 * first.size * k and not (o and o.big):      # ช่องว่างน้อยแต่ต้องยืดมาก (ไทย): ปล่อยชิดซ้าย ไม่ให้แถวขาดเป็นท่อน
                 extra = 0.0
@@ -439,7 +485,7 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
             r.width += extra
         r.parts = list(zip([r.a, *stops], [*stops, r.z], xs))
         if single:
-            anchor = first.bbox.x1 if para.align == "right" else (first.bbox.x0 + first.bbox.x1) / 2
+            anchor = (right if frame else first.bbox.x1) if para.align == "right" else (left + right if frame else first.bbox.x0 + first.bbox.x1) / 2
             move = (anchor - r.width if para.align == "right" else anchor - r.width / 2) - r.x
             r.x += move
             r.parts = [(a, b, v + move) for a, b, v in r.parts]
@@ -453,7 +499,8 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
         r.parts = _spread(text, joined, adv, r.s, first.size * k * 0.4)
 
     # ---- เส้นฐาน: ระยะบรรทัดเดิมของแต่ละบรรทัด แถวที่เพิ่มใช้ระยะค่ากลาง
-    y = first.origin.y + first.size * (uk - 1) * 0.8     # ตัวใหญ่ขึ้น: ขอบบนอยู่ที่เดิม
+    back = frame is not None and para.kept is not None and abs(uk - para.kept.full) < 1e-6      # คืนขนาดเดิมของตัวที่เคยย่อให้พอดี: ตอนย่อเส้นฐานไม่ได้ขยับ
+    y = first.origin.y + (0.0 if back else first.size * (uk - 1) * 0.8)     # ตัวใหญ่ขึ้น: ขอบบนอยู่ที่เดิม
     used: set = set()
     for i, r in enumerate(rows):
         if i:
@@ -465,7 +512,12 @@ def plan(para, text: str, sf, left: float, right: float, lh: float, uk: float = 
             r.dy = 0.0 if abs(y - lines[r.line].origin.y) < 0.01 else y - lines[r.line].origin.y
             if not r.dy:
                 r.y = y = lines[r.line].origin.y
-    return Plan(rows, k, adv)
+            if single and turn:                          # ชิดขวา/กึ่งกลาง: บรรทัดเดิมตามขอบกรอบไป
+                b = lines[r.line].bbox
+                move = right - b.x1 if para.align == "right" else (left + right - b.x0 - b.x1) / 2
+                if abs(move) > 0.5:
+                    r.x, r.dx, r.at, r.parts = r.x + move, move, [v + move for v in r.at], [(p, q, v + move) for p, q, v in r.parts]
+    return Plan(_shift(rows, frame), k, adv, _least(para, text, tight, left) if frame else 0.0)
 
 
 # ------------------------------------------------------------------ วางลงหน้า

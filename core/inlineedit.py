@@ -5,10 +5,11 @@
 - หยุดพิมพ์ ~0.3 วินาที หน้ากระดาษแสดงผลจริงทั้งหน้า (ตารางด้านล่างถูกดันลง ฯลฯ)
 - แถบขวา: ตกลง / ยกเลิก / ลบย่อหน้า / ดันเนื้อหาด้านล่าง / ย่อให้พอดี + สถานะเป็นข้อความ
 - Ctrl+Enter หรือคลิกที่อื่นบนหน้า = ตกลง, Esc = ยกเลิก
+- ลากลูกศรกึ่งกลางขอบกรอบ = ปรับขนาดกรอบ (core/boxsize.py) ทั้งระหว่างพิมพ์ (InlineTextEditor) และตอนยังไม่ได้พิมพ์ (BoxDrag)
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import accumulate
 
 import pymupdf
@@ -17,8 +18,9 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap, QTextCharFor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QLabel, QPushButton,
                                QSizePolicy, QTextEdit)
 
-from . import reflow
+from . import boxsize, reflow
 from .chrome import NumBox, StyleRow, build_inspector
+from .i18n import tr
 from .keys import real_key
 from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, clean_text, draw_underlines
 from .thaitext import tokenize
@@ -29,7 +31,6 @@ _P_BOLD, _P_ITALIC, _P_UNDER = 0x100000 + 11, 0x100000 + 12, 0x100000 + 13
 
 def _label(names: str) -> str:
     """ชื่อฟอนต์หลายตัวต่อกัน: แปลทีละตัว."""
-    from .i18n import tr
     return " / ".join(tr(n) for n in names.split(" / "))
 
 
@@ -44,6 +45,9 @@ class _Line:
     base: float
     soft: bool           # แถวถัดไปต่อจากแถวนี้โดยไม่ได้กด Enter
     gap: bool            # มีช่องว่างท้ายแถว
+
+
+SIDE_CURSOR = {"l": Qt.SizeHorCursor, "r": Qt.SizeHorCursor, "t": Qt.SizeVerCursor, "b": Qt.SizeVerCursor}
 
 
 class _Edit(QTextEdit):
@@ -61,6 +65,7 @@ class _Edit(QTextEdit):
         self.words = str                              # ข้อความในกล่อง (ตั้งโดย InlineTextEditor)
         self._wide: list | None = None                # มีอักษรนอก BMP (อีโมจิ): Qt นับ 2 ตำแหน่ง
         self._on, self._tail, self._want, self._drag, self._twice = True, -1, None, None, -10**9
+        self.live = None                              # InlineTextEditor: ลูกศรปรับขนาดกรอบที่ทับขอบของกล่องนี้
         self.setAcceptRichText(False)
         self.setAcceptDrops(False)
         self.setFrameShape(QFrame.NoFrame)
@@ -69,6 +74,7 @@ class _Edit(QTextEdit):
         self.setLineWrapMode(QTextEdit.NoWrap)
         self.setStyleSheet("QTextEdit{background:transparent; border:none; padding:0; margin:0;}")
         self.viewport().setAutoFillBackground(False)
+        self.viewport().setMouseTracking(True)
         self._blink = QTimer(self)
         self._blink.timeout.connect(self._flash)
         self.cursorPositionChanged.connect(self._moved)
@@ -215,9 +221,14 @@ class _Edit(QTextEdit):
         o = self._origin()
         return self.hit(e.position().x() + o.x(), e.position().y() + o.y())
 
+    def _on_page(self, e) -> QPointF:
+        return e.position() + self._origin()
+
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton or not self.rows:
             return super().mousePressEvent(e)
+        if self.live and self.live.grab(self._on_page(e)):
+            return e.accept()
         self._want = None
         pos, tail = self._at(e)
         if e.timestamp() - self._twice < QApplication.doubleClickInterval():      # คลิกครั้งที่สาม = ทั้งย่อหน้า
@@ -231,12 +242,18 @@ class _Edit(QTextEdit):
     def mouseDoubleClickEvent(self, e):
         if e.button() != Qt.LeftButton or not self.rows:
             return super().mouseDoubleClickEvent(e)
+        if self.live and self.live.side_at(self._on_page(e)):
+            return e.accept()
         self._twice = e.timestamp()
         self._drag = self._word(self._at(e)[0]); self._grab(*self._drag)
         e.accept()
 
     def mouseMoveEvent(self, e):
+        if self.live and self.live.held:
+            self.live.pull(self._on_page(e)); return e.accept()
         if self._drag is None or not e.buttons() & Qt.LeftButton:
+            k = self.live.side_at(self._on_page(e)) if self.live and not e.buttons() else None
+            self.viewport().setCursor(SIDE_CURSOR.get(k, Qt.IBeamCursor))
             return super().mouseMoveEvent(e)
         pos, tail = self._at(e)
         if self._drag:                    # เริ่มจากดับเบิลคลิก: คลุมเพิ่มทีละคำ
@@ -248,6 +265,11 @@ class _Edit(QTextEdit):
         e.accept()
 
     def mouseReleaseEvent(self, e):
+        if self.live and self.live.held and e.button() == Qt.LeftButton:
+            if not self.live.drop():                  # กดแล้วปล่อยเฉยๆ ที่ขอบ = คลิกวางเคอร์เซอร์ตามปกติ
+                pos, tail = self._at(e)
+                self._go(pos, False, tail)
+            return e.accept()
         if e.button() != Qt.LeftButton or self._drag is None:
             return super().mouseReleaseEvent(e)
         self._drag = None
@@ -256,6 +278,10 @@ class _Edit(QTextEdit):
     # ---- แป้นพิมพ์
     def keyPressEvent(self, e):
         k, mods = real_key(e), e.modifiers() & ~Qt.KeypadModifier
+        if self.live and self.live.held:              # กำลังลากขนาดกรอบ: Esc = กลับขนาดก่อนลาก (ที่พิมพ์ไว้ยังอยู่), แป้นอื่นรอปล่อยเมาส์
+            if k == Qt.Key_Escape:
+                self.live.let_go()
+            return
         if mods & Qt.ControlModifier and k in (Qt.Key_Greater, Qt.Key_Less, Qt.Key_BracketRight, Qt.Key_BracketLeft):
             self.size_step.emit(1.0 if k in (Qt.Key_Greater, Qt.Key_BracketRight) else -1.0); return   # Ctrl+] / Ctrl+[ = ขยาย/ย่อ
         if k in (Qt.Key_Return, Qt.Key_Enter) and mods & Qt.ControlModifier:
@@ -287,10 +313,8 @@ class _Edit(QTextEdit):
         return m
 
 
-class InlineTextEditor(QObject):
-    committed = Signal(str, object)   # ข้อความใหม่, BlockOptions
-    cancelled = Signal()
-    finished = Signal()               # ปิดกล่องแล้ว (ทั้งตกลง/ยกเลิก) — ให้หน้าต่างหลักซ่อนแถบ
+class LiveText(QObject):
+    """ย่อหน้าที่กำลังเปลี่ยน วาดสดบนหน้าด้วยแผนและตัววาดเดียวกับผลจริง + ลูกศรปรับขนาดกรอบ."""
 
     def __init__(self, page_widget, editor: BlockEditor, para: Paragraph, zoom: float):
         super().__init__(page_widget)
@@ -299,20 +323,274 @@ class InlineTextEditor(QObject):
         in_cell = any(l.cell for l in para.lines)   # ช่องตาราง: ย่อให้พอดีช่อง (ดันลงจะทำให้เส้นตารางขาด)
         self.opts = BlockOptions(push=not in_cell, fit=in_cell)
         self.result: BlockResult | None = None
-        self._busy = True
         self.closed = False
         self.size = para.first.size
         self.uk = 1.0                     # ขนาดที่ผู้ใช้เลือก (เท่าของขนาดเดิม)
-        self.plan: reflow.Plan | None = None
+        self.ink = QColor.fromRgbF(*para.first.color[:3])
+        self.sf, self.plan = None, None
         self.push: tuple | None = None    # เนื้อหาด้านล่างที่ดันลงแล้วในภาพหน้าที่แสดงอยู่
         self.shown: list = []             # แถวที่อยู่ในภาพหน้าที่แสดงอยู่: [(ตัวตน, บน, ล่าง)] (pt)
         self.layers: list = []            # สิ่งที่วาดทับภาพหน้า: พื้นหลังของแถวที่เปลี่ยน แล้วตามด้วยแถวใหม่
         self._pics: dict = {}
         self._blank: tuple | None = None
+        self.extent = pymupdf.Rect(para.bbox)      # ที่ที่ข้อความใช้อยู่ตอนนี้ (pt)
+        self.held: tuple | None = None    # กำลังลากลูกศร: (ด้าน, จุดที่กด, กรอบตอนกด, opts ตอนกด, ขอบล่างที่ตั้งไว้ก่อนหน้า, ลากแล้วหรือยัง)
+        self.stuck = ""                   # ลากต่อไม่ได้เพราะอะไร
+        self.timer = QTimer(self); self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._preview)
 
+    # ---- คลาสลูกกำหนด
+    def text(self) -> str:
+        return self.original
+
+    def _marks(self) -> list:
+        """(หนา|None, เอียง|None, เส้นใต้) ของทุกตัวอักษร."""
+        return [(None, None, u) for u in self.ed.base_under]
+
+    def _placed(self, rows: list, text: str):
+        """แถวใหม่ (px) พร้อมแล้ว."""
+
+    def _set_status(self, text: str):
+        pass
+
+    def _told(self, res: BlockResult):
+        """พรีวิวเสร็จ."""
+
+    # ---------------------------------------------------------------- ลากขนาดกรอบ
+    def frame(self) -> pymupdf.Rect:
+        """กรอบที่เห็นตอนนี้ (pt)."""
+        b = self.opts.box or self.para.box
+        return pymupdf.Rect(b[0], b[1], b[2], max(b[3], self.extent.y1)) if b else self.para.frame | self.extent
+
+    def side_at(self, pos: QPointF) -> str | None:
+        """จุดบนหน้า (px) อยู่ที่ลูกศรด้านไหน."""
+        return None if self.closed else boxsize.side_at(self.pw.live_frame(self), pos.x(), pos.y(), True)
+
+    def grab(self, pos: QPointF, side: str | None = None) -> bool:
+        side = side or self.side_at(pos)
+        if side is None:
+            return False
+        b = self.opts.box or self.para.box
+        self.held, self.stuck = (side, QPointF(pos), self.frame(), self.opts, b[3] if b else 0.0, False), ""
+        self.pw.update()
+        return True
+
+    def pull(self, pos: QPointF):
+        side, at, f, opts, tall, moved = self.held
+        d = pos - at
+        if not moved and max(abs(d.x()), abs(d.y())) < 3:
+            return
+        self.held = side, at, f, opts, tall, True
+        if not (self.opts.box or self.para.box):          # กว้างสุดของคำรู้หลังคิดแผนที่มีกรอบครั้งแรก
+            self.opts = replace(opts, box=(f.x0, f.y0, f.x1, tall)); self._layout()
+        need = self.plan.least, self.extent.y1 - self.extent.y0
+        box, self.stuck = boxsize.pull(f, side, d.x() / self.zoom, d.y() / self.zoom, tall, need, self.ed.doc[self.para.page_no].rect)
+        if box != self.opts.box:
+            self.opts = replace(self.opts, box=box)
+            self._layout()
+            self.timer.start(150)
+        self.pw.update()
+
+    def drop(self) -> bool:
+        """ปล่อยเมาส์. False = แค่คลิก ไม่ได้ลาก."""
+        moved, self.held, self.stuck = self.held[5], None, ""
+        if moved:
+            self.timer.start(10)
+        self.pw.update()
+        return moved
+
+    def let_go(self):
+        """Esc ระหว่างลาก: กลับขนาดก่อนลาก."""
+        self.opts, self.held, self.stuck = self.held[3], None, ""
+        self._layout(); self.timer.start(10)
+
+    def label(self) -> str:
+        """ป้ายระหว่างลาก: ขนาด + ผลที่จะเกิด (ข้อความ ไม่ใช้สีอย่างเดียว)."""
+        f, r, mm = self.frame(), self.result if not self.timer.isActive() else None, 25.4 / 72
+        more = self.stuck or ("" if r is None else "[เตือน: ล้นขอบกระดาษ]" if r.off_page else "[เตือน: ทับเนื้อหาด้านล่าง]" if r.overlap
+                              else "[เตือน: ทับข้อความด้านข้าง]" if r.beside else f"[ดันเนื้อหาด้านล่างลง {r.pushed * mm:.0f} มม.]" if r.pushed > 0
+                              else f"[ดึงเนื้อหาด้านล่างกลับขึ้น {-r.pushed * mm:.0f} มม.]" if r.pushed
+                              else f"[ย่อตัวอักษรเหลือ {r.scale:.0%}]" if r.scale < 0.999 else "")
+        size = tr(f"กว้าง {f.width * mm:.0f} × สูง {f.height * mm:.0f} มม. • {len(self.plan.rows)} บรรทัด")
+        return (tr(more) + " " if more else "") + size + " • " + tr("ปล่อย = ตกลง • Esc = ยกเลิก")
+
+    def end(self):
+        self.closed = True
+        self.timer.stop()
+
+    # ---------------------------------------------------------------- วาดบนหน้า
+    def _layout(self):
+        """ข้อความเปลี่ยน: แบ่งแถวใหม่ (แผนเดียวกับที่บันทึก) แล้ววางเคอร์เซอร์/กรอบตาม."""
+        text, z = self.text(), self.zoom
+        self.ed.set_marks(text, self._marks())
+        try:
+            self.sf, self.plan = self.ed.layout(text, self.opts)
+        except Exception as e:            # คำนวณพลาด: ข้อความที่พิมพ์ต้องยังเห็นและตกลงได้
+            self.sf, self.plan = None, reflow.rough(self.para, text, self.uk)
+            self._set_status(f"[ผิดพลาด] จัดบรรทัดไม่ได้: {e}")
+        rows, pl = [], self.plan
+        for n, r in enumerate(pl.rows):
+            ln = self.para.lines[r.line if r.line >= 0 else max(r.like, 0)]
+            k = 1.0 if r.line >= 0 else pl.k
+            soft = n + 1 < len(pl.rows) and text[r.nxt - 1:r.nxt] != "\n"
+            end = r.nxt - (0 if soft or n + 1 == len(pl.rows) else 1)
+            rows.append(_Line(r.a, end, [x * z for x in pl.carets(r)], (r.y - (ln.origin.y - ln.bbox.y0) * k) * z,
+                              (r.y + (ln.bbox.y1 - ln.origin.y) * k) * z, r.y * z, soft, r.nxt > r.z))
+        self.extent = pymupdf.Rect(min(r.xs[0] for r in rows), min(r.top for r in rows), max(max(r.xs) for r in rows), max(r.bottom for r in rows)) / z
+        self._placed(rows, text)
+        self._redraw()
+
+    @staticmethod
+    def _name(r, text: str, sf, k: float) -> tuple:
+        """ตัวตนของแถว: ชื่อเดียวกัน = หน้าตาและตำแหน่งเดียวกันทุกจุด."""
+        if r.line >= 0:
+            return "old", r.line, round(r.dx, 2), round(r.dy, 2)
+        st = tuple(sf.styles[r.a:r.z]) if sf else ()
+        fonts = tuple((key, hash(sf.fonts[key][0]), sf.fonts[key][5:]) for key in dict.fromkeys(st) if key in sf.fonts) if sf else ()
+        return ("new", round(r.x, 2), round(r.y, 2), round(r.s * k, 4), text[r.a:r.z], st, fonts,
+                tuple(sf.under[r.a:r.z]) if sf else (), tuple((a - r.a, z - r.a, round(x - r.x, 2)) for a, z, x in r.parts))
+
+    def _bands(self, rows: list, k: float) -> list:
+        """[(แถว, บน, ล่าง)] (pt) แถบของแต่ละแถว: แบ่งระหว่างหางตัวอักษรแถวบนกับวรรณยุกต์แถวล่าง."""
+        em, out = self.size * k, []
+        cut = [a.y + min(max(b.y - a.y - em * 0.95, em * 0.22), em * 0.45) for a, b in zip(rows, rows[1:])]
+        for n, r in enumerate(rows):
+            out.append((r, cut[n - 1] if n else r.y - em * 1.4, cut[n] if n < len(cut) else r.y + em * 0.55))
+        return out
+
+    def _dpr(self) -> float:
+        pm = self.pw.pixmap()
+        return pm.devicePixelRatio() if pm is not None and not pm.isNull() else max(1.0, float(self.pw.devicePixelRatioF()))
+
+    def _shot(self, page, r, dx: float = 0.0, dy: float = 0.0, alpha: bool = True) -> tuple:
+        """ภาพส่วน r (pt บนจอ) ของหน้า ตรงพิกเซลกับภาพหน้าที่แสดง -> (ภาพ, จุดวาง). dx, dy = เลื่อนไป."""
+        dpr = self._dpr()
+        k = self.zoom * dpr
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(1, 0, 0, 1, dx, dy) * pymupdf.Matrix(k, k), clip=pymupdf.Rect(r) + (-dx, -dy, -dx, -dy),
+                              alpha=alpha, annots=not alpha)
+        img = QImage(pix.samples, pix.width, pix.height, pix.stride,
+                     QImage.Format_RGBA8888_Premultiplied if alpha else QImage.Format_RGB888).copy()
+        out = QPixmap.fromImage(img); out.setDevicePixelRatio(dpr)
+        return out, QPointF(pix.x / dpr, pix.y / dpr)
+
+    def _pictures(self, fresh: list):
+        """วาดแถวที่ยังไม่มีภาพ."""
+        page, text, pl, em = self.ed.doc[self.para.page_no], self.text(), self.plan, self.size * self.plan.k
+        old: dict = {}
+        for name, r in fresh:
+            if r.line >= 0:
+                old.setdefault((r.dx, r.dy), []).append(r.line)
+        if old:                           # บรรทัดเดิมที่เลื่อนไป: ยกมาทั้งบรรทัด หน้าตาเดิม
+            ink, names = self.ed.lifted(tuple(sorted(i for v in old.values() for i in v))), {id(r): name for name, r in fresh}
+            for r, top, bottom in self._bands(pl.rows, pl.k):
+                if r.line >= 0 and id(r) in names:
+                    self._pics[names[id(r)]] = self._shot(ink, (0, top, page.rect.width, bottom), r.dx, r.dy)
+        for name, r in fresh:             # ทีละแถว: แถวติดกันที่วรรณยุกต์เกยกันไม่ถูกวาดซ้ำ
+            if r.line < 0 and self.sf:
+                tmp, _fonts = reflow.compose(page, text, self.sf, [r], self.size, pl.k, self.para.first.color)
+                if tmp is not None:
+                    draw_underlines(tmp[0], tmp, text, self.sf, [r], em)
+                    self._pics[name] = self._shot(tmp[0], (r.x - em, r.y - em * 1.6, r.x + r.width + em, r.y + em * 0.8))
+
+    def _redraw(self):
+        """หาว่าต้องวาดอะไรทับภาพหน้าที่แสดงอยู่ (แถวที่ยังเหมือนเดิม = ไม่แตะ)."""
+        text = self.text()
+        now = [(self._name(r, text, self.sf, self.plan.k), r) for r in self.plan.rows if r.z > r.a]
+        had, want = {n for n, *_ in self.shown}, {n for n, _r in now}
+        gone = [(top, bottom) for n, top, bottom in self.shown if n not in want]
+        fresh = [(n, r) for n, r in now if n not in had]
+        self.layers = []
+        try:
+            if gone:
+                self._cover(gone)
+            self._pics = {n: p for n, p in self._pics.items() if n in want or n in had}
+            need = [(n, r) for n, r in fresh if n not in self._pics]
+            if need:
+                self._pictures(need)
+        except Exception as e:
+            self._set_status(f"[ผิดพลาด] วาดข้อความไม่ได้: {e}")
+        for n, r in fresh:
+            pic = self._pics.get(n)
+            self.layers.append((None, *pic) if pic else (None, text[r.a:r.z], QPointF(r.x * self.zoom, r.y * self.zoom)))
+        self.pw.update()
+
+    def _cover(self, gone: list):
+        """พื้นหลังจริงของแถวที่เปลี่ยน (หน้าที่ไม่มีย่อหน้านี้: สีพื้น/เส้น/รูปใต้ตัวอักษรยังอยู่)."""
+        page, em = self.ed.blank_page(self.push), self.size
+        top, bottom = min(t for t, _b in gone), max(b for _t, b in gone)
+        key = self.push, self._dpr()
+        if self._blank is None or self._blank[0] != key or self._blank[1] > top or self._blank[2] < bottom:
+            top, bottom = min([top, *(t for _n, t, _b in self.shown)]) - em, max([bottom, *(b for _n, _t, b in self.shown)]) + em
+            self._blank = key, top, bottom, *self._shot(page, (0, top, page.rect.width, bottom), alpha=False)
+        _k, _t, _b, pic, at = self._blank
+        for t, b in gone:
+            self.layers.append((QRectF(0, t * self.zoom, page.rect.width * self.zoom, (b - t) * self.zoom), pic, at))
+
+    def paint(self, p: QPainter):
+        """เรียกจาก paintEvent ของหน้า ต่อจากภาพหน้า."""
+        for clip, what, at in self.layers:
+            p.save()
+            if clip is not None:
+                p.setClipRect(clip)
+            if isinstance(what, str):     # วาดด้วยตัวเดียวกับผลจริงไม่ได้: ใช้ฟอนต์ของโปรแกรมแทน ข้อความต้องไม่หาย
+                f = QFont("Sarabun"); f.setPixelSize(max(1, round(self.size * self.plan.k * self.zoom)))
+                p.setFont(f); p.setPen(self.ink); p.drawText(at, what)
+            else:
+                p.drawPixmap(at, what)
+            p.restore()
+
+    def shifted(self, r):
+        """กรอบ (pt) ของเนื้อหาด้านล่าง ตามภาพหน้าที่ดันลงแล้ว."""
+        return r + (0, self.push[2], 0, self.push[2]) if self.push and self.push[0] <= (r.y0 + r.y1) / 2 <= self.push[1] else r
+
+    def _first_rows(self):
+        """ภาพหน้าที่แสดงอยู่มีข้อความเดิมครบทุกบรรทัด."""
+        rows = [reflow.Row(0, 1, 1, ln.origin.x, ln.origin.y, line=i) for i, ln in enumerate(self.para.lines)]
+        self.push = None
+        self.shown = [(("old", r.line, 0.0, 0.0), top, bottom) for r, top, bottom in self._bands(rows, 1.0)]
+
+    def page_drawn(self):
+        """ภาพหน้าถูกวาดใหม่จากไฟล์ (ยังไม่มีสิ่งที่กำลังพิมพ์)."""
+        self._pics.clear()                # สเกลจออาจเปลี่ยน
+        self._first_rows()
+        self._redraw()
+        if self.result is not None:
+            self.timer.start(300)
+
+    def _preview(self):
+        if self.closed:
+            return
+        try:
+            self.ed.set_marks(self.text(), self._marks())
+            dpr = max(1.0, float(self.pw.devicePixelRatioF()))   # สเกลจอ Windows: พรีวิวคมเท่าหน้าปกติ
+            pix, res = self.ed.preview(self.text(), self.opts, self.zoom * dpr)
+        except Exception as e:  # พรีวิวพลาดไม่ควรทำให้แก้ไม่ได้
+            self._set_status(f"[ผิดพลาด] พรีวิวไม่ได้: {e}")
+            return
+        self.result = res
+        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+        pm = QPixmap.fromImage(img); pm.setDevicePixelRatio(dpr)
+        self.pw.setPixmap(pm)
+        self.pw.rendered_zoom = self.zoom  # กันตัวแสดงผลวาดทับพรีวิว
+        self.push, self.shown = res.push, []
+        if res.plan:
+            text = clean_text(self.text()); sf = self.ed.fonts_for(text)
+            self.shown = [(self._name(r, text, sf, res.plan.k), top, bottom) for r, top, bottom in self._bands(res.plan.rows, res.plan.k) if r.z > r.a]
+        self._redraw()
+        self._told(res)
+
+
+class InlineTextEditor(LiveText):
+    committed = Signal(str, object)   # ข้อความใหม่, BlockOptions
+    cancelled = Signal()
+    finished = Signal()               # ปิดกล่องแล้ว (ทั้งตกลง/ยกเลิก) — ให้หน้าต่างหลักซ่อนแถบ
+
+    def __init__(self, page_widget, editor: BlockEditor, para: Paragraph, zoom: float):
+        super().__init__(page_widget, editor, para, zoom)
+        self._busy = True
         self.edit = _Edit(page_widget)
         self.edit.words = self.text
-        self.edit.ink = QColor.fromRgbF(*para.first.color[:3])
+        self.edit.live, self.edit.ink = self, self.ink
         self.edit.setPlainText(self.original)
         if any(editor.base_under):                # เส้นใต้เดิมในไฟล์
             self._set_prop(_P_UNDER, None, 0, len(self.original), values=editor.base_under)
@@ -369,14 +647,12 @@ class InlineTextEditor(QObject):
         self.font_label.setMaximumWidth(320)
         self.font_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.font_label.setMinimumWidth(0)
-        hint = QLabel("หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร")
+        hint = QLabel("หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากลูกศรกึ่งกลางขอบกรอบ = ปรับขนาดกรอบ • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร")
         scan = any(getattr(ln, "ocr", False) for ln in para.lines)
         build_inspector(self.bar, "ข้อความ", f"{'ข้อความจากภาพสแกน' if scan else 'ย่อหน้า'} หน้า {para.page_no + 1}",
                         self.font_box, self.font_label, self.size_box, self.style_row, self.ck_push, self.ck_fit, self.status, hint,
                         b_del, b_no, b_ok)
 
-        self.timer = QTimer(self); self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self._preview)
         self.edit.show(); self.edit.raise_()
         self.edit.setFocus()
         cur = self.edit.textCursor(); cur.movePosition(QTextCursor.End); self.edit.setTextCursor(cur)
@@ -453,146 +729,10 @@ class InlineTextEditor(QObject):
         self.edit.setFocus()
         self.timer.start(10)
 
-    # ---------------------------------------------------------------- วาดบนหน้า
-    def _layout(self):
-        """ข้อความเปลี่ยน: แบ่งแถวใหม่ (แผนเดียวกับที่บันทึก) แล้ววางเคอร์เซอร์/กรอบตาม."""
-        text, z = self.text(), self.zoom
-        self.ed.set_marks(text, self._marks())
-        try:
-            self.sf, self.plan = self.ed.layout(text, self.opts)
-        except Exception as e:            # คำนวณพลาด: ข้อความที่พิมพ์ต้องยังเห็นและตกลงได้
-            self.sf, self.plan = None, reflow.rough(self.para, text, self.uk)
-            self._set_status(f"[ผิดพลาด] จัดบรรทัดไม่ได้: {e}")
-        rows, pl = [], self.plan
-        for n, r in enumerate(pl.rows):
-            ln = self.para.lines[r.line if r.line >= 0 else max(r.like, 0)]
-            k = 1.0 if r.line >= 0 else pl.k
-            soft = n + 1 < len(pl.rows) and text[r.nxt - 1:r.nxt] != "\n"
-            end = r.nxt - (0 if soft or n + 1 == len(pl.rows) else 1)
-            rows.append(_Line(r.a, end, [x * z for x in pl.carets(r)], (r.y - (ln.origin.y - ln.bbox.y0) * k) * z,
-                              (r.y + (ln.bbox.y1 - ln.origin.y) * k) * z, r.y * z, soft, r.nxt > r.z))
-        x0, x1 = min(r.xs[0] for r in rows), max(max(r.xs) for r in rows)
-        top, bottom = min(r.top for r in rows), max(r.bottom for r in rows)
-        self.edit.setGeometry(QRectF(x0 - 2, top - 1, x1 - x0 + 6, bottom - top + 2).toAlignedRect())
+    def _placed(self, rows: list, text: str):
+        z = self.zoom; r = self.extent * z
+        self.edit.setGeometry(QRectF(r.x0 - 2, r.y0 - 1, r.width + 6, r.height + 2).toAlignedRect())
         self.edit.set_rows(rows, text)
-        self._redraw()
-
-    @staticmethod
-    def _name(r, text: str, sf, k: float) -> tuple:
-        """ตัวตนของแถว: ชื่อเดียวกัน = หน้าตาและตำแหน่งเดียวกันทุกจุด."""
-        if r.line >= 0:
-            return "old", r.line, round(r.dy, 2)
-        st = tuple(sf.styles[r.a:r.z]) if sf else ()
-        fonts = tuple((key, hash(sf.fonts[key][0]), sf.fonts[key][5:]) for key in dict.fromkeys(st) if key in sf.fonts) if sf else ()
-        return ("new", round(r.x, 2), round(r.y, 2), round(r.s * k, 4), text[r.a:r.z], st, fonts,
-                tuple(sf.under[r.a:r.z]) if sf else (), tuple((a - r.a, z - r.a, round(x - r.x, 2)) for a, z, x in r.parts))
-
-    def _bands(self, rows: list, k: float) -> list:
-        """[(แถว, บน, ล่าง)] (pt) แถบของแต่ละแถว: แบ่งระหว่างหางตัวอักษรแถวบนกับวรรณยุกต์แถวล่าง."""
-        em, out = self.size * k, []
-        cut = [a.y + min(max(b.y - a.y - em * 0.95, em * 0.22), em * 0.45) for a, b in zip(rows, rows[1:])]
-        for n, r in enumerate(rows):
-            out.append((r, cut[n - 1] if n else r.y - em * 1.4, cut[n] if n < len(cut) else r.y + em * 0.55))
-        return out
-
-    def _dpr(self) -> float:
-        pm = self.pw.pixmap()
-        return pm.devicePixelRatio() if pm is not None and not pm.isNull() else max(1.0, float(self.pw.devicePixelRatioF()))
-
-    def _shot(self, page, r, dy: float = 0.0, alpha: bool = True) -> tuple:
-        """ภาพส่วน r (pt บนจอ) ของหน้า ตรงพิกเซลกับภาพหน้าที่แสดง -> (ภาพ, จุดวาง). dy = เลื่อนลง."""
-        dpr = self._dpr()
-        k = self.zoom * dpr
-        pix = page.get_pixmap(matrix=pymupdf.Matrix(1, 0, 0, 1, 0, dy) * pymupdf.Matrix(k, k), clip=pymupdf.Rect(r) + (0, -dy, 0, -dy),
-                              alpha=alpha, annots=not alpha)
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride,
-                     QImage.Format_RGBA8888_Premultiplied if alpha else QImage.Format_RGB888).copy()
-        out = QPixmap.fromImage(img); out.setDevicePixelRatio(dpr)
-        return out, QPointF(pix.x / dpr, pix.y / dpr)
-
-    def _pictures(self, fresh: list):
-        """วาดแถวที่ยังไม่มีภาพ."""
-        page, text, pl, em = self.ed.doc[self.para.page_no], self.text(), self.plan, self.size * self.plan.k
-        old: dict = {}
-        for name, r in fresh:
-            if r.line >= 0:
-                old.setdefault(r.dy, []).append(r.line)
-        if old:                           # บรรทัดเดิมที่เลื่อนลง: ยกมาทั้งบรรทัด หน้าตาเดิม
-            ink, names = self.ed.lifted(tuple(sorted(i for v in old.values() for i in v))), {id(r): name for name, r in fresh}
-            for r, top, bottom in self._bands(pl.rows, pl.k):
-                if r.line >= 0 and id(r) in names:
-                    self._pics[names[id(r)]] = self._shot(ink, (0, top, page.rect.width, bottom), r.dy)
-        for name, r in fresh:             # ทีละแถว: แถวติดกันที่วรรณยุกต์เกยกันไม่ถูกวาดซ้ำ
-            if r.line < 0 and self.sf:
-                tmp, _fonts = reflow.compose(page, text, self.sf, [r], self.size, pl.k, self.para.first.color)
-                if tmp is not None:
-                    draw_underlines(tmp[0], tmp, text, self.sf, [r], em)
-                    self._pics[name] = self._shot(tmp[0], (r.x - em, r.y - em * 1.6, r.x + r.width + em, r.y + em * 0.8))
-
-    def _redraw(self):
-        """หาว่าต้องวาดอะไรทับภาพหน้าที่แสดงอยู่ (แถวที่ยังเหมือนเดิม = ไม่แตะ)."""
-        text = self.text()
-        now = [(self._name(r, text, self.sf, self.plan.k), r) for r in self.plan.rows if r.z > r.a]
-        had, want = {n for n, *_ in self.shown}, {n for n, _r in now}
-        gone = [(top, bottom) for n, top, bottom in self.shown if n not in want]
-        fresh = [(n, r) for n, r in now if n not in had]
-        self.layers = []
-        try:
-            if gone:
-                self._cover(gone)
-            self._pics = {n: p for n, p in self._pics.items() if n in want or n in had}
-            need = [(n, r) for n, r in fresh if n not in self._pics]
-            if need:
-                self._pictures(need)
-        except Exception as e:
-            self._set_status(f"[ผิดพลาด] วาดข้อความไม่ได้: {e}")
-        for n, r in fresh:
-            pic = self._pics.get(n)
-            self.layers.append((None, *pic) if pic else (None, text[r.a:r.z], QPointF(r.x * self.zoom, r.y * self.zoom)))
-        self.pw.update()
-
-    def _cover(self, gone: list):
-        """พื้นหลังจริงของแถวที่เปลี่ยน (หน้าที่ไม่มีย่อหน้านี้: สีพื้น/เส้น/รูปใต้ตัวอักษรยังอยู่)."""
-        page, em = self.ed.blank_page(self.push), self.size
-        top, bottom = min(t for t, _b in gone), max(b for _t, b in gone)
-        key = self.push, self._dpr()
-        if self._blank is None or self._blank[0] != key or self._blank[1] > top or self._blank[2] < bottom:
-            top, bottom = min([top, *(t for _n, t, _b in self.shown)]) - em, max([bottom, *(b for _n, _t, b in self.shown)]) + em
-            self._blank = key, top, bottom, *self._shot(page, (0, top, page.rect.width, bottom), alpha=False)
-        _k, _t, _b, pic, at = self._blank
-        for t, b in gone:
-            self.layers.append((QRectF(0, t * self.zoom, page.rect.width * self.zoom, (b - t) * self.zoom), pic, at))
-
-    def paint(self, p: QPainter):
-        """เรียกจาก paintEvent ของหน้า ต่อจากภาพหน้า."""
-        for clip, what, at in self.layers:
-            p.save()
-            if clip is not None:
-                p.setClipRect(clip)
-            if isinstance(what, str):     # วาดด้วยตัวเดียวกับผลจริงไม่ได้: ใช้ฟอนต์ของโปรแกรมแทน ข้อความต้องไม่หาย
-                f = QFont("Sarabun"); f.setPixelSize(max(1, round(self.size * self.plan.k * self.zoom)))
-                p.setFont(f); p.setPen(self.edit.ink); p.drawText(at, what)
-            else:
-                p.drawPixmap(at, what)
-            p.restore()
-
-    def shifted(self, r):
-        """กรอบ (pt) ของเนื้อหาด้านล่าง ตามภาพหน้าที่ดันลงแล้ว."""
-        return r + (0, self.push[2], 0, self.push[2]) if self.push and self.push[0] <= (r.y0 + r.y1) / 2 <= self.push[1] else r
-
-    def _first_rows(self):
-        """ภาพหน้าที่แสดงอยู่มีข้อความเดิมครบทุกบรรทัด."""
-        rows = [reflow.Row(0, 1, 1, ln.origin.x, ln.origin.y, line=i) for i, ln in enumerate(self.para.lines)]
-        self.push = None
-        self.shown = [(("old", r.line, 0.0), top, bottom) for r, top, bottom in self._bands(rows, 1.0)]
-
-    def page_drawn(self):
-        """ภาพหน้าถูกวาดใหม่จากไฟล์ (ยังไม่มีสิ่งที่กำลังพิมพ์)."""
-        self._pics.clear()                # สเกลจออาจเปลี่ยน
-        self._first_rows()
-        self._redraw()
-        if self.result is not None:
-            self.timer.start(300)
 
     def _set_status(self, text: str):
         if hasattr(self, "status"):
@@ -613,7 +753,7 @@ class InlineTextEditor(QObject):
             self.ck_push.setChecked(False)
         elif self.sender() is self.ck_push and self.ck_push.isChecked():
             self.ck_fit.setChecked(False)
-        self.opts = BlockOptions(push=self.ck_push.isChecked(), fit=self.ck_fit.isChecked(), size_k=self.uk)
+        self.opts = replace(self.opts, push=self.ck_push.isChecked(), fit=self.ck_fit.isChecked(), size_k=self.uk)
         self._layout()
         self.timer.start(10)
 
@@ -621,7 +761,7 @@ class InlineTextEditor(QObject):
         self.uk = v / self.size if self.size else 1.0
         if abs(v - round(self.size, 1)) < 0.05:   # กลับมาขนาดเดิม = ขนาดเดิมเป๊ะ
             self.uk = 1.0
-        self.opts = BlockOptions(push=self.opts.push, fit=self.opts.fit, size_k=self.uk)
+        self.opts = replace(self.opts, size_k=self.uk)
         self._layout()
         self.timer.start(10)
 
@@ -634,33 +774,16 @@ class InlineTextEditor(QObject):
         t = self.edit.toPlainText()          # Qt คืนช่องว่าง NBSP เป็นช่องว่างธรรมดา (ฟอนต์ Windows ใช้ NBSP) -> ไม่ได้แก้ = คืนของเดิม
         return self.original if t == self.original.replace("\u00a0", " ") else t
 
-    def _preview(self):
-        if self.closed:
-            return
-        try:
-            self.ed.set_marks(self.text(), self._marks())
-            dpr = max(1.0, float(self.pw.devicePixelRatioF()))   # สเกลจอ Windows: พรีวิวคมเท่าหน้าปกติ
-            pix, res = self.ed.preview(self.text(), self.opts, self.zoom * dpr)
-        except Exception as e:  # พรีวิวพลาดไม่ควรทำให้แก้ไม่ได้
-            self._set_status(f"[ผิดพลาด] พรีวิวไม่ได้: {e}")
-            return
-        self.result = res
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-        pm = QPixmap.fromImage(img); pm.setDevicePixelRatio(dpr)
-        self.pw.setPixmap(pm)
-        self.pw.rendered_zoom = self.zoom  # กันตัวแสดงผลวาดทับพรีวิว
-        self.push, self.shown = res.push, []
-        if res.plan:
-            text = clean_text(self.text()); sf = self.ed.fonts_for(text)
-            self.shown = [(self._name(r, text, sf, res.plan.k), top, bottom) for r, top, bottom in self._bands(res.plan.rows, res.plan.k) if r.z > r.a]
-        self._redraw()
+    def _told(self, res: BlockResult):
         if not res.ok:
             self._set_status(f"[ผิดพลาด] {res.message}")
         elif res.off_page:
             self._set_status(f"[เตือน: ล้นขอบกระดาษ {res.off_page * 25.4 / 72:.0f} มม.] ตัดข้อความหรือติ๊ก 'ย่อให้พอดี'")
         elif res.overlap:
             self._set_status("[เตือน: ทับเนื้อหาด้านล่าง] ติ๊ก 'ดันเนื้อหาด้านล่างลง' หรือ 'ย่อให้พอดี'")
-        elif res.pushed:
+        elif res.beside:
+            self._set_status("[เตือน: ทับข้อความด้านข้าง] ลากขอบขวาหรือซ้ายของกรอบให้แคบลง")
+        elif res.pushed > 0:
             self._set_status(f"[ดันลง {res.pushed:.0f} pt] {res.lines} บรรทัด — เนื้อหาด้านล่างเลื่อนตาม")
         elif res.scale < 0.999:
             self._set_status(f"[ย่อ {res.scale:.0%}] {res.lines} บรรทัด")
@@ -681,7 +804,7 @@ class InlineTextEditor(QObject):
             return
         text = self.text()
         self.ed.set_marks(text, self._marks())
-        same_style = abs(self.uk - 1) < 1e-3 and self.font_box.currentIndex() == 0 and not self.restyled
+        same_style = abs(self.uk - 1) < 1e-3 and self.font_box.currentIndex() == 0 and not self.restyled and not self.opts.box
         self.close()
         if text.strip() == self.original.strip() and same_style:
             self.cancelled.emit()
@@ -695,7 +818,23 @@ class InlineTextEditor(QObject):
         self.cancelled.emit()
 
     def close(self):
-        self.closed = True
-        self.timer.stop()
+        self.end()
         self.edit.hide(); self.edit.deleteLater()
         self.finished.emit()
+
+
+class BoxDrag(LiveText):
+    """ลากลูกศรของกรอบที่ยังไม่ได้เข้าไปพิมพ์: เห็นข้อความตัดบรรทัดใหม่สดๆ ปล่อยเมาส์ = ลงหน้าเลย."""
+
+    def __init__(self, page_widget, editor: BlockEditor, para: Paragraph, zoom: float):
+        super().__init__(page_widget, editor, para, zoom)
+        if para.kept and para.kept.full > 1.001:         # เคยย่อให้พอดีที่แคบ: เริ่มจากขนาดเดิม ที่ยังไม่พอค่อยย่อ
+            self.uk = para.kept.full
+            self.opts = replace(self.opts, size_k=self.uk)
+        self._first_rows()
+        self._layout()
+
+    @property
+    def changed(self) -> bool:
+        b, was = self.opts.box, self.para.box or (*self.para.frame,)
+        return b is not None and (max(abs(p - q) for p, q in zip(b[:3], was)) > 0.3 or b[3] > 0 and abs(b[3] - self.para.frame.y1) > 0.3)

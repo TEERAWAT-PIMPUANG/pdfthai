@@ -38,7 +38,8 @@ from core import chrome
 from core.chrome import AllTools
 from core.find_ui import FindPanel
 from core.keysheet import KeySheet
-from core.inlineedit import InlineTextEditor
+from core import boxsize
+from core.inlineedit import SIDE_CURSOR, BoxDrag, InlineTextEditor, LiveText
 from core import textbox as TB
 from core import formfield as FF
 from core.textbox_ui import FieldCombo, FieldEditor, TextBoxEditor, TextBoxPanel
@@ -93,7 +94,7 @@ MODES = {
                "(Ctrl+ลาก = เลือกพื้นที่ทับข้อความ) • ดับเบิลคลิก = เลือกคำ • คลิกคอมเมนต์/กล่องข้อความ = เลือก/ลากย้าย, Delete = ลบ",
     "area": "เลือกพื้นที่ — ลากกรอบคลุมส่วนที่ต้องการ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก)",
     "select": "เลือกข้อความ — ลากคลุมข้อความ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก, ดับเบิลคลิก = เลือกคำ)",
-    "edittext": "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) ลากขอบกรอบข้อความ = ย้าย | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
+    "edittext": "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) ลากขอบกรอบข้อความ = ย้าย ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
                 "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวา = เมนูเครื่องมือ",
     "highlight": "ไฮไลต์ — ลากคลุมข้อความ",
     "underline": "ขีดเส้นใต้ — ลากคลุมข้อความ",
@@ -315,6 +316,8 @@ class PageWidget(QLabel):
         self.text_anchor: int | None = None          # กำลังลากเลือกข้อความ: ตำแหน่งเริ่ม
         self.ann_drag: dict | None = None            # กำลังลากย้ายคอมเมนต์: {"item", "start", "orig", "cur", "pix"}
         self.ann_resize: dict | None = None          # กำลังย่อ-ขยายกล่องข้อความ: {"item", "key", "start", "orig", "cur"}
+        self.para_size: dict | None = None           # กำลังลากลูกศรปรับขนาดกรอบข้อความ: {"para", "side", "start", "live": BoxDrag | None}
+        self._grip = None                            # เมาส์ชี้ลูกศรด้านไหนของกรอบ (l r t b)
         self.para_drag: dict | None = None           # กำลังลากขอบกรอบข้อความ (โหมดแก้ไข): {"para", "start", "orig", "cur", "pix"}
         self.setAlignment(Qt.AlignCenter)
         self.setFocusPolicy(Qt.ClickFocus)
@@ -335,6 +338,9 @@ class PageWidget(QLabel):
         mode = self.viewer.mode
         if e.button() == Qt.MiddleButton:   # กดล้อเมาส์ค้างแล้วลาก = มือจับเลื่อนหน้า
             self.viewer.pan_start(e.globalPosition(), self); e.accept(); return
+        typing = self._typing()
+        if typing is not None and e.button() == Qt.LeftButton and typing.grab(e.position()):      # ลูกศรของกรอบที่กำลังพิมพ์อยู่: ปรับขนาด ไม่ใช่ตกลง
+            typing.edit.setFocus(); return
         field = self.viewer.inline_active() and getattr(self.viewer.inline, "kind", "") == "field"
         if self.viewer.finish_inline():  # คลิกที่อื่นระหว่างแก้ข้อความ = ตกลง
             if not (field and self.viewer.widget_at(self.index, self.to_pdf(e.position().toPoint())) is not None):
@@ -396,6 +402,14 @@ class PageWidget(QLabel):
             pt = self.to_pdf(pos.toPoint())
             sel = self.viewer.selected_obj(self.index)
             kind = self._obj_hit(sel, pos) if sel else None
+            grip = self.para_grip(pos) if kind in (None, "move") else None
+            if grip is not None:      # ลูกศรกึ่งกลางขอบ: ปรับขนาดกรอบ (คลิกเฉยๆ = เลือกกล่อง เหมือนคลิกขอบ)
+                if self.viewer.selected_para(self.index) is not grip[0]:
+                    self.viewer.select_para(None)
+                self.viewer.select_obj(None)
+                self.para_size = {"para": grip[0], "side": grip[1], "start": pos, "live": None}
+                self.update()
+                return
             pa_edge = self.para_edge(pos) if kind in (None, "move") else None
             if pa_edge is None or self.viewer.selected_para(self.index) is not pa_edge:
                 self.viewer.select_para(None)
@@ -435,6 +449,15 @@ class PageWidget(QLabel):
         mode = self.viewer.mode
         pt = self.to_pdf(e.position().toPoint())
         self.last_pt = pt
+        if self.para_size is not None:
+            return self._size_move(e.position())
+        typing = self._typing()
+        if typing is not None:
+            if typing.held:
+                return typing.pull(e.position())
+            k = None if e.buttons() else typing.side_at(e.position())
+            if k:
+                self.setCursor(SIDE_CURSOR[k]); return
         if self.ann_drag is not None:
             d = self.ann_drag
             d["cur"] = d["orig"].translated(e.position().x() - d["start"].x(), e.position().y() - d["start"].y())
@@ -524,8 +547,12 @@ class PageWidget(QLabel):
             if kind is None and not self.viewer.inline_active() and not self.viewer.para_at(self.index, self.to_pdf(pos.toPoint())) \
                     and self.viewer.obj_at(self.index, self.to_pdf(pos.toPoint())):
                 kind = "move"
-            edge = self.para_edge(pos) if kind in (None, "move") and not self.viewer.inline_active() else None
+            free = kind in (None, "move") and not self.viewer.inline_active()
+            grip = self.para_grip(pos) if free else None
+            edge = grip[0] if grip else self.para_edge(pos) if free else None
             neh = (self.index, edge) if edge is not None else None
+            if (grip and grip[1]) != self._grip:
+                self._grip = grip and grip[1]; self.update()
             if (neh and tuple(neh[1].bbox)) != (self.viewer.edge_hover and tuple(self.viewer.edge_hover[1].bbox)):
                 self.update()
             self.viewer.edge_hover = neh
@@ -535,10 +562,10 @@ class PageWidget(QLabel):
                 if fw is not self and not isinstance(fw, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit, QComboBox)):
                     self.setFocus()    # ชี้ขอบกรอบ (สี่แฉก) แล้วกด Delete ได้ทันที
             in_text = kind is None and self.viewer.para_at(self.index, self.to_pdf(pos.toPoint())) is not None
-            self.setCursor(Qt.IBeamCursor if in_text else {None: Qt.CrossCursor, "move": Qt.SizeAllCursor, "tl": Qt.SizeFDiagCursor, "br": Qt.SizeFDiagCursor,
+            self.setCursor(SIDE_CURSOR[self._grip] if grip else Qt.IBeamCursor if in_text else {None: Qt.CrossCursor, "move": Qt.SizeAllCursor, "tl": Qt.SizeFDiagCursor, "br": Qt.SizeFDiagCursor,
                             "tr": Qt.SizeBDiagCursor, "bl": Qt.SizeBDiagCursor}[kind])
             pa = edge or self.viewer.para_at(self.index, self.to_pdf(e.position().toPoint()))
-            key = (self.index, tuple(pa.bbox)) if pa else None
+            key = (self.index, tuple(pa.frame)) if pa else None
             if key != self.viewer.hover:
                 self.viewer.hover = key
                 self.update()
@@ -553,13 +580,20 @@ class PageWidget(QLabel):
     def leaveEvent(self, e):
         eh = self.viewer.edge_hover
         if eh and eh[0] == self.index:     # ออกจากหน้า = ไม่ได้ชี้ขอบกรอบแล้ว (Delete ไม่ลบกล่องที่ไม่ได้ชี้)
-            self.viewer.edge_hover = None
+            self.viewer.edge_hover = self._grip = None
             self.update()
         super().leaveEvent(e)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MiddleButton and self.viewer.panning:
             self.viewer.pan_end(); return
+        if self.para_size is not None:
+            if e.button() == Qt.LeftButton:
+                self._size_done()
+            return
+        typing = self._typing()
+        if typing is not None and typing.held and e.button() == Qt.LeftButton:
+            typing.drop(); typing.edit.setFocus(); return
         if self.ann_resize is not None:
             d, self.ann_resize = self.ann_resize, None
             c, o = d["cur"], d["orig"]
@@ -647,7 +681,7 @@ class PageWidget(QLabel):
     def _level(self, pos: QPointF) -> bool:
         """จะจับข้อความ/รูปบนหน้าที่หมุนไว้: ปรับหน้าให้ตรงก่อน (หน้าตาเดิม). False = ปรับไม่ได้ (บอกบนจอแล้ว)."""
         v, pt = self.viewer, self.to_pdf(pos.toPoint())
-        if v.doc[self.index].rotation and (v.para_at(self.index, pt) or v.obj_at(self.index, pt) or self.para_edge(pos)):
+        if v.doc[self.index].rotation and (v.para_at(self.index, pt) or v.obj_at(self.index, pt) or self.para_edge(pos) or self.para_grip(pos)):
             v.request_action.emit("level", self.index, (None,))
             return not v.doc[self.index].rotation
         return True
@@ -660,16 +694,104 @@ class PageWidget(QLabel):
     # ---------------------------------------------------------------- ย้ายกลุ่มข้อความ (โหมดแก้ไข)
     def para_frame(self, pa) -> QRectF:
         """กรอบเส้นประของกลุ่มข้อความ (ตรงกับที่วาดบนจอ)."""
-        return self._text_frame(pa.bbox, self.viewer.doc[self.index].rotation_matrix)
+        return self._text_frame(pa.frame, self.viewer.doc[self.index].rotation_matrix)
 
     def _text_frame(self, bbox, turn) -> QRectF:
         """สูตรเดียวของกรอบข้อความบนจอ: ตอนชี้ ตอนเลือก ตอนลาก และตอนแก้ ต้องอยู่ที่เดียวกัน."""
         z, rr = self.viewer.zoom, pymupdf.Rect(bbox) * turn
         return QRectF(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4)
 
+    # ---------------------------------------------------------------- ปรับขนาดกรอบข้อความ (ลูกศรกึ่งกลางขอบ 4 ด้าน)
+    def _typing(self) -> InlineTextEditor | None:
+        """กล่องแก้ข้อความที่เปิดอยู่บนหน้านี้."""
+        ie = self.viewer.inline if self.viewer.inline_active() else None
+        return ie if isinstance(ie, InlineTextEditor) and ie.pw is self else None
+
+    def live_frame(self, live: LiveText) -> QRectF:
+        """กรอบของย่อหน้าที่กำลังพิมพ์/กำลังลากขนาด: ที่เดียวกับกรอบตอนชี้."""
+        turn = self.viewer.doc[self.index].rotation_matrix
+        if live.opts.box or live.para.box:
+            return self._text_frame(live.frame(), turn)
+        fr = self.para_frame(live.para)
+        return fr.united(QRectF(live.edit.geometry()).adjusted(-2, -1, 2, 1)) if isinstance(live, InlineTextEditor) else fr
+
+    def para_grip(self, pos: QPointF):
+        """ชี้ลูกศรกึ่งกลางขอบ -> (ย่อหน้า, ด้าน) หรือ None. กล่องที่เลือกอยู่มาก่อน; กล่องอื่น: ตัวหนังสือของกล่องข้างๆ มาก่อน."""
+        v = self.viewer
+        sel, over = v.selected_para(self.index), None
+        for pa in ([sel] if sel is not None else []) + [p for p in v.paras_on(self.index) if p is not sel]:
+            f = self.para_frame(pa)
+            side = boxsize.side_at(f, pos.x(), pos.y()) if f.adjusted(-9, -9, 9, 9).contains(pos) else None
+            if side is None:
+                continue
+            if pa is not sel:
+                over = over or [v.text_at(self.index, self.to_pdf(pos.toPoint()))]
+                if over[0] is not None and over[0] is not pa:
+                    continue
+            return pa, side
+        return None
+
+    def _size_move(self, pos: QPointF):
+        d = self.para_size
+        if d["live"] is None:
+            if (pos - d["start"]).manhattanLength() < 3:
+                return
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                d["live"] = live = BoxDrag(self, BlockEditor(self.viewer.doc, d["para"]), d["para"], self.viewer.zoom)
+            except Exception as e:
+                self.para_size = None
+                self.viewer.request_action.emit("parsizefail", self.index, (e,)); self.update()
+                return
+            finally:
+                QApplication.restoreOverrideCursor()
+            live.grab(d["start"], d["side"])
+        d["live"].pull(pos)
+
+    def _size_done(self):
+        """ปล่อยเมาส์: ลงหน้า / ไม่ได้ลาก = เลือกกล่อง."""
+        d, self.para_size = self.para_size, None
+        live = d["live"]
+        if live is None or not live.held[5]:
+            self.viewer.select_para(self.index, d["para"])
+            self.viewer.request_action.emit("parselect", self.index, (d["para"],))
+        elif live.changed:
+            live.end()
+            self.viewer.request_action.emit("parsize", self.index, (d["para"], live.ed, live.opts))
+        else:
+            self._size_undo(live)
+        self.update()
+
+    def _size_undo(self, live: BoxDrag | None):
+        """เลิกลาก: ภาพหน้ากลับเป็นของเดิม."""
+        if live is not None:
+            live.end()
+            if self.viewer.doc is not None and self.index < self.viewer.doc.page_count:
+                self.viewer.rerender([self.index])
+
+    def cancel_size(self) -> bool:
+        """Esc / มีคำสั่งอื่นแทรกระหว่างลาก: เลิกลาก ไม่มีอะไรเปลี่ยน."""
+        d, self.para_size = self.para_size, None
+        if d is None:
+            return False
+        self._size_undo(d["live"]); self.update()
+        return True
+
+    @staticmethod
+    def _arrows(p: QPainter, f: QRectF, held: str | None = None):
+        """ลูกศรชี้ออกกึ่งกลางขอบ 4 ด้าน (รูปทรงบอกทิศ ไม่ใช้สีบอก). held = ด้านที่กำลังชี้/ลาก: ใหญ่ขึ้น."""
+        p.save(); p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(255, 255, 255), 1.5)); p.setBrush(QBrush(HIT_PEN))
+        for k, (x, y) in boxsize.middle(f).items():
+            n = 8.0 if k == held else 6.0
+            dx, dy = {"l": (-1, 0), "r": (1, 0), "t": (0, -1), "b": (0, 1)}[k]
+            p.drawPolygon([QPointF(x + dx * (n + 1), y + dy * (n + 1)), QPointF(x + dx + dy * n * 0.8, y + dy + dx * n * 0.8),
+                           QPointF(x + dx - dy * n * 0.8, y + dy - dx * n * 0.8)])
+        p.restore()
+
     def _field_text_edge(self, pos: QPointF, pt) -> bool:
-        """ชี้ขอบกรอบของข้อความที่พิมพ์ทับช่องฟอร์มว่าง = ลากย้าย/เลือกได้เหมือนข้อความทั่วไป."""
-        pa = self.para_edge(pos)
+        """ชี้ขอบกรอบของข้อความที่พิมพ์ทับช่องฟอร์มว่าง = ลากย้าย/เลือก/ปรับขนาดได้เหมือนข้อความทั่วไป."""
+        pa = (self.para_grip(pos) or (self.para_edge(pos),))[0]
         return pa is not None and self.viewer.text_in_field(self.index, pt) is pa
 
     def para_edge(self, pos: QPointF):
@@ -868,6 +990,11 @@ class PageWidget(QLabel):
     def keyPressEvent(self, e):
         sel = self.viewer.selected_obj(self.index) if self.viewer.mode == "edittext" else None
         k, ctrl = real_key(e), bool(e.modifiers() & Qt.ControlModifier)
+        if self.para_size is not None:          # กำลังลากขนาดกรอบ: Esc = เลิก, แป้นอื่นรอปล่อยเมาส์
+            if k == Qt.Key_Escape:
+                self.cancel_size()
+                self.viewer.request_action.emit("parsizeoff", self.index, ())
+            e.accept(); return
         edit = self.viewer.mode == "edittext"
         if self.viewer.mode in ("select", "area", "pointer", "comment") or (edit and not self.viewer.inline_active() and self.viewer.edge_hover is None):
             it = self.viewer.selected_ann(self.index)
@@ -932,6 +1059,8 @@ class PageWidget(QLabel):
         page = self.viewer.doc[self.index]
         ie = self.viewer.inline if self.viewer.inline_active() else None
         ie = ie if ie is not None and hasattr(ie, "para") and ie.edit.parentWidget() is self else None
+        size = self.para_size and self.para_size["live"]
+        ie = ie or size                   # ลากขนาดกรอบ = วาดสดแบบเดียวกับตอนพิมพ์
         if ie is not None:
             ie.paint(p)                   # แถวที่กำลังพิมพ์ (แถวที่ไม่ได้แก้ = ภาพหน้าเดิม)
         p.setPen(QPen(HIT_PEN, 3))
@@ -949,14 +1078,15 @@ class PageWidget(QLabel):
             for pa in self.viewer.paras_on(self.index):
                 if ie is not None and tuple(pa.bbox) == tuple(ie.para.bbox):
                     continue
-                p.drawRect(self._text_frame(ie.shifted(pa.bbox) if ie is not None else pa.bbox, page.rotation_matrix).toRect())
+                p.drawRect(self._text_frame(ie.shifted(pa.frame) if ie is not None else pa.frame, page.rotation_matrix).toRect())
         if ie is not None and self.viewer.mode == "edittext":
             # ย่อหน้าที่กำลังแก้: กรอบตำแหน่งเดียวกับกรอบตอนชี้ (น้ำเงิน) + ป้ายบอกสถานะ (ไม่ใช้สีอย่างเดียว)
-            fr = QRectF(self.para_frame(ie.para)).united(QRectF(ie.edit.geometry()).adjusted(-2, -1, 2, 1))
-            p.setPen(QPen(HIT_PEN, 2, Qt.DashLine)); p.setBrush(Qt.NoBrush)
+            fr = self.live_frame(ie)
+            p.setPen(QPen(HIT_PEN, 2, Qt.SolidLine if ie.held else Qt.DashLine)); p.setBrush(Qt.NoBrush)
             p.drawRect(fr)
             f = p.font(); f.setPointSizeF(8); p.setFont(f)
-            self._tag(p, fr, "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก")
+            self._tag(p, fr, ie.label() if ie.held and ie.held[5] else "กำลังแก้ข้อความ — คลิกที่อื่น / Ctrl+Enter = ตกลง • Esc = ยกเลิก", 9)
+            self._arrows(p, fr, ie.held and ie.held[0])
         if self.viewer.mode == "edittext" and not self.viewer.inline_active():
             rv = self.viewer.ocr_review.get(self.index)
             if rv:   # คำที่ OCR ไม่มั่นใจ: กรอบเส้นประหนา + ป้ายข้อความ [ตรวจ] (ไม่ใช้สีอย่างเดียว)
@@ -968,23 +1098,25 @@ class PageWidget(QLabel):
                     p.drawRect(qr)
                     self._tag(p, qr, "[ตรวจ]")
             d = self.para_drag
-            if self.viewer.hover and self.viewer.hover[0] == self.index and d is None:
+            sp = self.viewer.selected_para(self.index)
+            over = self.viewer.hover if self.viewer.hover and self.viewer.hover[0] == self.index and d is None and not size else None
+            if over and not (sp is not None and over[1] == tuple(sp.frame)):      # ชี้กล่องที่เลือกอยู่: ป้ายของกล่องที่เลือกป้ายเดียว ไม่ซ้อนกัน
                 p.setPen(QPen(HIT_PEN, 2, Qt.DashLine))
                 hr = self._text_frame(self.viewer.hover[1], page.rotation_matrix)
                 p.drawRect(hr.toRect())
                 f = p.font(); f.setPointSizeF(8); p.setFont(f)
                 eh = self.viewer.edge_hover
-                self._tag(p, hr, "ลากขอบ = ย้าย • Delete = ลบกล่องนี้ • คลิกขอบ = เลือก" if eh and eh[0] == self.index
-                          else "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย")
-            sp = self.viewer.selected_para(self.index)
-            if sp is not None and d is None:   # กล่องที่เลือก: เส้นทึบหนา + ป้าย (ไม่ใช้สีอย่างเดียว)
+                self._tag(p, hr, SIDE_TIP[self._grip] if self._grip else "ลากขอบ = ย้าย • Delete = ลบกล่องนี้ • คลิกขอบ = เลือก" if eh and eh[0] == self.index
+                          else "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย • ลากลูกศร = ปรับขนาด", 9)
+                self._arrows(p, hr, self._grip)
+            if sp is not None and d is None and not size:   # กล่องที่เลือก: เส้นทึบหนา + ป้าย (ไม่ใช้สีอย่างเดียว)
                 sr = self.para_frame(sp)
                 p.setPen(QPen(HIT_PEN, 2.5, Qt.SolidLine)); p.setBrush(Qt.NoBrush)
                 p.drawRect(sr)
-                for cx, cy in ((sr.left(), sr.top()), (sr.right(), sr.top()), (sr.left(), sr.bottom()), (sr.right(), sr.bottom())):
-                    p.fillRect(QRectF(cx - 3, cy - 3, 6, 6), HIT_PEN)
                 f = p.font(); f.setPointSizeF(8); p.setFont(f)
-                self._tag(p, sr, "[เลือกอยู่] Delete = ลบ • ลากขอบ = ย้าย")
+                on = self._grip if over and over[1] == tuple(sp.frame) else None
+                self._tag(p, sr, SIDE_TIP[on] if on else "[เลือกอยู่] Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศร = ปรับขนาด", 9)
+                self._arrows(p, sr, on)
             if d is not None:   # กำลังย้าย: ที่เดิมจาง + ภาพข้อความตามเมาส์ + ป้ายบอก
                 if d["cur"] != d["orig"]:
                     p.fillRect(d["orig"], QColor(255, 255, 255, 170))
@@ -1103,16 +1235,22 @@ class PageWidget(QLabel):
         p.end()
 
     @staticmethod
-    def _tag(p: QPainter, r: QRectF, text: str):
+    def _tag(p: QPainter, r: QRectF, text: str, up: int = 0):
+        """ป้ายเหนือกรอบ r. up = เว้นที่ให้ลูกศรบนขอบ."""
         text = tr(text)
         fm = p.fontMetrics()
         w, h = fm.horizontalAdvance(text) + 8, fm.height() + 2
-        y = r.top() - h if r.top() - h >= 0 else r.top()
-        box = QRectF(r.left(), y, w, h)
+        y = r.top() - up - h if r.top() - up - h >= 0 else r.top() - h if r.top() - h >= 0 else r.top()
+        x = max(0.0, min(r.left(), p.window().width() - w - 1))       # กรอบชิดขอบขวาของหน้า: ป้ายไม่ถูกตัด
+        box = QRectF(x, y, w, h)
         p.fillRect(box, QColor(255, 255, 255, 230))
         p.setPen(QPen(QColor(0, 0, 0), 1))
         p.drawRect(box)
         p.drawText(box, Qt.AlignCenter, text)
+
+
+SIDE_TIP = {"l": "ลากซ้าย-ขวา = ปรับความกว้าง ข้อความตัดบรรทัดใหม่ ตัวอักษรขนาดเดิม", "r": "ลากซ้าย-ขวา = ปรับความกว้าง ข้อความตัดบรรทัดใหม่ ตัวอักษรขนาดเดิม",
+            "t": "ลากขึ้น-ลง = เลื่อนขอบบน ข้อความเลื่อนตาม", "b": "ลากขึ้น-ลง = ปรับความสูง เผื่อที่ว่างไว้พิมพ์เพิ่ม"}
 
 
 class SelBar(QFrame):
@@ -1288,6 +1426,7 @@ class DocViewer(QScrollArea):
         self.sel_para: tuple | None = None  # (หน้า, bbox) กล่องข้อความที่เลือก (คลิกขอบกรอบในโหมดแก้ไข)
         self.edge_hover: tuple | None = None   # (หน้า, ย่อหน้า) ที่เมาส์ชี้ขอบกรอบอยู่ (เคอร์เซอร์สี่แฉก)
         self.layer_pref: dict = {}
+        self.boxes: dict = {}                    # หน้า -> [boxsize.Kept] กรอบข้อความที่ผู้ใช้ลากขนาดไว้
         self.ann_color, self.ann_width = ANN_COLORS[0][1], 1.5          # (หน้า, กรอบ) -> ชั้นที่ผู้ใช้เลือกไว้ (จำไว้แม้รูปยังไม่ทับข้อความ)
         self.inline: InlineTextEditor | None = None
         self.state = None   # DocTab ที่เป็นเจ้าของ
@@ -1489,7 +1628,7 @@ class DocViewer(QScrollArea):
             # ข้อความในช่องฟอร์มแก้ที่ช่อง ไม่ใช่เนื้อหาหน้า (ช่องที่ว่าง: ข้อความตรงนั้นเป็นของหน้า)
             fields = [r for r, blank in zip(self.widgets_on(index), self._blank[index]) if not blank]
             page = self.doc[index]
-            self._lines[index] = [pa for pa in (upright_paras(self.doc, index) if page.rotation else paragraphs_on_page(page))
+            self._lines[index] = [pa for pa in (upright_paras(self.doc, index) if page.rotation else boxsize.apply(paragraphs_on_page(page), self.boxes.get(index, [])))
                                   if not any(r.contains((pymupdf.Rect(pa.bbox).tl + pymupdf.Rect(pa.bbox).br) / 2) for r in fields)]
         return self._lines[index]
 
@@ -1562,6 +1701,11 @@ class DocViewer(QScrollArea):
         return best
 
     def para_at(self, index: int, pt):
+        """ย่อหน้าใต้เมาส์: ตัวหนังสือก่อน แล้วที่ว่างในกรอบที่ผู้ใช้ลากขนาดไว้ (คลิกแล้วพิมพ์ได้)."""
+        pa = self.text_at(index, pt)
+        return pa if pa is not None or not self.boxes.get(index) else next((q for q in self.paras_on(index) if q.kept and q.frame.contains(pt)), None)
+
+    def text_at(self, index: int, pt):
         for pa in self.paras_on(index):
             for ln in pa.lines:
                 if pymupdf.Rect(ln.bbox.x0 - 2, ln.bbox.y0 - 2, ln.bbox.x1 + 2, ln.bbox.y1 + 2).contains(pt):
@@ -1580,6 +1724,14 @@ class DocViewer(QScrollArea):
         else:
             self.ocr_review.pop(index, None)
 
+    def keep_box(self, index: int, para, text: str, opts, res) -> "boxsize.Kept | None":
+        """ข้อความของ para ลงหน้าแล้ว (res = BlockResult): จำกรอบที่ลากไว้ และเลื่อนกรอบอื่นตามเนื้อหาที่ถูกดันลง."""
+        new = boxsize.keep(para, text, opts, res)
+        rest = boxsize.pushed([k for k in self.boxes.get(index, []) if k is not para.kept], res.push)
+        self.boxes[index] = rest + ([new] if new else [])
+        self._lines.pop(index, None)
+        return new
+
     def renumbered(self):
         """บันทึกแล้วเลขวัตถุในไฟล์ถูกจัดใหม่: ทิ้งเลขที่จำไว้ (ไม่งั้นคลิกกล่อง/ช่องฟอร์มแล้วหาไม่เจอ)."""
         if self.sel_ann:
@@ -1588,7 +1740,9 @@ class DocViewer(QScrollArea):
         self._annots.clear(); self._fields.clear(); self._blank.clear(); self._objs.clear()
 
     def finish_inline(self) -> bool:
-        """มีกล่องแก้ข้อความค้างอยู่ -> ตกลงก่อน. คืน True ถ้ามี."""
+        """มีกล่องแก้ข้อความค้างอยู่ -> ตกลงก่อน. คืน True ถ้ามี. กำลังลากขนาดกรอบ = เลิกลาก (ยังไม่ได้ปล่อยเมาส์ ไม่ถือว่าสั่ง)."""
+        for w in self.pages:
+            w.cancel_size()
         if self.inline_active():
             self.inline.commit()
             return True
@@ -1610,6 +1764,7 @@ class DocViewer(QScrollArea):
         to = {i: now[k] for i, k in enumerate(old) if k in now}
         self.ocr_review = {to[i]: v for i, v in self.ocr_review.items() if i in to}
         self.layer_pref = {(to[i], r): v for (i, r), v in self.layer_pref.items() if i in to}
+        self.boxes = {to[i]: v for i, v in self.boxes.items() if i in to}
         st = getattr(self, "state", None)
         if st is not None:
             st.auto_ocr_tried = {to[i] for i in st.auto_ocr_tried if i in to}
@@ -1773,6 +1928,8 @@ class DocViewer(QScrollArea):
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(k, k), alpha=False, annots=True)
                 w.setPixmap(_pix_to_qpixmap(pix, dpr))
                 w.rendered_zoom = self.zoom
+                if w.para_size and w.para_size["live"]:
+                    w.para_size["live"].page_drawn()
                 if self.inline_active() and getattr(self.inline, "pw", None) is w and hasattr(self.inline, "page_drawn"):
                     self.inline.page_drawn()      # ย้ายจอ/เลื่อนไปไกลแล้วกลับมาระหว่างพิมพ์: วาดสิ่งที่พิมพ์ทับภาพใหม่
         # คืนหน่วยความจำหน้าที่อยู่ไกล
@@ -2806,7 +2963,7 @@ class MainWindow(QMainWindow):
         t = self._new_tab(title or (src.path.name if src.path else "ไม่มีชื่อ"))
         for k in ("doc", "path", "history", "redo", "base_msg", "dirty", "security", "auto_ocr_tried"):
             setattr(t, k, getattr(src, k))
-        for k in ("page_ids", "page_keys", "ocr_review", "layer_pref"):
+        for k in ("page_ids", "page_keys", "ocr_review", "layer_pref", "boxes"):
             setattr(t.viewer, k, getattr(src.viewer, k))
         t.disk, t.digest, t.signed, t.rec_key, t.rec_saved = src.disk, src.digest, src.signed, src.rec_key, src.rec_saved      # สำเนาสำรองย้ายตามไปด้วย
         src.rec_key, src.rec_saved = uuid.uuid4().hex, None
@@ -3789,9 +3946,73 @@ class MainWindow(QMainWindow):
             return self.log(TAG_ERR, f"ย้ายข้อความไม่สำเร็จ หน้า {index + 1}: {ex}")
         mm = lambda v: v * 25.4 / 72
         self.viewer.hover = None
+        if para.kept:                        # กรอบที่ลากขนาดไว้ ตามข้อความไป
+            self.viewer.boxes[index] = [k.moved(dx, dy) if k is para.kept else k for k in self.viewer.boxes.get(index, [])]
         self.viewer.clear_review(index, para.bbox)
         self._changed(f"ย้าย{kind} หน้า {index + 1}: \"{para.text[:30]}\" ({mm(dx):+.0f}, {mm(dy):+.0f} มม.)",
                       rebuild=False, pages=[index])
+
+    def _para_size(self, index, para, ed, opts):
+        """ลากลูกศรกึ่งกลางขอบกรอบแล้วปล่อย: ข้อความตัดบรรทัดใหม่ตามกรอบ (Ctrl+Z คืนได้)."""
+        v = self.viewer
+        if not any(p is para or tuple(p.bbox) == tuple(para.bbox) and p.text == para.text for p in v.paras_on(index)):
+            v.rerender([index])
+            return self.state_label.setText("[ยังไม่ได้ปรับกรอบ] หน้านี้เปลี่ยนไประหว่างลาก — ลองลากใหม่อีกครั้ง")
+        self._snapshot()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            r = ed.commit(para.text, opts)
+            err = r.message
+        except Exception as ex:
+            r, err = None, str(ex)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if r is None or not r.ok:
+            self._rollback()
+            return self.log(TAG_ERR, f"ปรับขนาดกรอบไม่สำเร็จ หน้า {index + 1}: {err}")
+        self._box_placed(self.cur, index, para, para.text, opts, r)
+        self._placed_notes(para, r)
+
+    def _box_placed(self, st, index, para, text, opts, r):
+        """กรอบใหม่ลงหน้าแล้ว: จำกรอบ บอกผล แล้วเลือกกล่องค้างไว้ (ลากต่อ/กด Delete ได้เลย)."""
+        v, mm = st.viewer, 25.4 / 72
+        v.hover = v.edge_hover = None
+        new = v.keep_box(index, para, text, opts, r)
+        t = text.replace("\n", " ")
+        f = opts.box
+        what = f"ปรับกรอบข้อความ หน้า {index + 1}: \"{t[:30]}{'…' if len(t) > 30 else ''}\" กว้าง {(f[2] - f[0]) * mm:.0f} มม. ({r.message})"
+        if r.still:                          # ลากแค่กรอบ: ไฟล์ไม่เปลี่ยน จึงไม่ถามให้บันทึก แต่ Ctrl+Z ต้องคืนกรอบเดิม ไม่ใช่ย้อนงานก่อนหน้า
+            st.history[-1]["msg"] = what
+            self.log(TAG_OK, what)
+            self.state_label.setText("[กรอบใหม่] ข้อความในไฟล์ยังไม่เปลี่ยน — คลิกในกรอบแล้วพิมพ์เพิ่มได้ • Ctrl+Z = กรอบเดิม")
+            v.rerender([index]); self._refresh_history(); self._update_ui()
+        else:
+            v.clear_review(index, para.bbox)
+            self._changed(what, rebuild=False, pages=[index], st=st)
+        pa = next((p for p in v.paras_on(index) if new and p.kept is new), None)
+        v.select_para(index if pa else None, pa)
+
+    def _placed_notes(self, para, r):
+        """ผลที่ผู้ใช้ต้องรู้หลังวางข้อความ: ฟอนต์ถูกแทน / ล้นกระดาษ / ทับของอื่น."""
+        if r.font_kind in ("fallback", "substitute"):
+            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {para.first.font} ในเครื่อง — ใช้ {r.font_label} "
+                     "(ติดตั้งฟอนต์นั้นใน Windows หรือเลือกฟอนต์เองในแถบแก้ข้อความ)")
+            self.state_label.setText(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}")
+        elif r.font_kind == "mixed":
+            self.log(TAG_INFO, f"ฟอนต์: {r.font_label} (ฟอนต์เดิมไม่มีอักษรไทย)")
+        elif r.font_kind == "part":
+            self.log(TAG_INFO, f"ฟอนต์: {r.font_label} (ฟอนต์เดิมไม่มีตัวนี้)")
+        else:
+            self.log(TAG_OK, f"ฟอนต์: {r.font_label}", show=False)
+        if r.off_page:
+            self.log(TAG_WARN, f"ข้อความล้นขอบกระดาษ {r.off_page * 25.4 / 72:.0f} มม. — กด Ctrl+Z แล้วตัดข้อความให้สั้นลง")
+            self.state_label.setText("[เตือน] ข้อความล้นขอบกระดาษ")
+        elif r.overlap:
+            self.log(TAG_WARN, "ข้อความทับเนื้อหาด้านล่าง — กด Ctrl+Z แล้วเลือก 'ดันเนื้อหาด้านล่างลง' หรือ 'ย่อให้พอดี'")
+            self.state_label.setText("[เตือน] ข้อความทับเนื้อหาด้านล่าง")
+        elif r.beside:
+            self.log(TAG_WARN, "ข้อความทับข้อความด้านข้าง — กด Ctrl+Z หรือลากขอบกรอบให้แคบลง")
+            self.state_label.setText("[เตือน] ข้อความทับข้อความด้านข้าง — กด Ctrl+Z หรือลากขอบกรอบให้แคบลง")
 
     def _para_delete(self, index, para):
         """โหมดแก้ไข: ชี้ขอบกรอบ (สี่แฉก) หรือคลิกเลือกกล่อง แล้วกด Delete = ลบทั้งกล่อง (Ctrl+Z คืนได้)."""
@@ -3806,6 +4027,7 @@ class MainWindow(QMainWindow):
         v.hover = None
         v.select_para(None)
         v.edge_hover = None
+        v.boxes[index] = [k for k in v.boxes.get(index, []) if k is not para.kept]
         v.clear_review(index, para.bbox)
         t = para.text.replace("\n", " ")
         self._changed(f"ลบ{kind} หน้า {index + 1}: \"{t[:30]}{'…' if len(t) > 30 else ''}\" (Ctrl+Z = คืน)",
@@ -4336,8 +4558,9 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _marks_now(st) -> dict:
-        """สิ่งที่จำคู่กับไฟล์แต่ละขั้น: เลขประจำหน้า และป้าย [ตรวจ] ของ OCR (พิกัดเปลี่ยนเมื่อปรับหน้าที่หมุนไว้ให้ตรง)."""
-        return {"keys": list(st.viewer.page_keys), "review": {i: list(v) for i, v in st.viewer.ocr_review.items()}}
+        """สิ่งที่จำคู่กับไฟล์แต่ละขั้น: เลขประจำหน้า, ป้าย [ตรวจ] ของ OCR (พิกัดเปลี่ยนเมื่อปรับหน้าที่หมุนไว้ให้ตรง) และขนาดกรอบที่ลากไว้."""
+        return {"keys": list(st.viewer.page_keys), "review": {i: list(v) for i, v in st.viewer.ocr_review.items()},
+                "boxes": {i: list(v) for i, v in st.viewer.boxes.items()}}
 
     def _rollback(self, st: DocTab | None = None):
         """ทำไม่สำเร็จกลางทาง: คืนไฟล์ก่อนแก้ทั้งไฟล์ (ไม่ให้เหลือของที่แก้ไปครึ่งเดียว และไม่ทิ้งขั้นว่างไว้ในประวัติ)."""
@@ -4345,7 +4568,7 @@ class MainWindow(QMainWindow):
         e = st.history.pop()
         st.doc, st.viewer.new_keys = pymupdf.open("pdf", e["data"]), e.get("keys")
         self._reload(st)
-        st.viewer.ocr_review = e.get("review", {})
+        st.viewer.ocr_review, st.viewer.boxes, st.viewer._lines = e.get("review", {}), e.get("boxes", {}), {}
         self._refresh_comments()
         self._update_ui()
 
@@ -4390,6 +4613,7 @@ class MainWindow(QMainWindow):
         if v.sel_obj and v.sel_obj[0] == index:
             v.sel_obj = (index, move(v.sel_obj[1]))
         v.sel_para, v.hover, v.edge_hover = None, None, None
+        v.boxes.pop(index, None)
         return m
 
     def _begin(self, index: int, what: str) -> pymupdf.Matrix | None:
@@ -4526,7 +4750,7 @@ class MainWindow(QMainWindow):
             e = src.pop()
             dst.append({"data": cur, "msg": e["msg"], **marks, **({"auto": e["auto"]} if "auto" in e else {})})
             cur = data = e["data"]
-            marks = {k: e[k] for k in ("keys", "review") if k in e}
+            marks = {k: e[k] for k in ("keys", "review", "boxes") if k in e}
             if not ("auto" in e and abs(steps) > 1):
                 done.append(e["msg"] or "แก้ไข")
         if data is None:
@@ -4540,7 +4764,7 @@ class MainWindow(QMainWindow):
         self.log(TAG_OK, msg)
         self.state_label.setText(f"{msg} — กด Ctrl+Z / Ctrl+Y หรือคลิกในแผงประวัติเพื่อย้อน/ทำซ้ำ")
         self._reload(st)
-        st.viewer.ocr_review = marks.get("review", {})
+        st.viewer.ocr_review, st.viewer.boxes, st.viewer._lines = marks.get("review", {}), marks.get("boxes", {}), {}
         self._refresh_comments()
         self._refresh_history()
         self._update_ui()
@@ -5485,9 +5709,15 @@ class MainWindow(QMainWindow):
             return self._para_move(index, *rect)
         if mode == "pardelete":
             return self._para_delete(index, *rect)
+        if mode == "parsize":
+            return self._para_size(index, *rect)
+        if mode == "parsizeoff":
+            return self.state_label.setText("[ยกเลิกแล้ว] กรอบกลับเป็นขนาดเดิม")
+        if mode == "parsizefail":
+            return self.log(TAG_ERR, f"ปรับขนาดกรอบไม่ได้ หน้า {index + 1}: {rect[0]}")
         if mode == "parselect":
             t = rect[0].text.replace("\n", " ")
-            return self.state_label.setText(f"[เลือกกล่อง] \"{t[:30]}\" — Delete = ลบ • ลากขอบ = ย้าย • คลิกข้างใน = แก้ข้อความ • Esc = เลิกเลือก")
+            return self.state_label.setText(f"[เลือกกล่อง] \"{t[:30]}\" — Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • คลิกข้างใน = แก้ข้อความ • Esc = เลิกเลือก")
         if mode in ("objcopy", "objsave"):
             return self._obj_export(mode, index, rect[0])
         if mode == "objpaste":
@@ -6106,6 +6336,10 @@ class MainWindow(QMainWindow):
             self._rollback(st)
             return self._typed_lost("แก้ข้อความ", err if r is None else r.message, text)
         viewer.clear_review(idx, para.bbox)
+        if opts.box and text == para.text and not ed.restyled(opts):      # ระหว่างพิมพ์ ลากแค่ขนาดกรอบ
+            self._box_placed(st, idx, para, text, opts, r)
+            return self._placed_notes(para, r)
+        viewer.keep_box(idx, para, text, opts, r)
         old = para.text.replace("\n", " ")
         new = text.replace("\n", " ")
         k = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
@@ -6117,22 +6351,7 @@ class MainWindow(QMainWindow):
             r.message += f" • ขนาด {para.first.size * opts.size_k:.1f} pt"
         self._changed(f"แก้ข้อความ หน้า {idx + 1}: '{old_s}' → '{new_s}' ({r.message})",
                       rebuild=False, pages=[idx], st=st)
-        if r.font_kind in ("fallback", "substitute"):
-            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {para.first.font} ในเครื่อง — ใช้ {r.font_label} "
-                     "(ติดตั้งฟอนต์นั้นใน Windows หรือเลือกฟอนต์เองในแถบแก้ข้อความ)")
-            self.state_label.setText(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}")
-        elif r.font_kind == "mixed":
-            self.log(TAG_INFO, f"ฟอนต์: {r.font_label} (ฟอนต์เดิมไม่มีอักษรไทย)")
-        elif r.font_kind == "part":
-            self.log(TAG_INFO, f"ฟอนต์: {r.font_label} (ฟอนต์เดิมไม่มีตัวนี้)")
-        else:
-            self.log(TAG_OK, f"ฟอนต์: {r.font_label}", show=False)
-        if r.off_page:
-            self.log(TAG_WARN, f"ข้อความล้นขอบกระดาษ {r.off_page * 25.4 / 72:.0f} มม. — กด Ctrl+Z แล้วตัดข้อความให้สั้นลง")
-            self.state_label.setText("[เตือน] ข้อความล้นขอบกระดาษ")
-        elif r.overlap:
-            self.log(TAG_WARN, "ข้อความทับเนื้อหาด้านล่าง — กด Ctrl+Z แล้วเลือก 'ดันเนื้อหาด้านล่างลง' หรือ 'ย่อให้พอดี'")
-            self.state_label.setText("[เตือน] ข้อความทับเนื้อหาด้านล่าง")
+        self._placed_notes(para, r)
 
     # ------------------------------------------------------------ ลายเซ็น / ฟอร์ม / รหัสผ่าน / หน้ากระดาษ
     def choose_stamp(self):
@@ -6608,7 +6827,7 @@ class MainWindow(QMainWindow):
         sz = chrome.NumBox(); sz.setSpecialValueText("ขนาด — pt")
         ws = [fb, QLabel("ฟอนต์: —"), sz, QCheckBox("ดันเนื้อหาด้านล่างลง"), QCheckBox("ย่อให้พอดีที่เดิม")]
         status = QLabel("[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ")
-        hint = QLabel("คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • Esc = ออกจากโหมดแก้ไข")
+        hint = QLabel("คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • Esc = ออกจากโหมดแก้ไข")
         bs = [QPushButton("ลบย่อหน้า"), QPushButton("ยกเลิก"), QPushButton("ตกลง")]
         for w in ws + bs:
             w.setEnabled(False)

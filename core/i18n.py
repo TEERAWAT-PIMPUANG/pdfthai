@@ -128,9 +128,9 @@ EN: dict[str, str] = {
         "[Typing] Select / Space / Tab / font / size all work — click elsewhere / Esc = done",
     "[พิมพ์อยู่] พิมพ์ได้เลย — คลุมดำ / Space / Tab / ฟอนต์-ขนาด ที่แผงขวา • คลิกที่อื่น / Esc = เสร็จ":
         "[Typing] Type now — select / Space / Tab / font & size in the right panel • click elsewhere / Esc = done",
-    "[เลือกกล่อง] \"{}\" — Delete = ลบ • ลากขอบ = ย้าย • คลิกข้างใน = แก้ข้อความ • Esc = เลิกเลือก":
-        "[Box selected] \"{}\" — Delete = delete • drag edge = move • click inside = edit text • Esc = deselect",
-    "[เลือกอยู่] Delete = ลบ • ลากขอบ = ย้าย": "[Selected] Delete = delete • drag edge = move",
+    "[เลือกกล่อง] \"{}\" — Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • คลิกข้างใน = แก้ข้อความ • Esc = เลิกเลือก":
+        "[Box selected] \"{}\" — Delete = delete • drag edge = move • drag the arrow in the middle of a side = resize the box • click inside = edit text • Esc = deselect",
+    "[เลือกอยู่] Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศร = ปรับขนาด": "[Selected] Delete = delete • drag edge = move • drag arrow = resize",
     "ลากขอบ = ย้าย • Delete = ลบกล่องนี้ • คลิกขอบ = เลือก": "Drag edge = move • Delete = delete this box • click edge = select",
     "ค่าสำหรับข้อความถัดไป": "Settings for the next text", "ทิ้งข้อความนี้": "Discard this text",
     "คลิกตรงไหนก็ได้บนหน้า แล้วพิมพ์ได้เลย (ลากกรอบ = กำหนดความกว้าง) • ระหว่างพิมพ์: คลุมดำ / Space / Tab / "
@@ -170,8 +170,8 @@ EN: dict[str, str] = {
     "ลบหน้าแบบปกติไม่ได้ ({}) — ใช้วิธีสำรอง": "Normal page delete failed ({}) — using the fallback",
     "ลบหน้าไม่สำเร็จ: {}": "Could not delete the pages: {}", "ลบหน้าไม่สำเร็จ:\n{}": "Could not delete the pages:\n{}",
     "คำสั่งทำงานไม่สำเร็จ: {}": "The command failed: {}",
-    "หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร":
-        "Bold/italic/underline: select words first = only those words, nothing selected = the whole paragraph • Drag the frame edge = move the text (old spot left blank) • Ctrl+Enter = OK • Esc = cancel • Ctrl+] / Ctrl+[ = bigger/smaller text",
+    "หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากลูกศรกึ่งกลางขอบกรอบ = ปรับขนาดกรอบ • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร":
+        "Bold/italic/underline: select words first = only those words, nothing selected = the whole paragraph • Drag the arrow in the middle of a side = resize the box • Drag the frame edge = move the text (old spot left blank) • Ctrl+Enter = OK • Esc = cancel • Ctrl+] / Ctrl+[ = bigger/smaller text",
     # v0.6.58: กรอกฟอร์มในช่อง + คัดลอก/วางหน้า
     "ช่องฟอร์ม": "Form field", "ล้างช่องนี้": "Clear this field", "ขนาดอัตโนมัติ (ย่อให้พอดีช่อง)": "Auto size (fit the field)",
     "ใช้รูปแบบนี้กับทุกช่องในไฟล์": "Use this style for every field",
@@ -267,9 +267,9 @@ EN: dict[str, str] = {
     "อยู่หน้าข้อความ": "in front of text", "อยู่หลังข้อความ": "behind text", "ไม่ทับข้อความ": "not over text",
     # ---- โหมด
     "เลือก/เลื่อน": "Select / scroll",
-    "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) ลากขอบกรอบข้อความ = ย้าย | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
+    "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) ลากขอบกรอบข้อความ = ย้าย ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
     "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวา = เมนูเครื่องมือ":
-        "Edit — click a paragraph to edit text (Ctrl+Enter = OK), drag a text frame's edge = move | click an image/signature/stamp and drag to move, "
+        "Edit — click a paragraph to edit text (Ctrl+Enter = OK), drag a text frame's edge = move, drag the arrow in the middle of a side = resize the box | click an image/signature/stamp and drag to move, "
         "drag a corner to resize (Shift = free ratio), arrows = nudge, Delete = remove | right-click = tools menu",
     "ไฮไลต์ — ลากคลุมข้อความ": "Highlight — drag over text",
     "โน้ต — คลิกตำแหน่งที่ต้องการ": "Note — click where you want it",
@@ -766,8 +766,8 @@ EN: dict[str, str] = {
     "ข้อความ": "Text", "ยังไม่ได้เลือกย่อหน้า": "No paragraph selected",
     "ข้อความจากภาพสแกน หน้า {}": "Scanned text, page {}", "ย่อหน้า หน้า {}": "Paragraph, page {}",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ": "[Waiting] Click the paragraph you want to edit",
-    "คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • Esc = ออกจากโหมดแก้ไข":
-        "Click an image/signature to move or resize • drag a text frame edge = move • Esc = leave edit mode",
+    "คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • Esc = ออกจากโหมดแก้ไข":
+        "Click an image/signature to move or resize • drag a text frame edge = move • drag the arrow in the middle of a side = resize the box • Esc = leave edit mode",
     "ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร":
         "Drag the frame edge = move the text (old spot left blank) • Ctrl+Enter = OK • Esc = cancel • Ctrl+] / Ctrl+[ = bigger/smaller text",
     "ฟอนต์: —": "Font: —", "ปรับแต่งและส่งออก": "Optimize and export", "โปรแกรม": "App",
@@ -788,7 +788,7 @@ EN: dict[str, str] = {
     "วางเป็นหน้า {}": "Drop as page {}", "วาง {} หน้า เริ่มหน้า {}": "Drop {} pages from page {}",
     "ย้ายหน้า {} ไปเป็นหน้า {}": "Moved page(s) {} to position {}",
     # ---- ย้ายข้อความ / แก้ข้อความ OCR ให้เหมือนต้นฉบับ (v0.6.27)
-    "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย": "Click inside = edit text • drag the frame edge = move",
+    "คลิกในกรอบ = แก้ข้อความ • ลากขอบกรอบ = ย้าย • ลากลูกศร = ปรับขนาด": "Click inside = edit text • drag the frame edge = move • drag arrow = resize",
     "กำลังย้ายข้อความ — ปล่อยเมาส์เพื่อวาง (ที่เดิมจะว่าง)": "Moving text — release to drop (the old spot becomes blank)",
     "ย้ายข้อความ หน้า {}: \"{}\" ({}, {} มม.)": "Moved text, page {}: \"{}\" ({}, {} mm)",
     "ย้ายข้อความจากภาพสแกน หน้า {}: \"{}\" ({}, {} มม.)": "Moved scanned text, page {}: \"{}\" ({}, {} mm)",
@@ -977,6 +977,24 @@ EN: dict[str, str] = {
     "ขาว": "White", "ไม่มีเส้น (โปร่งใส)": "None",
     "[ผิดพลาด] จัดบรรทัดไม่ได้: {}": "[Error] Could not lay out the lines: {}", "[ผิดพลาด] วาดข้อความไม่ได้: {}": "[Error] Could not draw the text: {}",
     "วางข้อความไม่สำเร็จ": "the text could not be placed", "อ่านหน้าไม่ได้": "the page could not be read", "หยุดอ่านแล้ว": "reading was stopped",
+    # v0.6.88: ปรับขนาดกรอบข้อความ
+    "ลากซ้าย-ขวา = ปรับความกว้าง ข้อความตัดบรรทัดใหม่ ตัวอักษรขนาดเดิม": "Drag left/right = change the width; lines wrap again, letters keep their size",
+    "ลากขึ้น-ลง = เลื่อนขอบบน ข้อความเลื่อนตาม": "Drag up/down = move the top edge; the text follows",
+    "ลากขึ้น-ลง = ปรับความสูง เผื่อที่ว่างไว้พิมพ์เพิ่ม": "Drag up/down = change the height; leaves room for typing",
+    "ปรับกรอบข้อความ หน้า {}: \"{}\" กว้าง {} มม. ({})": "Text box resized, page {}: \"{}\" {} mm wide ({})",
+    "[ยังไม่ได้ปรับกรอบ] หน้านี้เปลี่ยนไประหว่างลาก — ลองลากใหม่อีกครั้ง": "[Box not resized] The page changed during the drag — please drag again",
+    "ปรับขนาดกรอบไม่สำเร็จ หน้า {}: {}": "Could not resize the box, page {}: {}", "ปรับขนาดกรอบไม่ได้ หน้า {}: {}": "This box cannot be resized, page {}: {}",
+    "[กรอบใหม่] ข้อความในไฟล์ยังไม่เปลี่ยน — คลิกในกรอบแล้วพิมพ์เพิ่มได้ • Ctrl+Z = กรอบเดิม":
+        "[New box] The text in the file has not changed — click inside and type more • Ctrl+Z = previous box",
+    "[ยกเลิกแล้ว] กรอบกลับเป็นขนาดเดิม": "[Cancelled] The box is back to its previous size",
+    "ข้อความทับข้อความด้านข้าง — กด Ctrl+Z หรือลากขอบกรอบให้แคบลง": "The text overlaps the text beside it — press Ctrl+Z or drag the box narrower",
+    "[สุดขอบกระดาษ]": "[Edge of the page]", "[แคบสุดแล้ว] คำที่ยาวที่สุดต้องใช้ที่เท่านี้": "[Narrowest] The longest word needs this much",
+    "[เตี้ยสุดแล้ว] ข้อความต้องใช้ที่เท่านี้": "[Lowest] The text needs this much", "กว้าง {} × สูง {} มม. • {} บรรทัด": "{} wide × {} high mm • {} lines",
+    "ปล่อย = ตกลง • Esc = ยกเลิก": "Release = OK • Esc = cancel", "[เตือน: ล้นขอบกระดาษ]": "[Warning: off the page]", "[เตือน: ทับเนื้อหาด้านล่าง]": "[Warning: overlaps the content below]",
+    "[เตือน: ทับข้อความด้านข้าง]": "[Warning: overlaps the text beside it]",
+    "[เตือน: ทับข้อความด้านข้าง] ลากขอบขวาหรือซ้ายของกรอบให้แคบลง": "[Warning: overlaps the text beside it] Drag the right or left side to make the box narrower",
+    "[ดันเนื้อหาด้านล่างลง {} มม.]": "[Pushes the content below down {} mm]", "[ดึงเนื้อหาด้านล่างกลับขึ้น {} มม.]": "[Pulls the content below back up {} mm]",
+    "[ย่อตัวอักษรเหลือ {}]": "[Letters shrunk to {}]", "ทับข้อความด้านข้าง": "overlaps the text beside it", "ดึงเนื้อหาด้านล่างกลับขึ้น {} pt": "pulled the content below back up {} pt",
 }
 
 _templates: list = []

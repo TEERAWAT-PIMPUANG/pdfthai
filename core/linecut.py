@@ -88,14 +88,31 @@ def _straight(seg, m) -> bool:
     return min(b[2] - b[0], b[3] - b[1]) < 0.5
 
 
-def _path(ops, how: str, m, r):
-    """เส้นหนึ่งชุด (จนถึงคำสั่งวาด) -> คำสั่งใหม่, หรือ None = ไม่ต้องแก้."""
+def _drop_lines(subs, how: str, m, r):
+    """เส้นตาราง/พื้นช่องหลายชิ้นในคำสั่งวาดเดียว: เอาชิ้นที่อยู่ในกรอบทั้งชิ้นออก ชิ้นอื่น (รวมเส้นที่พาดผ่าน) อยู่ที่เดิม."""
+    out, gone = [], False
+    for sub, closed in subs:
+        stay = [not _inside(_box(s, m), r) for s in sub] if how in _STROKE else [any(not _inside(_box(s, m), r) for s in sub)] * len(sub)
+        gone = gone or not all(stay); at = None
+        for s, ok in zip(sub, stay):
+            if ok:
+                out += ([(s[0], "m")] if s[0] != at else []) + [(tuple(v for q in s[1:] for v in q), "l" if len(s) == 2 else "c")]
+                at = s[-1]
+        if closed and all(stay) and sub:
+            out.append(((), "h"))
+    return out + [((), how)] if gone else None
+
+
+def _path(ops, how: str, m, r, lines: bool = False):
+    """เส้นหนึ่งชุด (จนถึงคำสั่งวาด) -> คำสั่งใหม่, หรือ None = ไม่ต้องแก้. lines = เอาเส้นตรงที่อยู่ในกรอบออกจากชุดด้วย (ย้ายเนื้อหาทั้งแถบ)."""
     subs = _subpaths(ops)
     segs = [s for sub, _c in subs or () for s in sub]
     if not segs or not any(_touch((b := _box(s, m)), (r[0] - 0.01, r[1] - 0.01, r[2] + 0.01, r[3] + 0.01)) or _inside(b, r) for s in segs):
         return None
     if not any(_outside(s, m, r) for s in segs):
         return []                                # อยู่ใต้กรอบทั้งชุด (วัดจากเส้นจริง ไม่ใช่จุดบังคับโค้ง): เอาออกทั้งชุด
+    if lines and how in ("S", "f", "F", "f*") and (how != "S" or all(_straight(s, m) for s in segs)):
+        return _drop_lines(subs, how, m, r)
     if how not in _STROKE:
         return None
     if all(_straight(s, m) for s in segs):       # เส้นตาราง/กรอบที่พาดผ่าน ไม่ใช่ข้อมูล
@@ -121,7 +138,7 @@ def _path(ops, how: str, m, r):
     return out + [((), "S")] if out else []
 
 
-def _stream(doc, raw: bytes, res, ctm, r, deep: int, pdf):
+def _stream(doc, raw: bytes, res, ctm, r, deep: int, pdf, lines: bool = False):
     """คืน (เนื้อใหม่, {ชื่อใหม่: เลขวัตถุ}) หรือ None = ไม่มีอะไรต้องตัด."""
     import pikepdf
     out, path, stack, forms, done, clip = [], [], [], {}, False, False
@@ -132,7 +149,7 @@ def _stream(doc, raw: bytes, res, ctm, r, deep: int, pdf):
         if name in ("W", "W*"):
             clip = True; path.append((operands, op)); continue
         if name in _PAINT:
-            new = None if clip or name == "n" else _path([(o, str(p)) for o, p in path], name, ctm, r)
+            new = None if clip or name == "n" else _path([(o, str(p)) for o, p in path], name, ctm, r, lines)
             if new is None:
                 out += path; out.append((operands, op))
             else:
@@ -149,7 +166,7 @@ def _stream(doc, raw: bytes, res, ctm, r, deep: int, pdf):
             if n and deep < 12 and _M.pdf_to_name(_M.pdf_dict_gets(o, "Subtype")) == "Form":
                 mat = _M.pdf_dict_gets(o, "Matrix"); mine = tuple(_M.pdf_to_real(_M.pdf_array_get(mat, i)) for i in range(6)) if _M.pdf_array_len(mat) == 6 else (1, 0, 0, 1, 0, 0)
                 own = _M.pdf_dict_gets(o, "Resources"); own = own if _M.pdf_is_dict(own) else res
-                sub = _stream(doc, doc.xref_stream(n) or b"", own, _mul(mine, ctm), r, deep + 1, pdf)
+                sub = _stream(doc, doc.xref_stream(n) or b"", own, _mul(mine, ctm), r, deep + 1, pdf, lines)
                 if sub:                          # ฟอร์มอาจถูกวางหลายที่: แก้ในสำเนาของที่นี่เท่านั้น
                     x = doc.get_new_xref(); doc.update_object(x, doc.xref_object(n)); doc.update_stream(x, sub[0]); _name(doc, _obj(doc, x), own, sub[1])
                     done = True; new = f"PDFThaiCut{x}"; forms[new] = x; operands = [pikepdf.Name("/" + new)]
@@ -165,12 +182,24 @@ def _name(doc, form, own, forms: dict[str, int]) -> None:
         _M.pdf_dict_puts(res, "XObject", xo); _M.pdf_dict_puts(form, "Resources", res)
 
 
-def cut(page: pymupdf.Page, rect) -> bool:
-    """ตัดเส้นใต้ rect (พิกัดก่อนหมุน เหมือน black_out) ออกจากเนื้อหน้าและฟอร์มที่หน้านี้ใช้. คืน True ถ้ามีการแก้."""
+def lies_in(page: pymupdf.Page, band) -> bool:
+    """มีเส้นที่อยู่ในแถบนี้ทั้งเส้นไหม (ตามรูปจริง ไม่เผื่อความหนา)."""
+    r = tuple(band)
+    ends = lambda it: [it[1], (it[1][0], it[1][1]), (it[1][2], it[1][3])][1:] if it[0] == "re" else [q for q in it[1:] if len(q) == 2] if it[0] in "lc" else []
+    for d in page.get_cdrawings():
+        if "s" in d["type"] and _touch((d["rect"][0] - 0.01, d["rect"][1] - 0.01, d["rect"][2] + 0.01, d["rect"][3] + 0.01), r):
+            if any((q := ends(it)) and all(r[0] <= x <= r[2] and r[1] <= y <= r[3] for x, y in q) for it in d["items"]):
+                return True
+    return False
+
+
+def cut(page: pymupdf.Page, rect, lines: bool = False) -> bool:
+    """ตัดเส้นใต้ rect (พิกัดก่อนหมุน เหมือน black_out) ออกจากเนื้อหน้าและฟอร์มที่หน้านี้ใช้. คืน True ถ้ามีการแก้.
+    lines = เส้นตารางที่อยู่ใน rect ทั้งเส้นหายด้วย แม้วาดรวมชุดกับเส้นนอก rect (ใช้ตอนย้ายเนื้อหาทั้งแถบ)."""
     import pikepdf
     doc, pdf = page.parent, pikepdf.new()
     r = pymupdf.Rect(rect) * ~page.transformation_matrix; r.normalize()
-    got = _stream(doc, page.read_contents(), resources(page), (1, 0, 0, 1, 0, 0), tuple(r), 0, pdf)
+    got = _stream(doc, page.read_contents(), resources(page), (1, 0, 0, 1, 0, 0), tuple(r), 0, pdf, lines)
     if not got:
         return False
     data, forms = got; _name(doc, _M.pdf_lookup_page_obj(pymupdf._as_pdf_document(doc), page.number), resources(page), forms)

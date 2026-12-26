@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import os
 import re
+from functools import lru_cache
 
 import pymupdf
 
@@ -231,6 +232,14 @@ def html_escape(text: str) -> str:
 _THAI_RE = re.compile(r"[฀-๿]")
 
 
+@lru_cache(maxsize=4096)
+def _thai_words(chunk: str) -> tuple:
+    """ตัดคำไทยของก้อนเดิมซ้ำทุกครั้งที่กดแป้น/ลากกรอบ: จำผลไว้."""
+    os.environ.setdefault("PYTHAINLP_READ_ONLY", "1")  # ไม่สร้างโฟลเดอร์ใน home
+    from pythainlp.tokenize import word_tokenize
+    return tuple(word_tokenize(chunk, engine="newmm", keep_whitespace=True))
+
+
 def tokenize(text: str) -> list[str]:
     """ตัดคำ: ภาษาอังกฤษ/ตัวเลขตัดที่ช่องว่างเท่านั้น (ไม่แยก 'value(s)'),
     ส่วนที่มีอักษรไทยใช้พจนานุกรม PyThaiNLP."""
@@ -240,9 +249,7 @@ def tokenize(text: str) -> list[str]:
             out.append(chunk)
             continue
         try:
-            os.environ.setdefault("PYTHAINLP_READ_ONLY", "1")  # ไม่สร้างโฟลเดอร์ใน home
-            from pythainlp.tokenize import word_tokenize
-            out += word_tokenize(chunk, engine="newmm", keep_whitespace=True)
+            out += _thai_words(chunk)
         except Exception:
             out.append(chunk)
     return out
