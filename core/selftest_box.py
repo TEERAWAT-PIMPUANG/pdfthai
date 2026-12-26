@@ -120,7 +120,7 @@ def _(b):
                 elif way == "type":
                     BlockEditor(d, pa).commit("OTHER", BlockOptions())
                 else:
-                    _pull(d, pa, "right", -30, 0)
+                    _pull(d, pa, "r", -30, 0)
                 got = d[0].get_text()
                 if way in ("delete", "move") and d[0].get_pixmap(clip=(0, 180, 595, 215)).samples != see:
                     bad.append(f"{name} on {t[:9]}, {way}: the form does not look like the empty form")
@@ -176,6 +176,99 @@ def _(b):
         now, low = see(), max(ln.origin.y for ln in lines_on_page(d[0]) if ln.text == "THIRD")
         if not (r.ok and r.pushed > 5 and len(now) == len(was) == 2 and now[0] == was[0] and abs(now[1] - was[1] - r.pushed) < 0.2 and now[1] > low):
             bad.append(f"line {gap} pt below, {wide} pt wide, {drawn}: {was} -> {now}, pushed {r.pushed:.1f}, text ends {low:.1f}")
+    return not bad, "; ".join(bad)[:900]
+
+
+def _framed(kind: str) -> pymupdf.Document:
+    """ข้อความในกรอบ 2 ช่อง แบบที่โปรแกรมต่างๆ วาดเส้น."""
+    d = _doc((50, 60, "ABOVE"), (50, 100, "REMARK: goods are received in good order"), (50, 150, "BELOW"), (300, 150, "SIDE"), (50, 260, "FOOT"), w=420, h=330)
+    p, x0, y0, y1, yb, x1 = d[0], 40, 80, 112, 170, 380
+    segs = [((x0, y), (x1, y)) for y in (y0, y1, yb)] + [((x, y0), (x, yb)) for x in (x0, x1)]
+    rects = [(x0, y0, x1, y1), (x0, y1, x1, yb)]
+    sh = p.new_shape()
+    if kind == "each line":
+        for q in segs:
+            sh.draw_line(*q); sh.finish(width=0.8)
+    elif kind == "all lines at once":
+        for q in segs:
+            sh.draw_line(*q)
+        sh.finish(width=0.8)
+    elif kind == "each box":
+        for q in rects:
+            sh.draw_rect(q); sh.finish(width=0.8)
+    elif kind == "one box":
+        sh.draw_rect(rects[0]); sh.finish(width=0.8)
+    elif kind == "all boxes at once":
+        for q in rects:
+            sh.draw_rect(q)
+        sh.finish(width=0.8)
+    elif kind == "thin fills":
+        for (a, b), (c, e) in segs:
+            sh.draw_rect((a, b, max(c, a + 0.8), max(e, b + 0.8)))
+        sh.finish(color=None, fill=(0, 0, 0))
+    else:                                                # พื้นสี ไม่มีเส้น
+        sh.draw_rect(rects[0]); sh.finish(color=None, fill=(0.8, 0.9, 1)); sh.draw_rect(rects[1]); sh.finish(color=None, fill=(1, 0.9, 0.7))
+    sh.commit(overlay=False)
+    return pymupdf.open("pdf", d.tobytes())
+
+
+@check("text inside a frame or a shaded box grows: the frame grows with it like a table row, no line is crossed, broken or doubled, and shrinks back exactly")
+def _(b):
+    bad = []
+    for kind in ("each line", "all lines at once", "each box", "one box", "all boxes at once", "thin fills", "shaded"):
+        d = _framed(kind); see = lambda: d[0].get_pixmap(dpi=72)
+        was, pa = see(), _find(paragraphs_on_page(d[0]), "REMARK")
+        o, r, _live = _pull(d, pa, "r", -140, 0)
+        now, n = see(), round(r.pushed)
+        row = lambda pic, y: bytes(pic.samples[y * pic.stride:(y + 1) * pic.stride])
+        far = lambda a, z: sum(abs(p - q) > 90 for p, q in zip(a, z))
+        if not r.ok or r.pushed < 10 or r.overlap:
+            bad.append(f"{kind}: {r.message}"); continue
+        grown, last = _find(paragraphs_on_page(d[0]), "REMARK"), 0
+        last = max(ln.origin.y for ln in lines_on_page(d[0]) if ln.origin.x < 60 and 95 < ln.origin.y < 112 + n)
+        edge = [y for y in range(int(last) + 1, 112 + n + 3) if sum(p != q for p, q in zip(row(now, y), row(was, 84))) > 300]
+        if not edge or abs(edge[0] - 112 - r.pushed) > 1.6 or edge[0] < last:
+            bad.append(f"{kind}: bottom of the frame at {edge[:2]}, text ends {last:.0f}, pushed {r.pushed:.1f}")
+        sides = [y for y in range(82, (110 if kind == "one box" else 168) + n) if kind != "shaded" and not all(min(now.pixel(x + k, y)[0] for k in (-1, 0, 1)) < 200 for x in (40, 380))]
+        if sides:
+            bad.append(f"{kind}: side lines broken at {sides[:4]}")
+        new = BS.keep(pa, pa.text, o, r)
+        back = next((q for q in BS.apply(paragraphs_on_page(d[0]), [new]) if q.kept is new), None)
+        if grown is None or back is None:
+            bad.append(f"{kind}: box lost"); continue
+        _pull(d, back, "r", 140, 0)
+        if (n := far(see().samples, was.samples)) > 40:
+            bad.append(f"{kind}: made wide again, {n} dots differ from the first page")
+    return not bad, "; ".join(bad)[:900]
+
+
+@check("what is below moves inside the file itself: words, pictures, clipped table cells (Word) and forms move as one, moved back = the same page")
+def _(b):
+    from .shove import shove
+    bad = []
+    cell = lambda x, y, w, h, t: f"q {x} {700 - y - h} {w} {h} re W* n BT /helv 11 Tf 1 0 0 1 {x + 5} {700 - y - 14} Tm ({t}) Tj ET Q"
+    raw = "\n".join([cell(50, 80, 200, 20, "TOP CELL"), cell(50, 105, 200, 20, "MOVE CELL"), cell(260, 105, 200, 120, "TALL CELL"), "q 260 475 200 120 re W* n BT /helv 11 Tf 1 0 0 1 265 480 Tm (TALL CELL END) Tj ET Q",
+                     "BT /helv 11 Tf 14 TL 55 560 Td (LINE A) Tj T* (LINE B) Tj (LINE C) ' 90 Tz 0 -14 Td [(LI) -200 (NE D)] TJ ET",
+                     "q 1 0 0 -1 0 700 cm BT /helv 1 Tf 11 0 0 -11 55 215 Tm (UPSIDE) Tj ET Q", "q 0 0 1 rg 300 520 40 30 re W n 280 510 90 60 re f Q", "0.8 w 50 470 m 460 470 l S"])
+    for deep in range(3):
+        d = pymupdf.open(); p = d.new_page(width=500, height=700); p.insert_font("helv")
+        pic = pymupdf.Pixmap(pymupdf.csGRAY, (0, 0, 8, 8), False); pic.clear_with(90); p.insert_image((100, 180, 130, 210), pixmap=pic)
+        x = d.get_new_xref(); d.update_object(x, "<<>>"); d.update_stream(x, p.read_contents() + b"\n" + raw.encode()); p.set_contents(x)
+        for _k in range(deep):                           # ซ้อนอยู่ในฟอร์ม (ไฟล์ที่รวม/พิมพ์มา)
+            o = pymupdf.open(); o.new_page(width=500, height=700).show_pdf_page(pymupdf.Rect(0, 0, 500, 700), d, 0); d = pymupdf.open("pdf", o.tobytes())
+        see = lambda: d[0].get_pixmap(dpi=72).samples
+        was, n = see(), 500 * 3
+        if not shove(d[0], 102, 260, 26):
+            bad.append(f"level {deep}: refused"); continue
+        now = see(); far = lambda a, z: sum(abs(p - q) > 90 for p, q in zip(a, z))
+        if far(was[:101 * n], now[:101 * n]) or far(was[104 * n:258 * n], now[130 * n:284 * n]) > 30:
+            bad.append(f"level {deep}: above differs {far(was[:101 * n], now[:101 * n])}, moved part differs {far(was[104 * n:258 * n], now[130 * n:284 * n])}")
+        if not shove(d[0], 128, 286, -26) or far(was, see()):
+            bad.append(f"level {deep}: moved back is not the same page")
+        # แถบจบกลางช่องตาราง: ข้อความท้ายช่องที่ไม่ได้เลื่อนต้องไม่โดนกรอบตัดขอบบัง
+        tail = lambda a: b"".join(a[y * n + 260 * 3:(y + 1) * n] for y in range(211, 224))
+        if not shove(d[0], 102, 190, -26) or tail(was) != tail(see()):
+            bad.append(f"level {deep}: text below the moved part is hidden")
     return not bad, "; ".join(bad)[:900]
 
 
@@ -269,8 +362,8 @@ class _Mouse:
         return self.send(QEvent.MouseMove, pos, Qt.NoButton, Qt.NoButton)
 
     def press(self, pos):
-        from PySide6.QtCore import QEvent, Qt
-        self.hover(pos); self.to = self.send(QEvent.MouseButtonPress, pos, Qt.LeftButton, Qt.LeftButton); self.at = pos
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        self.hover(pos); self.to = self.send(QEvent.MouseButtonPress, pos, Qt.LeftButton, Qt.LeftButton); self.at = QPointF(pos)
 
     def pull(self, dx, dy, steps=5):
         from PySide6.QtCore import QEvent, QPointF, Qt
@@ -410,7 +503,7 @@ def _(b):
         act(); b.pump(120)
         if name == "delete key" and m.para("REMARK") is None:
             bad.append("Delete during a drag deletes the box")
-        if name in ("Esc", "delete key"):
+        if name == "delete key":
             QTest.keyClick(m.pw, Qt.Key_Escape)
         m.release()
         m.hover(at); b.pump(60)
@@ -472,16 +565,19 @@ def _(b):
     from PySide6.QtCore import QPointF
     d = pymupdf.open()
     for t in ("ALPHA", "BRAVO", "CHARLIE"):
-        d.insert_pdf(_doc((60, 100, f"{t} {TERMS}"[:70]), (60, 300, "LAST LINE")))
+        d.insert_pdf(_doc((60, 100, f"{t} {TERMS}"[:70]), (60, 125, "NEXT LINE"), (60, 300, "LAST LINE")))
     w = b.win(d, mode="edittext"); v = w.viewer; bad = []; z = v.zoom
     m = _Mouse(b, w, 1); v.goto(1); b.pump(200)
     m.drag(m.spot("BRAVO", "r"), -200 * z, 0); box = m.para("BRAVO").box
-    if not box:
-        return False, "no box after the drag"
+    if not box or m.para("BRAVO").kept.pushed < 5:
+        return False, f"box {box} after the drag, nothing pushed down"
     m.drag(m.spot("BRAVO", "b"), 0, 50 * z); box = m.para("BRAVO").box
     m.drag(m.spot("BRAVO", "t") + QPointF(-50, 0), 30 * z, 40 * z); now = m.para("BRAVO").box
     if not now or not box[3] or max(abs(now[0] - box[0] - 30), abs(now[1] - box[1] - 40), abs(now[3] - box[3] - 40)) > 1.5:
         bad.append(f"moved: {box} -> {now}")
+    k = _find(v.paras_on(1), "BRAVO").kept
+    if k.pushed or k.reach:                              # ใต้ที่ใหม่ไม่มีอะไรที่กรอบนี้เคยดันลง: ลากกว้างแล้วต้องไม่ดึงใครขึ้น
+        bad.append(f"moved box still remembers what it pushed at the old place: {k.pushed:.0f} pt")
     w.reorder_pages([1, 0, 2]); b.pump(200)
     at = next(i for i in range(3) if "BRAVO" in v.doc[i].get_text())
     pa = _find(v.paras_on(at), "BRAVO")

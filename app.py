@@ -3952,7 +3952,7 @@ class MainWindow(QMainWindow):
         mm = lambda v: v * 25.4 / 72
         self.viewer.hover = None
         if para.kept:                        # กรอบที่ลากขนาดไว้ ตามข้อความไป
-            self.viewer.boxes[index] = [k.moved(dx, dy) if k is para.kept else k for k in self.viewer.boxes.get(index, [])]
+            self.viewer.boxes[index] = [k.carried(dx, dy) if k is para.kept else k for k in self.viewer.boxes.get(index, [])]
         self.viewer.clear_review(index, para.bbox)
         self._changed(f"ย้าย{kind} หน้า {index + 1}: \"{para.text[:30]}\" ({mm(dx):+.0f}, {mm(dy):+.0f} มม.)",
                       rebuild=False, pages=[index])

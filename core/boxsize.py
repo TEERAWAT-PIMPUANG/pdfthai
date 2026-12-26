@@ -25,11 +25,16 @@ class Kept:
     align: str = "left"
     justified: bool = False
     pushed: float = 0.0     # เนื้อหาด้านล่างถูกดันลงเพราะกรอบนี้กี่ pt (ลากกว้างกลับ = ดึงกลับขึ้น)
+    reach: float = 0.0      # ดันถึงตรงไหนของหน้า (ตำแหน่งหลังดัน): ดึงกลับต้องเป็นชุดเดียวกัน ไม่งั้นท้ายกระดาษค้างอยู่ที่ใหม่
     full: float = 1.0       # ตัวอักษรถูกย่อให้พอดีที่: ขนาดเดิมเป็นกี่เท่าของตอนนี้ (ลากกว้างกลับ = ได้ขนาดเดิมคืน)
 
     def moved(self, dx: float, dy: float) -> "Kept":
         a, b, c, d = self.box
         return replace(self, rows=tuple((x + dx, y + dy, t) for x, y, t in self.rows), box=(a + dx, b + dy, c + dx, d + dy if d else 0))
+
+    def carried(self, dx: float, dy: float) -> "Kept":
+        """ผู้ใช้ลากกล่องไปที่อื่น: ใต้ที่ใหม่ไม่มีอะไรที่กรอบนี้เคยดันลง."""
+        return replace(self.moved(dx, dy), pushed=0.0, reach=0.0)
 
 
 def _plain(t: str) -> str:
@@ -42,9 +47,11 @@ def keep(para, text: str, opts, res) -> Kept | None:
     if not box or not rows or any(r.z <= r.a for r in rows):
         return None
     want = opts.size_k if abs(opts.size_k - 1) > 1e-3 or not para.kept else para.kept.full
+    down = max(0.0, (para.kept.pushed if para.kept else 0.0) + res.pushed)
+    reach = (res.push[1] + res.push[2] if res.push else para.kept.reach if para.kept else 0.0) if down > 0.5 else 0.0
     return Kept(tuple((r.x, r.y, _plain(text[r.a:r.z])) for r in rows),
                 tuple("\n" if text[r.nxt - 1:r.nxt] == "\n" else " " if r.nxt > r.z else "" for r in rows[:-1]),
-                box, para.align, para.justified, max(0.0, (para.kept.pushed if para.kept else 0.0) + res.pushed), want / res.plan.k if want / res.plan.k > 1.001 else 1.0)
+                box, para.align, para.justified, down, reach, want / res.plan.k if want / res.plan.k > 1.001 else 1.0)
 
 
 def _runs(p, gone: set) -> list:
@@ -141,7 +148,10 @@ def apply(paras: list, kept: list) -> list:
 
 def pushed(kept: list, push: tuple | None) -> list:
     """เนื้อหาถูกดันลง (BlockResult.push = จาก y, ถึง y, ระยะ): กรอบตามข้อความของมันไป."""
-    return [k.moved(0, push[2]) if push[0] <= k.rows[0][1] <= push[1] else k for k in kept] if push else kept
+    if not push:
+        return kept
+    low = lambda k: replace(k, reach=k.reach + push[2]) if push[0] <= k.reach <= push[1] + 0.5 else k
+    return [low(k.moved(0, push[2]) if push[0] <= k.rows[0][1] <= push[1] else k) for k in kept]
 
 
 # ------------------------------------------------------------------ จุดจับ

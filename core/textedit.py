@@ -881,13 +881,32 @@ def _insert_lines(page, rect, lines, font_bytes, ext, size, color, lh):
     return insert_text_box(page, rect, "<br>".join(html_escape(t) for t in lines), css, font_bytes, fname, scale_low=1)
 
 
+def _edges(d: dict) -> list[pymupdf.Rect]:
+    """ชิ้นของรูปวาด 1 ชุดที่ข้อความห้ามทับ: เส้นทีละเส้น (หลายเส้นอยู่ในชุดเดียวกันได้) และขอบล่างของกรอบ/พื้นสีที่ข้อความอยู่ข้างใน."""
+    w = max(d.get("width") or 0, 0.2) / 2 if "s" in d["type"] else 0.1
+    fat = lambda r: r + (-w, -w, w, w) if min(r.width, r.height) <= 0 else r        # เส้นแนวนอน/ตั้งสูง/กว้าง 0: ก็เป็นเนื้อหา
+    if len(d["items"]) > 400:                            # ภาพวาด/แผนที่
+        return [fat(pymupdf.Rect(d["rect"]))]
+    seen = "s" in d["type"] or min(d.get("fill") or (1,)) < 0.97                      # พื้นขาว: ไม่มีใครเห็นขอบ
+    out = []
+    for it in d["items"]:
+        r = pymupdf.Rect(it[1]) if it[0] == "re" else it[1].rect if it[0] == "qu" else None
+        if r is None:
+            q = [pymupdf.Point(p) for p in it[1:]]
+            r = pymupdf.Rect(min(p.x for p in q), min(p.y for p in q), max(p.x for p in q), max(p.y for p in q))
+        elif seen and r.height >= 3:
+            out.append(fat(pymupdf.Rect(r.x0, r.y1, r.x1, r.y1)))
+        out.append(fat(r))
+    return out
+
+
 def _content_items(page) -> list[pymupdf.Rect]:
     # ข้อความ: ขอบบน = หัวตัวอักษรที่เห็น (กรอบของฟอนต์ไทยสูงเลยขึ้นไปถึงบรรทัดบน: บรรทัดชิดใต้ย่อหน้าเคยไม่ถูกนับว่าอยู่ข้างล่าง)
     items = [pymupdf.Rect(l.bbox) if l.ocr else pymupdf.Rect(l.bbox.x0, max(l.bbox.y0, l.origin.y - l.size * 0.65), l.bbox.x1, l.bbox.y1) for l in lines_on_page(page)]
     try:
         for d in page.get_drawings():
-            r, w = pymupdf.Rect(d["rect"]), max(d["width"] or 0, 0.2) / 2
-            items.append(r + (-w, -w, w, w) if min(r.width, r.height) <= 0 else r)      # เส้นตารางแนวนอน/ตั้งสูง/กว้าง 0: ก็เป็นเนื้อหา ข้อความห้ามทับ
+            if d["rect"].height < page.rect.height * 0.9:
+                items += _edges(d)
     except Exception:
         pass
     for info in page.get_image_info():
@@ -923,9 +942,14 @@ def split_text(page, y_from: float, y_to: float) -> tuple[list, list]:
     return out
 
 
-def _shift_down(page, y_from: float, y_to: float, dy: float) -> None:
-    """ย้ายทุกอย่างในแถบ y_from..y_to ลงไป dy (ข้อความยังเป็นข้อความ ค้นหา/แก้ได้)."""
+def _shift_down(page, y_from: float, y_to: float, dy: float, photo=None) -> None:
+    """ย้ายทุกอย่างในแถบ y_from..y_to ลงไป dy (ข้อความยังเป็นข้อความ ค้นหา/แก้ได้). photo = ภาพสแกนที่ข้อความนี้อยู่ข้างใน."""
+    from .shove import shove
     from .textmove import lift
+    if shove(page, y_from, y_to, dy, photo):
+        shift_marks(page, y_from, y_to, dy)
+        return
+    # ทำในที่เดิมไม่ได้ (ลวดลายพื้น หน้ากากโปร่งใส): ตัดเป็นสำเนาแล้ววางที่ใหม่
     doc = page.parent
     band = pymupdf.Rect(page.rect.x0, y_from, page.rect.x1, y_to)
     # หัวตัวอักษร/วรรณยุกต์ที่ยื่นเลยขอบบนของแถบ (บรรทัดชิดกัน) โดนตัดตามแถบ: ยกบรรทัดนั้นทั้งบรรทัดแยกไปวาง
@@ -1422,16 +1446,14 @@ def _hide(page, para: Paragraph, which) -> None:
 
 def _push_down(page, para: Paragraph, push: tuple) -> None:
     """ดันเนื้อหาด้านล่างลง. ภาพสแกนที่ถูกตัดเลื่อนลง: ช่องที่เปิดออกเป็นสีพื้นกระดาษ ไม่ใช่แถบขาว."""
-    _shift_down(page, *push)
-    bg = next((c[1] for c in para.cover if c), None)
     at = para.first.bbox
-    for i in page.get_image_info() if bg else []:
-        r = pymupdf.Rect(i["bbox"])
-        if r.x0 <= at.x0 and r.x1 >= at.x1 and r.y0 <= at.y0:
-            gap = pymupdf.Rect(r.x0, push[0] - 1, r.x1, push[0] + push[2] + 1) & page.rect      # เผื่อ 1 pt: จุดภาพที่ถูกตัดกลางจุดเป็นสีขาว
-            if not gap.is_empty:
-                paint_over(page, gap, bg)
-            break
+    bg = next((c[1] for c in para.cover if c), None)
+    scan = next((r for r in (pymupdf.Rect(i["bbox"]) for i in (page.get_image_info() if bg else [])) if r.x0 <= at.x0 and r.x1 >= at.x1 and r.y0 <= at.y0), None)
+    _shift_down(page, *push, scan)
+    if scan:
+        gap = pymupdf.Rect(scan.x0, push[0] - 1, scan.x1, push[0] + push[2] + 1) & page.rect      # เผื่อ 1 pt: จุดภาพที่ถูกตัดกลางจุดเป็นสีขาว
+        if not gap.is_empty:
+            paint_over(page, gap, bg)
 
 
 def draw_underlines(page, tmp, text: str, sf: StyledFonts, rows: list, size: float, dx: float = 0.0, dy: float = 0.0) -> None:
@@ -1473,17 +1495,25 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
     drops = [(by, lift(page, [lines[i] for i in ii])) for by, ii in move.items()]      # ยกบรรทัดที่ต้องเลื่อนออกก่อน (เหมือนเดิมทุกจุด)
     _hide(page, para, [i for i in range(len(lines)) if i not in stay and all(i not in ii for ii in move.values())])
     grow, below = bottom - sp.old_bottom, sp.below
+    same = para.kept.reach if opts.box and para.kept and para.kept.pushed > 0.5 else 0.0
 
     def room(items, step):           # (เลื่อนลงได้อีกเท่าไร, ขอบล่าง) ของเนื้อหาหลัก ไม่รวมท้ายกระดาษที่แยกห่างลงไป
-        end = items[0].y1
+        end, full = items[0].y1, max(r.y1 for r in items)
+        if same and (held := [r.y1 for r in items if r.y1 <= same + 0.5]):      # กรอบนี้เคยดันแล้ว: ดัน/ดึงชุดเดิม
+            end = max(held)
+            return next((r.y0 - 4 - end for r in items if r.y0 > end), sp.page_limit + 10 - end), end
         for r in items[1:]:
             if r.y0 > end + step + 6 and r.y0 > page.rect.height * 0.85:
+                return r.y0 - 4 - end, end
+            if r.y0 > end + step + 6 and sp.page_limit + 10 - full < step:       # ท้ายหน้าเต็ม: ดันแค่ก่อนถึงช่องว่างที่พอ
                 return r.y0 - 4 - end, end
             end = max(end, r.y1)
         return sp.page_limit + 10 - end, end
     if grow > 0.5 and below and bottom > sp.next_top - 1 and opts.push and not opts.fit:
         items = sorted(below, key=lambda r: r.y0)
         free, end = room(items, grow)
+        if free < grow and same:
+            same = 0.0; free, end = room(items, grow)
         if free < grow:              # ที่ว่างไม่พอให้คงระยะห่างเดิม: เลื่อนเท่าที่พ้นกัน ดีกว่าปล่อยให้ทับ
             need = bottom + first.size * 0.35 - sp.next_top
             free, end = room(items, need)
