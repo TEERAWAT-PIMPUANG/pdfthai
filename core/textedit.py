@@ -390,13 +390,20 @@ def _symbols(doc, x: int) -> list[tuple[int, int]]:
     return [(ord(u), g) for g, u in _parse_cmap(doc.xref_stream(int(v.split()[0]))).items() if len(u) == 1 and "\ue000" <= u <= "\uf8ff"]
 
 
+def _inner_name(doc, x: int) -> str:
+    """ชื่อของฟอนต์ชั้นใน (Type0 -> DescendantFonts): MuPDF รายงานชื่อนี้กับข้อความ ซึ่งไม่ตรงกับชื่อชั้นนอกได้."""
+    sub = re.search(r"(\d+) \d+ R", doc.xref_get_key(x, "DescendantFonts")[1])
+    name = doc.xref_get_key(int(sub[1]), "BaseFont")[1] if sub else ""
+    return _base_font_name(re.sub(r"#([0-9A-Fa-f]{2})", lambda m: chr(int(m[1], 16)), name.lstrip("/")))
+
+
 def _embedded_font(doc, page, font: str) -> tuple[bytes, str] | None:
     plain = lambda n: re.sub(r"regular$", "", _norm(n))
 
     def named(pg) -> list[tuple[int, str]]:
         fonts = [(f[0], f[1], _base_font_name(f[3])) for f in pg.get_fonts(full=True) if f[1] not in ("n/a", "")]
-        # ชื่อในไฟล์กับชื่อที่อ่านได้ต่างกันได้ ("Cordia New Regular" = "CordiaNew")
-        return [f[:2] for f in fonts if f[2] == font] or [f[:2] for f in fonts if plain(f[2]) == plain(font)]
+        # ชื่อในไฟล์กับชื่อที่อ่านได้ต่างกันได้ ("Cordia New Regular" = "CordiaNew", ชั้นใน "ABC-Roman" ของชั้นนอก "ABC Regular")
+        return [f[:2] for f in fonts if f[2] == font] or [f[:2] for f in fonts if plain(f[2]) == plain(font)] or [f[:2] for f in fonts if _inner_name(doc, f[0]) == font]
     got: dict[bytes, str] = {}
     marks: dict[tuple, None] = {}
     here = named(page)
@@ -1391,6 +1398,7 @@ class Space:
     page_limit: float
     old_bottom: float
     frame: reflow.Frame | None = None      # ผู้ใช้ลากขนาดกรอบไว้
+    wide: list = field(default_factory=list)   # เนื้อหาถัดลงไปทั้งความกว้างหน้า (ดันทั้งแถบ: คอลัมน์ข้างๆ ก็ต้องลงไปด้วยกัน)
     floor: float = 0.0                     # ขอบล่างที่ผู้ใช้ลากไว้: ข้อความใช้ที่ได้ถึงตรงนี้
 
 
@@ -1406,11 +1414,12 @@ def surroundings(page: pymupdf.Page, para: Paragraph, box: tuple | None = None, 
     else:
         x0, right, lh = block_room(page, para)
     mine = [u[0] for l in para.lines for u in l.under_rules]       # เส้นใต้ของย่อหน้านี้เอง ไม่ใช่เนื้อหาถัดลงไป
-    below = [r for r in (_content_items(page) if items is None else items)
-             if not any(abs(r.y0 - m.y0) < 2 and r.x0 >= m.x0 - 2 and r.x1 <= m.x1 + 2 and r.height < 3 for m in mine)
-             and r.y0 >= old_bottom - 0.5 and r.x1 > x0 and r.x0 < right and not r.intersects(pb) and not r.intersects(now)]
+    wide = [r for r in (_content_items(page) if items is None else items)
+            if not any(abs(r.y0 - m.y0) < 2 and r.x0 >= m.x0 - 2 and r.x1 <= m.x1 + 2 and r.height < 3 for m in mine)
+            and r.y0 >= old_bottom - 0.5 and not r.intersects(pb) and not r.intersects(now)]
+    below = [r for r in wide if r.x1 > x0 and r.x0 < right]
     return Space(x0, right, lh, below, min((r.y0 for r in below), default=page.rect.y1), page.rect.y1 - 14, old_bottom,
-                 frame, box[3] if box else 0.0)
+                 frame, wide, box[3] if box else 0.0)
 
 
 def solve(para: Paragraph, text: str, sf: StyledFonts, opts: BlockOptions, sp: Space) -> tuple[reflow.Plan, float]:
@@ -1510,7 +1519,7 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
             end = max(end, r.y1)
         return sp.page_limit + 10 - end, end
     if grow > 0.5 and below and bottom > sp.next_top - 1 and opts.push and not opts.fit:
-        items = sorted(below, key=lambda r: r.y0)
+        items = sorted(sp.wide, key=lambda r: r.y0)
         free, end = room(items, grow)
         if free < grow and same:
             same = 0.0; free, end = room(items, grow)
@@ -1528,9 +1537,9 @@ def apply_block(page: pymupdf.Page, para: Paragraph, new_text: str, sf: StyledFo
     elif below and bottom > sp.next_top + 0.5:
         res.overlap = True
     elif opts.box and para.kept and para.kept.pushed > 0.5 and grow < -0.5 and opts.push and below:
-        back = min(para.kept.pushed, -grow, sp.next_top - bottom - 1)      # ลากกรอบแคบแล้วลากกว้างกลับ: เนื้อหาที่เคยดันลงกลับที่เดิม
+        back = min(para.kept.pushed, -grow, sp.next_top - bottom - min(1, max(0, sp.next_top - sp.old_bottom)))      # ลากกรอบแคบแล้วลากกว้างกลับ: เนื้อหาที่เคยดันลงกลับที่เดิม
         if back > 0.5:
-            _free, end = room(sorted(below, key=lambda r: r.y0), 0)
+            _free, end = room(sorted(sp.wide, key=lambda r: r.y0), 0)
             res.push, res.pushed = ((max(sp.old_bottom, bottom) + sp.next_top) / 2, end + 1, -back), -back
             _push_down(page, para, res.push)
     if not below and bottom > sp.page_limit:

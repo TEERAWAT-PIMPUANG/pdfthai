@@ -176,6 +176,13 @@ def _(b):
         now, low = see(), max(ln.origin.y for ln in lines_on_page(d[0]) if ln.text == "THIRD")
         if not (r.ok and r.pushed > 5 and len(now) == len(was) == 2 and now[0] == was[0] and abs(now[1] - was[1] - r.pushed) < 0.2 and now[1] > low):
             bad.append(f"line {gap} pt below, {wide} pt wide, {drawn}: {was} -> {now}, pushed {r.pushed:.1f}, text ends {low:.1f}")
+    # แถบที่ดันกว้างทั้งหน้า: ของคอลัมน์ขวาที่อยู่ต่ำกว่าต้องลงไปด้วย ไม่งั้นถูกทับ
+    d = _doc((45, 200, "SHORT NOTE HERE THAT WRAPS"), (45, 230, "LEFT END"), (400, 245, "SIGN HERE"), (400, 262, "DATE"))
+    y = lambda: {ln.text: round(ln.origin.y, 1) for ln in lines_on_page(d[0])}
+    was, pa = y(), _find(paragraphs_on_page(d[0]), "SHORT")
+    r = _pull(d, pa, "r", -110, 0)[1]
+    if {round(y()[k] - was[k] - r.pushed, 1) for k in ("LEFT END", "SIGN HERE", "DATE")} != {0} or r.pushed < 5:
+        bad.append(f"side column: {was} -> {y()}, pushed {r.pushed:.1f}")
     return not bad, "; ".join(bad)[:900]
 
 
@@ -288,6 +295,14 @@ def _(b):
         bad.append(f"font: {kind}")
     if _words(d[0]) != words:
         bad.append("words changed")
+    # ไฟล์ Print to PDF: ฟอนต์ชั้นนอกกับชั้นในชื่อไม่เหมือนกัน และชื่อที่อ่านได้คือชั้นใน
+    d = _doc((60, 100, "PLAIN WORDS")); BlockEditor(d, paragraphs_on_page(d[0])[0]).commit("PLAIN WORD", BlockOptions())
+    x = next(f[0] for f in d.get_page_fonts(0) if f[2] == "Type0" and "arabun" in f[3] and f[0] > 6)
+    sub = int(d.xref_get_key(x, "DescendantFonts")[1].strip("[]").split()[0])
+    d.xref_set_key(x, "BaseFont", "/ABC#20Regular"); d.xref_set_key(sub, "BaseFont", "/ABC-Roman")
+    d = pymupdf.open("pdf", d.tobytes()); pa = paragraphs_on_page(d[0])[0]
+    if pa.first.font != "ABC-Roman" or (kind := BlockEditor(d, pa).font_for(pa.text)[3]) != "embedded":
+        bad.append(f"font inside named differently: {pa.first.font}, {kind}")
     return not bad, "; ".join(bad)
 
 
@@ -563,9 +578,10 @@ def _(b):
 @check("box size follows its text: when the box is moved, pages change places, a page is deleted or the text is deleted")
 def _(b):
     from PySide6.QtCore import QPointF
+    from .pagetree import insert_pages
     d = pymupdf.open()
     for t in ("ALPHA", "BRAVO", "CHARLIE"):
-        d.insert_pdf(_doc((60, 100, f"{t} {TERMS}"[:70]), (60, 125, "NEXT LINE"), (60, 300, "LAST LINE")))
+        insert_pages(d, _doc((60, 100, f"{t} {TERMS}"[:70]), (60, 125, "NEXT LINE"), (60, 300, "LAST LINE")))
     w = b.win(d, mode="edittext"); v = w.viewer; bad = []; z = v.zoom
     m = _Mouse(b, w, 1); v.goto(1); b.pump(200)
     m.drag(m.spot("BRAVO", "r"), -200 * z, 0); box = m.para("BRAVO").box
