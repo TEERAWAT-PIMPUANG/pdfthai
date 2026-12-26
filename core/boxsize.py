@@ -109,7 +109,7 @@ def _find(lines: list, x: float, y: float, t: str) -> tuple | None:
         full = ln.lead + ln.text
         if not want or len(ln.at) != len(full) or len(ln.wide) != len(full):
             continue
-        starts = [i for i, v in enumerate(ln.at) if abs(v - x) < 1.5 and abs((ln.ys[i] if len(ln.ys) == len(full) else ln.origin.y) - y) < 0.8 and (not i or full[i - 1].isspace() or full[i].isspace() or i == len(ln.lead))] if got is None else [0]
+        starts = [i for i, v in enumerate(ln.at) if abs(v - x) < 1.5 and abs((ln.ys[i] if len(ln.ys) == len(full) else ln.origin.y) - y) < 0.8] if got is None else [0]
         for a in sorted(starts, key=lambda i: abs(ln.at[i] - x)):
             z, n = a, 0
             while z < len(full) and n < len(want) and (full[z].isspace() or full[z] == want[n]):

@@ -231,7 +231,8 @@ def _by_form(page, lines: list, over: list, ops: list) -> tuple[bytes, bytes, bo
     table = {i: _grid(cs) for i, cs in inside.items()}
     has = lambda i, x, y, c: _alike(table[i], x, y, c)
     mine = [p for g in _own(lines).values() for p in g]
-    own = {i for i in forms if sum(has(i, *p) for p in mine) > (0 if len(mine) < 4 else 1)}        # ตรงตัวเดียว = บังเอิญ (อีกกล่องขึ้นต้นด้วยตัวเดียวกันที่จุดเดียวกัน)
+    size = {i: sum(not c.isspace() for _x, _y, c in cs) for i, cs in inside.items()}
+    own = {i for i in forms if (n := sum(has(i, *p) for p in mine)) and (n > 1 or len(mine) < 4 or n == size[i])}      # ตรงตัวเดียวจากหลายตัว = บังเอิญ (อีกกล่องขึ้นต้นด้วยตัวเดียวกันที่จุดเดียวกัน)
     if own and all(any(has(i, *p) for i in own) for p in mine):
         kept = {str(a[0]) for i, (a, o) in enumerate(ops) if o == "Do" and i not in own}
         return only(own), without(own), False, [n[1:] for n in {str(ops[i][0][0]) for i in own} - kept]

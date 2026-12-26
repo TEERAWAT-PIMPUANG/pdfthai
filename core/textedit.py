@@ -193,6 +193,8 @@ def _cell_segments(spans: list, vr: list) -> list[list]:
             y, z = c["origin"][1], spans[si]["size"]
             if base and abs(y - base[0]) > z * 0.35 and abs(z - base[1]) < z * 0.1:
                 cuts.append((prev, i)); run_x1 = None
+            elif run_x1 is not None and c["bbox"][0] < run_x1 - z * 0.3 and not (chars[prev][1]["c"] == c["c"] and abs(chars[prev][1]["origin"][0] - c["origin"][0]) < z * 0.15):
+                cuts.append((prev, i)); run_x1 = None    # ถอยหลังมาทับตัวก่อนหน้า: ข้อความอื่นที่วางเกยท้าย (ไม่ใช่ตัวเดิมเขียนซ้ำให้ดูหนา)
             base = y, z
         if run_x1 is not None:
             size = spans[si]["size"]

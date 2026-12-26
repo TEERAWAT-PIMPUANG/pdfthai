@@ -88,6 +88,25 @@ def _(b):
             left = [x for x in range(1, raw.xref_length()) if raw.xref_get_key(x, "Subtype")[1] == "/Form" and re.search(rb"T[jJ]", raw.xref_stream(x) or b"")]
             if way == "delete" and left:
                 bad.append(f"{name}: the deleted text still lies in the file")
+    # กล่องหลายบรรทัด บางบรรทัดมีตัวเดียว (":") ทับข้อความอื่น; กล่องที่หัวเกยท้ายข้อความอื่นในแถวเกือบเดียวกัน
+    d = _doc((60, 100, "CUT OFF :"), (45, 126.4, "PAPERLESS CODE"), (300, 300, "THE EDGE"))
+    on = _find(paragraphs_on_page(d[0]), "CUT")
+    for right in (-3, -20):                              # ลากสองครั้ง: ":" ตกบรรทัดก่อน แล้วเลื่อนลงอีก = อยู่ชั้นของตัวเอง
+        x0, y0, x1, _y1 = on.box or tuple(on.frame)
+        o = BlockOptions(push=False, box=(x0, y0, x1 + right, 0))
+        new = BS.keep(on, on.text, o, BlockEditor(d, on).commit(on.text, o))
+        on = next((q for q in BS.apply(paragraphs_on_page(d[0]), [new]) if q.kept is new), None)
+        if on is None:
+            return False, "the narrow box is not found on top of the other text"
+    if len(on.lines) != 3:
+        bad.append(f"the narrow box has {len(on.lines)} lines, not 3")
+    delete_paragraph(d, on)
+    if _words(d[0]) != ["CODE", "EDGE", "PAPERLESS", "THE"]:
+        bad.append(f"box with a line of one character, delete: {_words(d[0])}")
+    d = _doc((60, 100, "PREPARED BY"), (100, 200, "ON THE EDGE")); end = max(ln.bbox.x1 for ln in lines_on_page(d[0]) if "EDGE" in ln.text)
+    move_paragraph(d, _find(paragraphs_on_page(d[0]), "PREP"), end - 7 - 60, 99)
+    if sorted(q.text for q in paragraphs_on_page(d[0])) != ["ON THE EDGE", "PREPARED BY"]:
+        bad.append(f"box over the end of another line reads as {[q.text for q in paragraphs_on_page(d[0])]}")
     d = _doc((60, 100, "9876543210"), (60, 200, "0123456789"))               # ตัวเลขกว้างเท่ากันทุกตัว: ทับกันพอดีทุกตำแหน่ง ต่างกันแค่ตัวอักษร
     move_paragraph(d, _find(paragraphs_on_page(d[0]), "987"), 0, 100)
     pa = next((q for q in paragraphs_on_page(d[0]) if "987" in q.text), None)
