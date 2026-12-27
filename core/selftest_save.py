@@ -476,49 +476,20 @@ def _(b):
     return not bad, "; ".join(bad)[:900] or "ok"
 
 
-@check("English window: every command, tool, menu, panel and window — no Thai word of the program is left, and every question can be answered")
-def _(b):
-    import re
-    from PySide6.QtCore import QTimer
+def tour(b, look, note=lambda s: None, where=None) -> tuple[int, int]:
+    """เปิดทุกคำสั่ง เครื่องมือ เมนู แผง และหน้าต่างของโปรแกรม แล้วส่งให้ look(หน้าต่าง) ดูทีละอัน (ดูอย่างเดียว).
+    ใช้ร่วมกัน: เทสต์ภาษาอังกฤษ (ข้อความ) และเทสต์ธีม (ความชัดของไอคอน/ตัวหนังสือ/ตัวเลื่อน). คืน (จำนวนคำสั่ง, จำนวนหน้าต่าง)."""
+    from types import SimpleNamespace as NS
+    from PySide6.QtCore import QPoint, QTimer
     from PySide6.QtGui import QAction, QContextMenuEvent
+    from PySide6.QtWidgets import QComboBox, QDialog, QFileDialog, QMenu
     from shiboken6 import isValid
-    from . import i18n, recent
-    from PySide6.QtWidgets import (QAbstractButton, QComboBox, QDialog, QFileDialog, QGroupBox, QLabel, QLineEdit, QListWidget, QMenu, QPlainTextEdit, QSpinBox, QDoubleSpinBox,
-                                   QTableWidget, QTabWidget, QWidget)
-    thai, left, wins, qa = re.compile("[\u0e01-\u0e5b]"), {}, set(), b.qa; b.close(); where = ["start"]; old = b.main._live_windows()
-
-    def note(s):
-        t = str(s or "")
-        for own in (*i18n._own, "ภาษา / Language", "ภาษาไทย", "IT๙"):   # ชื่อไฟล์ของผู้ใช้ เมนูภาษาที่ตั้งใจให้มีสองภาษา และชื่อฟอนต์ (TH SarabunIT๙)
-            t = t.replace(own, "")
-        if thai.search(t):
-            left.setdefault(t, where[0])
+    from . import recent
+    from .scandialog import ScanTextDialog
+    qa, wins, where, see = b.qa, set(), [""] if where is None else where, look; b.close(); old = b.main._live_windows()
 
     def look(top):
-        """อ่านทุกข้อความของหน้าต่างนี้ (ดูอย่างเดียว)."""
-        wins.add(type(top).__name__ + ":" + top.windowTitle())
-        for x in [top, *top.findChildren(QWidget)]:
-            note(x.windowTitle()); note(x.toolTip()); acts = x.actions()
-            for a in acts:
-                note(a.text()); note(a.toolTip())
-            if isinstance(x, (QLabel, QAbstractButton)):
-                note(x.text())
-            elif isinstance(x, (QGroupBox, QMenu)):
-                note(x.title())
-            elif isinstance(x, QLineEdit):
-                note(x.placeholderText()); note(x.text())
-            elif isinstance(x, QPlainTextEdit):
-                [note(t) for t in x.toPlainText().split("\n")]; note(x.placeholderText())
-            elif isinstance(x, QComboBox):
-                [note(x.itemText(i)) for i in range(x.count())]
-            elif isinstance(x, QTabWidget):
-                [note(x.tabText(i)) for i in range(x.count())]
-            elif isinstance(x, QListWidget):
-                [note(x.item(i).text()) for i in range(x.count())]
-            elif isinstance(x, QTableWidget):
-                [note(x.item(r, c).text()) for r in range(x.rowCount()) for c in range(x.columnCount()) if x.item(r, c)]
-            elif isinstance(x, (QSpinBox, QDoubleSpinBox)):
-                note(x.prefix() + x.suffix() + x.specialValueText())
+        wins.add(type(top).__name__ + ":" + top.windowTitle()); see(top)
 
     def modal():
         """หน้าต่างถาม/เมนูที่โผล่: อ่านแล้วปิด (Esc)."""
@@ -565,13 +536,77 @@ def _(b):
                 x.cur.dirty = False
             for kind in ("text", "field", "note", "box", "add"):        # กล่องพิมพ์ทุกแบบ และแผงขวาของมัน
                 where[0] = "typing: " + kind; x = b.win(typed_doc(2)); start_typing(b, x, kind, 0); look(x); x.viewer.finish_inline(); b.pump(30); look(x); x.cur.dirty = False
+            # สิ่งที่ไม่มีคำสั่งของตัวเอง: แถบหลังเลือกข้อความ/พื้นที่ ป้ายบอกที่วางหน้า แถบมีรุ่นใหม่ หน้าต่างตอนเปิดโปรแกรม หน้าต่างอ่านจากรูป หน้าเปรียบเทียบที่มีผลแล้ว
+            where[0] = "after selecting text"; x = b.win(typed_doc(3), mode="pointer"); x.viewer.select_all(0); b.pump(40); look(x)
+            where[0] = "after selecting an area"; x.viewer.set_sel(0, [], pymupdf.Rect(60, 60, 300, 200)); x.viewer.show_bar(); b.pump(40); look(x); x.viewer.clear_sel()
+            where[0] = "where the page will be put"; x._show_insert_mark(1); b.pump(40); look(x); x.thumbs._drop_at = None
+            where[0] = "new version"; x._on_update_found(NS(version="99.0", notes="", page=""), False); b.pump(40); look(x)
+            where[0] = "start"; dlg = b.main.StartupUpdate(); dlg._timer.stop(); dlg.show(); b.pump(30); look(dlg); dlg.reject(); dlg.deleteLater()
+            where[0] = "text read from a picture"; dlg = ScanTextDialog(x, [NS(crop=typed_doc(1)[0].get_pixmap(clip=(60, 60, 200, 100)), segments=[NS(text="TOTAL", band=(0, 0, 140, 40), conf=60.0, bold=False)])]); dlg.show(); b.pump(40)
+            look(dlg); dlg.close(); dlg.deleteLater()
+            where[0] = "compare"; x.load(b.file(pages_doc(3, "OTHER "))); c = x.compare_files(); b.until(lambda: c.result is not None); c.resize(1200, 760); b.pump(80); look(c); c.close()
+            for m in x.findChildren(QMenu):                            # ทุกเมนู รวมเมนูย่อยและเมนูของปุ่ม
+                if isValid(m) and isValid(x):
+                    where[0] = "menu " + (m.title() or m.parentWidget().objectName()); m.popup(x.mapToGlobal(QPoint(40, 60))); b.pump(5)
+                    if isValid(m):
+                        look(m); m.close()
+            for mode in ("comment", "textbox"):                        # รายการเลื่อนลงทุกช่องในแผงขวา
+                x.set_mode(mode); b.pump(30)
+                for cb in x.findChildren(QComboBox):
+                    if isValid(cb) and cb.isVisible() and cb.count():
+                        where[0] = "list of " + cb.currentText(); cb.showPopup(); b.pump(5); look(cb.view().window()); cb.hidePopup()
+            for st in x._states():
+                st.dirty = False
             where[0] = "All tools"; w.a_all.trigger(); b.pump(60); look(w)
             where[0] = "working"; w._busy_start("อ่าน OCR", "หน้า 1/3"); b.pump(20); look(w); w._busy_stop()
     finally:
         tick.stop()
         for n, fn in keep.items():
             setattr(QFileDialog, n, staticmethod(fn))
-    return not left, f"{len(done)} commands, {len(wins)} windows and menus" + ("; still Thai: " + "; ".join(f"{k[:70]!r} ({v})" for k, v in list(left.items())[:40]) if left else "")
+    return len(done), len(wins)
+
+
+@check("English window: every command, tool, menu, panel and window — no Thai word of the program is left, and every question can be answered")
+def _(b):
+    import re
+    from . import i18n
+    from PySide6.QtWidgets import (QAbstractButton, QComboBox, QGroupBox, QLabel, QLineEdit, QListWidget, QMenu, QPlainTextEdit, QSpinBox, QDoubleSpinBox,
+                                   QTableWidget, QTabWidget, QWidget)
+    thai, left, where = re.compile("[\u0e01-\u0e5b]"), {}, ["start"]
+
+    def note(s):
+        t = str(s or "")
+        for own in (*i18n._own, "ภาษา / Language", "ภาษาไทย", "IT๙"):   # ชื่อไฟล์ของผู้ใช้ เมนูภาษาที่ตั้งใจให้มีสองภาษา และชื่อฟอนต์ (TH SarabunIT๙)
+            t = t.replace(own, "")
+        if thai.search(t):
+            left.setdefault(t, where[0])
+
+    def look(top):
+        """อ่านทุกข้อความของหน้าต่างนี้ (ดูอย่างเดียว)."""
+        for x in [top, *top.findChildren(QWidget)]:
+            note(x.windowTitle()); note(x.toolTip()); acts = x.actions()
+            for a in acts:
+                note(a.text()); note(a.toolTip())
+            if isinstance(x, (QLabel, QAbstractButton)):
+                note(x.text())
+            elif isinstance(x, (QGroupBox, QMenu)):
+                note(x.title())
+            elif isinstance(x, QLineEdit):
+                note(x.placeholderText()); note(x.text())
+            elif isinstance(x, QPlainTextEdit):
+                [note(t) for t in x.toPlainText().split("\n")]; note(x.placeholderText())
+            elif isinstance(x, QComboBox):
+                [note(x.itemText(i)) for i in range(x.count())]
+            elif isinstance(x, QTabWidget):
+                [note(x.tabText(i)) for i in range(x.count())]
+            elif isinstance(x, QListWidget):
+                [note(x.item(i).text()) for i in range(x.count())]
+            elif isinstance(x, QTableWidget):
+                [note(x.item(r, c).text()) for r in range(x.rowCount()) for c in range(x.columnCount()) if x.item(r, c)]
+            elif isinstance(x, (QSpinBox, QDoubleSpinBox)):
+                note(x.prefix() + x.suffix() + x.specialValueText())
+    done, wins = tour(b, look, note, where)
+    return not left, f"{done} commands, {wins} windows and menus" + ("; still Thai: " + "; ".join(f"{k[:70]!r} ({v})" for k, v in list(left.items())[:40]) if left else "")
 
 
 @check("English window, real clicks in every question with named buttons: Delete pages (mouse, Delete key, Cancel, Enter), Overwrite / Save as a new file, Remove from list, any other button does what it says")

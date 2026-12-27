@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
+from PySide6.QtGui import QFont, QFontMetricsF, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
@@ -23,10 +23,10 @@ from .upright import upright
 from .ocr import OcrJob, _group_lines, read_words, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
 
 GAP, HEAD = 14, 22
-STYLE = {   # ชนิด: (สี, ลายเส้น) — ใช้คู่กับป้ายข้อความเสมอ
-    "edit": ("#0b57d0", Qt.SolidLine), "add": ("#0b57d0", Qt.SolidLine), "del": ("#1c1c1e", Qt.DashLine),
-    "move": ("#1c1c1e", Qt.DashDotLine), "gfx": ("#6a1b9a", Qt.DotLine),
-    "pageadd": ("#0b57d0", Qt.SolidLine), "pagedel": ("#1c1c1e", Qt.DashLine), "pagemove": ("#1c1c1e", Qt.DashDotLine)}
+STYLE = {   # ชนิด: (ชื่อสีใน chrome.PAPER, ลายเส้น) — ใช้คู่กับป้ายข้อความเสมอ
+    "edit": ("changed", Qt.SolidLine), "add": ("changed", Qt.SolidLine), "del": ("gone", Qt.DashLine),
+    "move": ("gone", Qt.DashDotLine), "gfx": ("drawn", Qt.DotLine),
+    "pageadd": ("changed", Qt.SolidLine), "pagedel": ("gone", Qt.DashLine), "pagemove": ("gone", Qt.DashDotLine)}
 
 
 class Pane(QAbstractScrollArea):
@@ -134,10 +134,10 @@ class Pane(QAbstractScrollArea):
         return self.cache[key]
 
     def paintEvent(self, e):
-        p = QPainter(self.viewport()); P = chrome.P; vp = self.viewport().rect()
-        p.fillRect(vp, QColor(P["stage"])); self.hot = []
+        p = QPainter(self.viewport()); C2 = chrome.color; vp = self.viewport().rect()
+        p.fillRect(vp, C2("stage")); self.hot = []
         if not self.doc:
-            p.setPen(QColor(P["ink"]))
+            p.setPen(C2("ink"))
             p.drawText(vp.adjusted(20, 20, -20, -20), Qt.AlignCenter | Qt.TextWordWrap,
                        tr("ไฟล์ใหม่: เลือกด้านบน หรือลากไฟล์ PDF มาวางที่นี่") if self.side else tr("ไฟล์เดิม: เลือกด้านบน หรือลากไฟล์ PDF มาวางที่นี่"))
             return
@@ -146,16 +146,16 @@ class Pane(QAbstractScrollArea):
             y = self.tops[k] - off; end = (self.tops[k + 1] if k + 1 < len(self.tops) else 1e9) - off
             if end < 0 or y > vp.height():
                 continue
-            pno = row[self.side]; p.setPen(QColor(P["ink"]))
+            pno = row[self.side]; p.setPen(C2("ink"))
             tag = next((c for c in self.shown if c.kind.startswith("page") and pno is not None and any(q == pno for q, _ in (c.b if self.side else c.a))), None)
             head = tr("ไม่มีหน้านี้ในไฟล์นี้") if pno is None else tr(f"หน้า {pno + 1}") + (f"   [{tr(tag.label)}]" if tag else "")
             p.drawText(QRectF(8, y, vp.width() - 16, HEAD), Qt.AlignCenter, head)
             r = self.page_rect(k)
             if r is None:
-                p.setPen(QPen(QColor(P["sub"]), 1, Qt.DashLine)); p.drawRect(QRectF(GAP, y + HEAD, vp.width() - 2 * GAP, max(40, min(end, vp.height()) - y - HEAD - GAP)))
+                p.setPen(QPen(C2("sub"), 1, Qt.DashLine)); p.drawRect(QRectF(GAP, y + HEAD, vp.width() - 2 * GAP, max(40, min(end, vp.height()) - y - HEAD - GAP)))
                 continue
             p.drawPixmap(r.topLeft(), self._pix(pno))
-            p.setPen(QPen(QColor(P["line"]), 1)); p.drawRect(r)
+            p.setPen(QPen(C2("line"), 1)); p.drawRect(r)
             self._marks(p, pno, r)
         p.end()
 
@@ -207,19 +207,19 @@ class Pane(QAbstractScrollArea):
         p.save()                      # สีพื้นของป้ายห้ามค้างไปถึงกรอบของหน้าถัดไป (เคยเทสีทับทั้งหน้า)
         p.setRenderHint(QPainter.Antialiasing); p.translate(o)
         for c, boxes, tip, _text, _b in laid:
-            col, dash = STYLE[c.kind]; col = QColor(col); on = c is self.sel
+            col, dash = STYLE[c.kind]; col = chrome.paper(col); on = c is self.sel
             for b in boxes:
                 if on and not c.kind.startswith("page"):
-                    p.fillRect(b, QColor(255, 232, 40, 95))
+                    p.fillRect(b, chrome.paper("now"))
                 p.setPen(QPen(col, 3 if on else 1.6, dash)); p.setBrush(Qt.NoBrush); p.drawRect(b)
                 self.hot.append((b.translated(o), c))
             if tip:
                 p.setPen(Qt.NoPen); p.setBrush(col); p.drawPolygon(QPolygonF([tip, tip + QPointF(-5, 8), tip + QPointF(5, 8)]))
         f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); p.setFont(f)
         for c, boxes, _tip, text, b in laid:      # ป้ายวาดหลังสุด: เส้นกรอบของจุดอื่นไม่พาดทับเลข
-            col = QColor(STYLE[c.kind][0])
-            p.setPen(Qt.NoPen if boxes else QPen(col, 1)); p.setBrush(col if boxes else QColor("#ffffff")); p.drawRoundedRect(b, 3, 3)
-            p.setPen(QColor("#ffffff") if boxes else QPen(col, 1)); p.drawText(b, Qt.AlignCenter, text)
+            col = chrome.paper(STYLE[c.kind][0])
+            p.setPen(Qt.NoPen if boxes else QPen(col, 1)); p.setBrush(col if boxes else chrome.paper("sheet")); p.drawRoundedRect(b, 3, 3)
+            p.setPen(chrome.paper("sheet") if boxes else QPen(col, 1)); p.drawText(b, Qt.AlignCenter, text)
             self.hot.append((b.translated(o), c))
         p.restore()
 
@@ -277,7 +277,7 @@ class CompareWindow(QMainWindow):
         self.docs, self.names, self.result, self.gen, self.pool, self.job = [None, None], ["", ""], None, None, None, None
         self.busy_now = False
         onscreen.guard(self)
-        self.setWindowTitle(tr("เปรียบเทียบไฟล์")); self.setStyleSheet(chrome.qss())
+        self.setWindowTitle(tr("เปรียบเทียบไฟล์"))
         if icon is not None:
             self.setWindowIcon(icon)
         body = QWidget(); self.setCentralWidget(body); v = QVBoxLayout(body); v.setContentsMargins(10, 8, 10, 8); v.setSpacing(6)

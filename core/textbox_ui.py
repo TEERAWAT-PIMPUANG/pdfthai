@@ -4,14 +4,14 @@ from __future__ import annotations
 from dataclasses import replace
 
 from PySide6.QtCore import QByteArray, QEvent, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPen, QPixmap, QTextBlockFormat, QTextCursor,
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPen, QTextBlockFormat, QTextCursor,
                            QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
                                QVBoxLayout)
 
 import pymupdf
 
-from . import fontdb, fontstyle
+from . import chrome, fontdb, fontstyle
 from . import formfield as FF
 from . import textbox as T
 from .chrome import NumBox, StyleRow
@@ -118,8 +118,8 @@ class TextBoxEditor(QTextEdit):
         f = qt_font(st.usable_font(), st.size * z, dpi)
         self.setFont(f); self.document().setDefaultFont(f)
         bw = max(1, round(st.bw * z)) if T.has_border(st) else 0
-        border = f"{bw}px solid {_css_rgb(st.border)}" if bw else "1px dashed #8e8e93"   # ไม่มีเส้น: เส้นประให้เห็นตอนพิมพ์
-        self.setStyleSheet(f"QTextEdit{{background:{_css_rgb(st.fill) if st.fill is not None else 'rgba(255,255,255,0)'};"
+        border = f"{bw}px solid {_css_rgb(st.border)}" if bw else f"1px dashed {chrome.PAPER['guide']}"   # ไม่มีเส้น: เส้นประให้เห็นตอนพิมพ์
+        self.setStyleSheet(f"QTextEdit{{background:{_css_rgb(st.fill) if st.fill is not None else 'transparent'};"
                            f"color:{_css_rgb(st.color)}; border:{border};}}")
         self.document().setDocumentMargin(T.PAD * z)
         self.setTabStopDistance(T.TAB * z)   # ระยะแท็บเท่าตอนวาดจริง (ไม่งั้นพิมพ์แล้วห่าง กดออกแล้วชิด)
@@ -287,8 +287,8 @@ class FieldEditor(_FieldMixin, TextBoxEditor):
         font = qt_font(st.usable_font(), st.size * z, self.pw.logicalDpiY() or 96)
         self.setFont(font); self.document().setDefaultFont(font); self.document().setDocumentMargin(0)
         # ช่องที่ว่างอยู่เดิม: พื้นใส เห็นเส้น/ข้อความที่พิมพ์ไว้บนหน้า (พื้นทึบใช้บังค่าเดิมของช่องระหว่างแก้เท่านั้น)
-        bg = _css_rgb(f.fill) if f.fill else "#ffffff" if f.value else "rgba(255,255,255,0)"
-        self.setStyleSheet(f"QTextEdit{{background:{bg}; color:{_css_rgb(st.color)}; border:1px solid #0a64d6; padding:0;}}")
+        bg = _css_rgb(f.fill) if f.fill else chrome.PAPER["sheet"] if f.value else "transparent"
+        self.setStyleSheet(f"QTextEdit{{background:{bg}; color:{_css_rgb(st.color)}; border:1px solid {chrome.PAPER['typing']}; padding:0;}}")
         lh, text = FF.lead(self.toPlainText()), self.toPlainText()
         opt = self.document().defaultTextOption()
         opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere if f.multiline else QTextOption.NoWrap)
@@ -365,8 +365,8 @@ class FieldCombo(_FieldMixin, QComboBox):
         self.setGeometry(round(r.x()), round(r.y()), max(24, round(r.width())), max(12, round(r.height())))
         font = qt_font(st.usable_font(), st.size * z, self.pw.logicalDpiY() or 96)
         self.setFont(font)
-        self.setStyleSheet(f"QComboBox{{color:{_css_rgb(st.color)}; background:{_css_rgb(self.f.fill) if self.f.fill else '#ffffff'};"
-                           "border:1px solid #0a64d6; border-radius:0; padding:0 2px; min-height:0;}")
+        self.setStyleSheet(f"QComboBox{{color:{_css_rgb(st.color)}; background:{_css_rgb(self.f.fill) if self.f.fill else chrome.PAPER['sheet']};"
+                           f"border:1px solid {chrome.PAPER['typing']}; border-radius:0; padding:0 2px; min-height:0;}}")
 
     def text(self) -> str:
         return self.currentText()
@@ -384,17 +384,6 @@ class FieldCombo(_FieldMixin, QComboBox):
             super().keyPressEvent(e)
 
 
-def _swatch(c, size=14) -> QIcon:
-    pm = QPixmap(size, size); pm.fill(Qt.transparent)
-    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
-    if c is None:   # โปร่งใส: กรอบ + เส้นทแยง
-        p.setPen(QColor("#8e8e93")); p.drawRect(1, 1, size - 3, size - 3); p.drawLine(2, size - 3, size - 3, 2)
-    else:
-        p.setPen(QColor("#8e8e93")); p.setBrush(QColor.fromRgbF(*c)); p.drawRoundedRect(1, 1, size - 3, size - 3, 3, 3)
-    p.end()
-    return QIcon(pm)
-
-
 def _narrow(b: QComboBox):
     """ไม่ให้ชื่อยาว (ฟอนต์/สี) ดันแผงจนล้นจอ — ย่อตามความกว้างแผง ชื่อเต็มอยู่ในรายการ."""
     b.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -404,7 +393,7 @@ def _narrow(b: QComboBox):
 def _color_box(table, prefix: str) -> QComboBox:
     b = QComboBox()
     for name, c in table:
-        b.addItem(_swatch(c), f"{tr(prefix.strip())} {T.disp(name)}", c)   # ชื่อสีกำกับทุกช่อง
+        b.addItem(chrome.swatch(c), f"{tr(prefix.strip())} {T.disp(name)}", c)   # ชื่อสีกำกับทุกช่อง
     b.setIconSize(QSize(14, 14))
     _narrow(b)
     return b

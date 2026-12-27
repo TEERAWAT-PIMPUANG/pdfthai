@@ -29,8 +29,8 @@ class ScanTextDialog(QDialog):
         h.addWidget(QLabel(tr("ฟอนต์:")))
         self.font_box = QComboBox()
         self.fonts = font_choices()
-        for name, _r, _b in self.fonts:
-            self.font_box.addItem(name)
+        for i, (name, _r, _b) in enumerate(self.fonts):
+            self.font_box.addItem(tr("Sarabun (ในโปรแกรม)") if i == 0 else name)      # ตัวแรกเป็นคำของโปรแกรม ที่เหลือเป็นชื่อฟอนต์จริง
         h.addWidget(self.font_box, 1)
         h.addWidget(QLabel(tr("ตัวหนา:")))
         self.bold_box = QComboBox()
@@ -56,7 +56,7 @@ class ScanTextDialog(QDialog):
                         pm = pm.scaledToHeight(44, Qt.SmoothTransformation)
                     if pm.width() > 420:
                         pm = pm.scaledToWidth(420, Qt.SmoothTransformation)
-                lab = QLabel(); lab.setStyleSheet("background:white; border:1px solid #999; padding:2px;")
+                lab = QLabel(); lab.setObjectName("scanPic")
                 if pm is not None:
                     lab.setPixmap(pm)
                 g.addWidget(lab, row, 0)

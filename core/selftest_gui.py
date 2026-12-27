@@ -766,9 +766,6 @@ def _(b):
             if max(sizes) - min(sizes) > 2:             # คอลัมน์ไม่สมดุล
                 bad.append((lang, sizes))
             blank = [c.label for c in tools if c.action_.icon().isNull()] + [c.label for c, _a in t.chips if c.chip and c.right_text()]     # แถบล่าง: คีย์ลัดเคยทับชื่อ
-            r = w.mode_actions["rect"].icon(); on = r.pixmap(18, 18, r.Mode.Normal, r.State.On).toImage()      # เครื่องมือที่เลือกอยู่: ไอคอนในเมนู (พื้นขาว) ต้องไม่เป็นสีขาว
-            if on != r.pixmap(18, 18, r.Mode.Normal, r.State.Off).toImage():
-                blank.append("white icon in menus")
             seen = [id(a) for _c, a in t.chips]
             if blank or len(seen) != len(set(seen)):
                 bad.append((lang, "no icon", blank))
@@ -2368,10 +2365,10 @@ def _(b):
     from PySide6.QtWidgets import QCheckBox, QLabel, QStyle, QStyleOptionButton
     from .dialogs import HeaderFooterDialog
     C, low, n = b.main.chrome, [], 0
-    keep = dict(C.P)
+    was = C.THEME
     try:
         for theme in ("light", "dark"):
-            C.P.update(C.THEMES[theme] if C.P is not C.THEMES[theme] else keep); C.apply_palette(b.qa)
+            C.use(theme, b.qa)
             w = b.win(pages_doc(2), size=(1280, 900))
             w._on_update_found(SimpleNamespace(version="99.0", notes="", page=""), False)
             for k in range(3):
@@ -2401,7 +2398,7 @@ def _(b):
                 low.append(f"{theme}: undone steps not shown {rows}")
             dlg.close(); b.close()
     finally:
-        C.P.update(keep); C.apply_palette(b.qa)
+        C.use(was, b.qa)
     return not low, str(low or f"{n} texts")
 
 
@@ -2490,7 +2487,7 @@ def _(b):
 
 
 def run_all() -> list[tuple[str, bool, str]]:
-    from . import selftest_basic, selftest_box, selftest_font, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
+    from . import selftest_basic, selftest_box, selftest_font, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text, selftest_theme  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
         return [("window checks", True, "skipped (not run from app.py)")]
@@ -2499,7 +2496,7 @@ def run_all() -> list[tuple[str, bool, str]]:
     from . import chrome, onscreen
     onscreen.WATCH = False
     qa = QApplication.instance() or QApplication([])
-    qa.setStyle("Fusion"); chrome.apply_palette(qa)
+    qa.setStyle("Fusion"); chrome.apply(qa)
     out, keep, keep_local = [], os.environ.get("APPDATA"), os.environ.pop("LOCALAPPDATA", None)      # งานค้างของผู้ใช้จริงต้องไม่ถูกแตะ
     main.MainWindow.startup_checked = True
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

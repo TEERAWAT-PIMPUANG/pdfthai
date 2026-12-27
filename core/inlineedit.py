@@ -18,7 +18,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap, QTextCharFor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QPushButton,
                                QSizePolicy, QTextEdit)
 
-from . import boxsize, reflow
+from . import boxsize, chrome, reflow
 from .chrome import NumBox, StyleRow, WrapLabel, build_inspector
 from .i18n import tr
 from .keys import real_key
@@ -61,7 +61,7 @@ class _Edit(QTextEdit):
     def __init__(self, parent):
         super().__init__(parent)
         self.rows: list[_Line] = []
-        self.ink = QColor("black")
+        self.ink = chrome.paper("ink")
         self.words = str                              # ข้อความในกล่อง (ตั้งโดย InlineTextEditor)
         self._wide: list | None = None                # มีอักษรนอก BMP (อีโมจิ): Qt นับ 2 ตำแหน่ง
         self._on, self._tail, self._want, self._drag, self._twice = True, -1, None, None, -10**9

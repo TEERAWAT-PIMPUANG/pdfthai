@@ -647,7 +647,7 @@ EN: dict[str, str] = {
     "ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\nลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า":
         "Drop PDF/image files here = combine into one file (inserted where you drop)\n"
         "Drag thumbnails = reorder pages • ⟲ ⟳ buttons on a thumbnail = rotate • right-click = page menu",
-    "แทรกที่นี่ (ก่อนหน้า {})": "Insert here (before page {})", "ต่อท้ายไฟล์": "Append to end", "{}: {} หน้า": "{}: {} pages",
+    "แทรกที่นี่ (ก่อนหน้า {})": "Insert here (before page {})", "ก่อนหน้า {}": "Before page {}", "ต่อท้ายไฟล์": "Append to end", "{}: {} หน้า": "{}: {} pages",
     "ข้ามไฟล์ {}: เปิดไม่ได้ ({})": "Skipped {}: cannot open ({})",
     # ---- เลือกข้อความ / แถบคำสั่ง / คอมเมนต์ / ประวัติ (v0.7)
     "เลือกพื้นที่ — ลากกรอบคลุมส่วนที่ต้องการ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก)":

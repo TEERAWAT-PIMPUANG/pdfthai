@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pymupdf
 from PySide6.QtCore import QRectF, QSizeF, Qt
-from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPen, QPixmap
+from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPen, QPixmap
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from . import chrome
 from .chrome import IntBox
 from .i18n import tr
 from .printjob import ACTUAL, FIT, SHRINK, PrintOptions, hard_image, page_matrix, parse_range, place
@@ -96,7 +97,7 @@ class PrintDialog(QDialog):
         right.addWidget(QLabel(tr("ตัวอย่างก่อนพิมพ์")))
         self.preview = QLabel(alignment=Qt.AlignCenter)
         self.preview.setMinimumSize(360, 480)
-        self.preview.setStyleSheet("background:#6b6b6b;")
+        self.preview.setObjectName("preview")
         right.addWidget(self.preview, 1)
         nav = QHBoxLayout(); right.addLayout(nav)
         self.btn_prev = QPushButton(tr("◀ ก่อนหน้า")); self.btn_next = QPushButton(tr("ถัดไป ▶"))
@@ -181,7 +182,7 @@ class PrintDialog(QDialog):
         dpr = self.devicePixelRatioF()          # จอ 125%: วาดที่จุดจริงของจอ ไม่งั้นตัวอย่างเบลอ
         k = min(box_w / size_pt.width(), box_h / size_pt.height()) * dpr
         W, H = int(size_pt.width() * k), int(size_pt.height() * k)
-        canvas = QImage(W, H, QImage.Format_RGB32); canvas.fill(QColor("white"))
+        canvas = QImage(W, H, QImage.Format_RGB32); canvas.fill(chrome.paper("sheet"))
         p = QPainter(canvas)
         area = QRectF(margin * k, margin * k, W - 2 * margin * k, H - 2 * margin * k)
         opts = self.options() if getattr(self, "_range_ok", False) else PrintOptions(pages=[i])
@@ -191,7 +192,7 @@ class PrintDialog(QDialog):
         target = place(pw, ph, area, 72 * k, opts, rotate)
         r = target.toAlignedRect().intersected(canvas.rect())
         p.drawImage(r, hard_image(page, page_matrix(pw, ph, target, rotate), r, opts.annots, opts.grayscale, soft=True))
-        p.setPen(QPen(QColor(160, 160, 160), 1, Qt.DashLine))
+        p.setPen(QPen(chrome.paper("margin"), 1, Qt.DashLine))
         p.drawRect(area)
         p.end(); canvas.setDevicePixelRatio(dpr)
         return QPixmap.fromImage(canvas)
