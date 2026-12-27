@@ -7,6 +7,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QVBoxLayout, QWidget)
 
+from .i18n import tr, trs
 from .scan2text import font_choices
 
 LOW_CONF = 90
@@ -16,29 +17,29 @@ class ScanTextDialog(QDialog):
     def __init__(self, parent, items: list):
         """items = [ObjText]."""
         super().__init__(parent)
-        self.setWindowTitle("แปลงตัวอักษรในรูปเป็นข้อความ (OCR)")
+        self.setWindowTitle(tr("แปลงตัวอักษรในรูปเป็นข้อความ (OCR)"))
         self.resize(900, 600)
         self.items = items
         v = QVBoxLayout(self)
-        info = QLabel("ตรวจทานทุกบรรทัดเทียบกับภาพต้นฉบับทางซ้ายก่อนกดแปลง — OCR อาจอ่านวรรณยุกต์/ตัวเลขผิด\n"
-                      "บรรทัดที่มี [ตรวจ] = โปรแกรมไม่มั่นใจ • ลบข้อความในช่องจนว่าง = ลบบรรทัดนั้นออกจากหน้า")
+        info = QLabel(tr("ตรวจทานทุกบรรทัดเทียบกับภาพต้นฉบับทางซ้ายก่อนกดแปลง — OCR อาจอ่านวรรณยุกต์/ตัวเลขผิด\n"
+                      "บรรทัดที่มี [ตรวจ] = โปรแกรมไม่มั่นใจ • ลบข้อความในช่องจนว่าง = ลบบรรทัดนั้นออกจากหน้า"))
         info.setWordWrap(True)
         v.addWidget(info)
         h = QHBoxLayout()
-        h.addWidget(QLabel("ฟอนต์:"))
+        h.addWidget(QLabel(tr("ฟอนต์:")))
         self.font_box = QComboBox()
         self.fonts = font_choices()
         for name, _r, _b in self.fonts:
             self.font_box.addItem(name)
         h.addWidget(self.font_box, 1)
-        h.addWidget(QLabel("ตัวหนา:"))
+        h.addWidget(QLabel(tr("ตัวหนา:")))
         self.bold_box = QComboBox()
-        self.bold_box.addItems(["ตามต้นฉบับ (อัตโนมัติ)", "ตัวหนาทั้งหมด", "ตัวธรรมดาทั้งหมด"])
+        self.bold_box.addItems(trs(["ตามต้นฉบับ (อัตโนมัติ)", "ตัวหนาทั้งหมด", "ตัวธรรมดาทั้งหมด"]))
         h.addWidget(self.bold_box)
         v.addLayout(h)
         grid_w = QWidget(); g = QGridLayout(grid_w); g.setColumnStretch(1, 1)
         for c, t in enumerate(("ภาพต้นฉบับ", "ข้อความที่อ่านได้ (แก้ได้)", "สถานะ")):
-            lab = QLabel(t); lab.setStyleSheet("font-weight:bold;"); g.addWidget(lab, 0, c)
+            lab = QLabel(tr(t)); lab.setStyleSheet("font-weight:bold;"); g.addWidget(lab, 0, c)
         self.edits = []
         row = 1
         for ot in items:
@@ -63,7 +64,7 @@ class ScanTextDialog(QDialog):
                 f = ed.font(); f.setPointSize(f.pointSize() + 2); ed.setFont(f)
                 g.addWidget(ed, row, 1)
                 st = ("[ตรวจ] " if sg.conf < LOW_CONF else "") + ("ตัวหนา" if sg.bold else "ตัวธรรมดา")
-                stl = QLabel(st)
+                stl = QLabel(tr(st))
                 if sg.conf < LOW_CONF:
                     stl.setStyleSheet("font-weight:bold;")
                 g.addWidget(stl, row, 2)
@@ -73,8 +74,8 @@ class ScanTextDialog(QDialog):
         sc = QScrollArea(); sc.setWidget(grid_w); sc.setWidgetResizable(True)
         v.addWidget(sc, 1)
         bb = QDialogButtonBox()
-        ok = bb.addButton("แปลงเป็นข้อความ", QDialogButtonBox.AcceptRole)
-        bb.addButton("ยกเลิก", QDialogButtonBox.RejectRole)
+        ok = bb.addButton(tr("แปลงเป็นข้อความ"), QDialogButtonBox.AcceptRole)
+        bb.addButton(tr("ยกเลิก"), QDialogButtonBox.RejectRole)
         ok.setDefault(True)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         v.addWidget(bb)

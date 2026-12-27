@@ -6,7 +6,7 @@ import os
 import time
 from pathlib import Path
 
-from .i18n import _load, _settings_path
+from .i18n import _load, _settings_path, keep
 
 MAX = 15
 
@@ -21,6 +21,7 @@ def items() -> list[tuple[str, float]]:
     for x in _load().get("recent", []):
         if isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and isinstance(x[1], (int, float)):
             out.append((x[0], float(x[1])))
+    keep(*(p for p, _t in out[:MAX]))
     return out[:MAX]
 
 
@@ -31,6 +32,7 @@ def _save(rows) -> None:
 
 
 def add(path) -> None:
+    keep(os.path.abspath(str(path)))
     try:
         _save([(os.path.abspath(str(path)), time.time())] + [r for r in items() if _key(r[0]) != _key(path)])
     except OSError:

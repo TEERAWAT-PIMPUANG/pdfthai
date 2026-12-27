@@ -68,7 +68,7 @@ class CleanDialog(QDialog):
     @staticmethod
     def _warn(text, note):
         f = QFrame(); f.setObjectName("card"); l = QVBoxLayout(f); l.setContentsMargins(12, 8, 12, 8); l.setSpacing(2)
-        a = QLabel(text); a.setTextFormat(Qt.PlainText); a.setObjectName("inspTitle"); a.setWordWrap(True); l.addWidget(a)
+        a = QLabel(tr(text)); a.setTextFormat(Qt.PlainText); a.setObjectName("inspTitle"); a.setWordWrap(True); l.addWidget(a)
         if note:
             b = QLabel(tr(note)); b.setObjectName("sub"); b.setWordWrap(True); l.addWidget(b)
         return f

@@ -22,7 +22,7 @@ from PySide6.QtGui import (
     QPen, QPixmap, QShortcut, QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout,
+    QApplication, QComboBox, QDockWidget, QFrame, QHBoxLayout,
     QCheckBox, QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QStyle, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
@@ -50,14 +50,15 @@ from core.objects import (delete_object, effective_dpi, fit_rect, image_objects,
 from core.image_ui import ImagePanel
 from core import i18n
 from core import onscreen, recent, recovery, safefile, start_ui
-from core.i18n import tr
+from core import dialogs
+from core.i18n import tr, trs
 from core.keys import real_key, run_shortcut
 from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
 from core.blackout import LEFT, black_out
 from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, SecurityDialog, StampDialog,
-                          WatermarkDialog, ask_password, lost_note)
+                          WatermarkDialog, ask_password, ask_pdf_name, lost_note)
 from core.repair import OpenResult, open_pdf, save_clean, unlock
 from core.shrink import shrink
 from core.pagetree import copy_pages, fix_tree, insert_file, insert_pages, remove_pages, select_pages
@@ -918,22 +919,22 @@ class PageWidget(QLabel):
                 self.viewer.select_ann(self.index, it.xref)
                 emit = lambda mode, arg=None: self.viewer.request_action.emit(mode, self.index, (it, arg, None))
                 if it.kind in ("FreeText", "Text"):
-                    m.addAction("คัดลอก (Ctrl+C)", lambda: emit("annotcopy"))
-                    m.addAction("แก้ข้อความคอมเมนต์ (ดับเบิลคลิก)", lambda: emit("annotedit"))
+                    m.addAction(tr("คัดลอก (Ctrl+C)"), lambda: emit("annotcopy"))
+                    m.addAction(tr("แก้ข้อความคอมเมนต์ (ดับเบิลคลิก)"), lambda: emit("annotedit"))
                 if it.kind == "Highlight":
-                    sub = m.addMenu("เปลี่ยนสีไฮไลต์")
+                    sub = m.addMenu(tr("เปลี่ยนสีไฮไลต์"))
                     for name, rgb in HL_COLORS:
-                        sub.addAction(name, lambda n=name, c=rgb: emit("annotcolor", (n, c)))
-                m.addAction(f"ลบ{ANN_TYPES.get(it.kind, it.kind)}นี้ (Delete)", lambda: emit("annotdelete"))
+                        sub.addAction(tr(name), lambda n=name, c=rgb: emit("annotcolor", (n, c)))
+                m.addAction(tr(f"ลบ{ANN_TYPES.get(it.kind, it.kind)}นี้ (Delete)"), lambda: emit("annotdelete"))
                 m.exec(e.globalPos())
                 return
             md = QApplication.clipboard().mimeData()
             if md is not None and md.hasFormat(TB_MIME):
-                m.addAction("วางกล่องข้อความ (Ctrl+V)", lambda: self.viewer.request_action.emit("objpaste", self.index, (None, pt)))
+                m.addAction(tr("วางกล่องข้อความ (Ctrl+V)"), lambda: self.viewer.request_action.emit("objpaste", self.index, (None, pt)))
             elif not QApplication.clipboard().image().isNull():
-                m.addAction("วางรูป (Ctrl+V)", lambda: self.viewer.request_action.emit("objpaste", self.index, (None, pt)))
+                m.addAction(tr("วางรูป (Ctrl+V)"), lambda: self.viewer.request_action.emit("objpaste", self.index, (None, pt)))
             else:
-                m.addAction("วาง (คลิปบอร์ดไม่มีกล่องข้อความ/รูป)").setEnabled(False)
+                m.addAction(tr("วาง (คลิปบอร์ดไม่มีกล่องข้อความ/รูป)")).setEnabled(False)
             if self.viewer.mode == "comment":
                 m.exec(e.globalPos())
                 return
@@ -942,7 +943,7 @@ class PageWidget(QLabel):
             if sel and sel["page"] == self.index:
                 self.viewer.bar.fill_menu(m)
             else:
-                m.addAction("เลือกข้อความทั้งหน้า (Ctrl+A)", lambda: self.viewer.select_all(self.index))
+                m.addAction(tr("เลือกข้อความทั้งหน้า (Ctrl+A)"), lambda: self.viewer.select_all(self.index))
             m.exec(e.globalPos())
             return
         if self.viewer.mode != "edittext" or self.viewer.inline_active():
@@ -957,34 +958,34 @@ class PageWidget(QLabel):
         if ob is not None:
             self.viewer.select_obj(self.index, ob.rect)
             layer = self.viewer.layer_of(self.index, ob)
-            m.addAction("แปลงตัวอักษรในรูปนี้เป็นข้อความ (OCR)…", lambda: emit("objocr", (ob, None)))
+            m.addAction(tr("แปลงตัวอักษรในรูปนี้เป็นข้อความ (OCR)…"), lambda: emit("objocr", (ob, None)))
             m.addSeparator()
-            sub = m.addMenu("จัดชั้น")
-            sub.addAction(("✓ " if layer == "front" else "    ") + "ไว้หน้าข้อความ (Ctrl+])",
+            sub = m.addMenu(tr("จัดชั้น"))
+            sub.addAction(tr(("✓ " if layer == "front" else "    ") + "ไว้หน้าข้อความ (Ctrl+])"),
                           lambda: emit("objlayer", (ob, True)))
-            sub.addAction(("✓ " if layer == "back" else "    ") + "ไว้หลังข้อความ (Ctrl+[)",
+            sub.addAction(tr(("✓ " if layer == "back" else "    ") + "ไว้หลังข้อความ (Ctrl+[)"),
                           lambda: emit("objlayer", (ob, False)))
-            m.addAction("คัดลอกรูป (Ctrl+C)", lambda: emit("objcopy", (ob, None)))
-            m.addAction("บันทึกรูปเป็นไฟล์…", lambda: emit("objsave", (ob, None)))
-            m.addAction("แทนที่รูป…", lambda: emit("objreplace", (ob, None)))
+            m.addAction(tr("คัดลอกรูป (Ctrl+C)"), lambda: emit("objcopy", (ob, None)))
+            m.addAction(tr("บันทึกรูปเป็นไฟล์…"), lambda: emit("objsave", (ob, None)))
+            m.addAction(tr("แทนที่รูป…"), lambda: emit("objreplace", (ob, None)))
             m.addSeparator()
-            m.addAction("ลบรูป (Delete)", lambda: emit("objdelete", (ob, None)))
+            m.addAction(tr("ลบรูป (Delete)"), lambda: emit("objdelete", (ob, None)))
             m.addSeparator()
         if pa is not None:
-            m.addAction("แก้ข้อความย่อหน้านี้", lambda: self.viewer.request_action.emit("edittext", self.index, pymupdf.Rect(pt, pt)))
-            m.addAction("คัดลอกข้อความย่อหน้านี้", lambda: emit("paracopy", (pa, None)))
+            m.addAction(tr("แก้ข้อความย่อหน้านี้"), lambda: self.viewer.request_action.emit("edittext", self.index, pymupdf.Rect(pt, pt)))
+            m.addAction(tr("คัดลอกข้อความย่อหน้านี้"), lambda: emit("paracopy", (pa, None)))
             m.addSeparator()
         if self.viewer.objs_on(self.index):
-            m.addAction("แปลงตัวอักษรที่เป็นรูปทั้งหน้านี้ (OCR)…", lambda: emit("pageocr", (None, None)))
+            m.addAction(tr("แปลงตัวอักษรที่เป็นรูปทั้งหน้านี้ (OCR)…"), lambda: emit("pageocr", (None, None)))
             m.addSeparator()
         md = QApplication.clipboard().mimeData()
         if md is not None and md.hasFormat(TB_MIME):
-            m.addAction("วางกล่องข้อความ (Ctrl+V)", lambda: emit("objpaste", (None, pt)))
+            m.addAction(tr("วางกล่องข้อความ (Ctrl+V)"), lambda: emit("objpaste", (None, pt)))
         else:
             has = not QApplication.clipboard().image().isNull()
-            a = m.addAction("วางรูป (Ctrl+V)" if has else "วางรูป (ไม่มีรูปในคลิปบอร์ด)", lambda: emit("objpaste", (None, pt)))
+            a = m.addAction(tr("วางรูป (Ctrl+V)" if has else "วางรูป (ไม่มีรูปในคลิปบอร์ด)"), lambda: emit("objpaste", (None, pt)))
             a.setEnabled(has)
-        m.addAction("แทรกรูปจากไฟล์… (Ctrl+Shift+I)", lambda: emit("objinsert", (None, pt)))
+        m.addAction(tr("แทรกรูปจากไฟล์… (Ctrl+Shift+I)"), lambda: emit("objinsert", (None, pt)))
         m.exec(e.globalPos())
 
     def keyPressEvent(self, e):
@@ -1275,7 +1276,7 @@ class SelBar(QFrame):
                                  ("sel_highlight", "▤", "ไฮไลต์"), ("sel_underline", "U̲", "ขีดเส้นใต้"),
                                  ("sel_strike", "S̶", "ขีดฆ่า"), ("sel_comment", "❝", "ขีดฆ่า + คอมเมนต์"),
                                  ("sel_note", "✎", "โน้ต")):
-            b = QToolButton(); b.setText(text); b.setIcon(glyph_icon(glyph, 20))
+            b = QToolButton(); b.setText(tr(text)); b.setIcon(glyph_icon(glyph, 20))
             b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             b.clicked.connect(lambda _=False, k=key: self.run(k))
             h.addWidget(b); self.buttons[key] = b
@@ -1284,22 +1285,22 @@ class SelBar(QFrame):
         self.hl_menu = QMenu(b)
         b.setMenu(self.hl_menu)
         self.hl_menu.aboutToShow.connect(self._fill_hl)
-        self.buttons["sel_copy"].setToolTip("คัดลอกข้อความที่เลือก (Ctrl+C)")
-        self.buttons["sel_copyimg"].setToolTip("คัดลอกพื้นที่ที่เลือกเป็นรูปภาพ")
-        self.buttons["sel_comment"].setToolTip("ขีดฆ่าข้อความที่เลือก แล้วพิมพ์คอมเมนต์ในกล่องข้อความ")
-        self.buttons["sel_note"].setToolTip("แปะโน้ตท้ายข้อความที่เลือก")
+        self.buttons["sel_copy"].setToolTip(tr("คัดลอกข้อความที่เลือก (Ctrl+C)"))
+        self.buttons["sel_copyimg"].setToolTip(tr("คัดลอกพื้นที่ที่เลือกเป็นรูปภาพ"))
+        self.buttons["sel_comment"].setToolTip(tr("ขีดฆ่าข้อความที่เลือก แล้วพิมพ์คอมเมนต์ในกล่องข้อความ"))
+        self.buttons["sel_note"].setToolTip(tr("แปะโน้ตท้ายข้อความที่เลือก"))
         self.hide()
 
     def _fill_hl(self):
         self.hl_menu.clear()
         for name, rgb in HL_COLORS:
             pm = QPixmap(14, 14); pm.fill(QColor.fromRgbF(*rgb))
-            a = self.hl_menu.addAction(QIcon(pm), ("✓ " if name == HL["name"] else "    ") + name)
+            a = self.hl_menu.addAction(QIcon(pm), tr(("✓ " if name == HL["name"] else "    ") + name))
             a.triggered.connect(lambda _=False, n=name, c=rgb: self.run("sel_highlight", (n, c)))
 
     def update_labels(self):
-        self.buttons["sel_highlight"].setText(f"ไฮไลต์ ({HL['name']})")
-        self.buttons["sel_highlight"].setToolTip(f"ไฮไลต์สี{HL['name']} — กดลูกศรเพื่อเลือกสีอื่น")
+        self.buttons["sel_highlight"].setText(tr(f"ไฮไลต์ ({HL['name']})"))
+        self.buttons["sel_highlight"].setToolTip(tr(f"ไฮไลต์สี{HL['name']} — กดลูกศรเพื่อเลือกสีอื่น"))
 
     def fill_menu(self, m: QMenu):
         """เมนูคลิกขวา: คำสั่งเดียวกับแถบ."""
@@ -1311,9 +1312,9 @@ class SelBar(QFrame):
                 continue
             m.addAction(b.icon(), b.text(), lambda k=k: self.run(k))
             if k == "sel_highlight":
-                sub = m.addMenu("ไฮไลต์ สีอื่น")
+                sub = m.addMenu(tr("ไฮไลต์ สีอื่น"))
                 for name, rgb in HL_COLORS:
-                    sub.addAction(("✓ " if name == HL["name"] else "    ") + name,
+                    sub.addAction(tr(("✓ " if name == HL["name"] else "    ") + name),
                                   lambda n=name, c=rgb: self.run("sel_highlight", (n, c)))
 
     def run(self, key, color=None):
@@ -1355,16 +1356,16 @@ class NoteEditor(QFrame):
         self.setObjectName("noteed")
         self.setStyleSheet("#noteed{background:#fffde7; border:2px solid #333; border-radius:4px;} #noteed QLabel{color:#1c1c1e;}")
         v = QVBoxLayout(self); v.setContentsMargins(6, 4, 6, 6); v.setSpacing(4)
-        lab = QLabel(title); lab.setStyleSheet("font-weight:bold;"); v.addWidget(lab)
-        self.edit = QPlainTextEdit(); self.edit.setPlaceholderText("พิมพ์ข้อความที่นี่…")
+        lab = QLabel(tr(title)); lab.setStyleSheet("font-weight:bold;"); v.addWidget(lab)      # แปลเดี๋ยวนี้: ความกว้างวัดก่อนกล่องโผล่
+        self.edit = QPlainTextEdit(); self.edit.setPlaceholderText(tr("พิมพ์ข้อความที่นี่…"))
         self.edit.setStyleSheet("background:white; color:#1c1c1e; border:1px solid #999;")
         self.edit.installEventFilter(self)
         if text:
             self.edit.setPlainText(text); self.edit.moveCursor(self.edit.textCursor().MoveOperation.End)
         v.addWidget(self.edit, 1)
         h = QHBoxLayout(); h.setSpacing(4)
-        ok = QPushButton("✓ ตกลง"); ok.setToolTip("Ctrl+Enter"); ok.clicked.connect(self.commit)
-        no = QPushButton("✕ ยกเลิก"); no.setToolTip("Esc"); no.clicked.connect(self.cancel)
+        ok = QPushButton(tr("✓ ตกลง")); ok.setToolTip("Ctrl+Enter"); ok.clicked.connect(self.commit)
+        no = QPushButton(tr("✕ ยกเลิก")); no.setToolTip("Esc"); no.clicked.connect(self.cancel)
         h.addWidget(ok); h.addWidget(no); h.addStretch(1); v.addLayout(h)
         w, hgt = max(int(r.width()), 230, self.minimumSizeHint().width()), max(int(r.height()), 130)     # หัวกล่องต้องอ่านได้ครบ
         x = int(min(max(r.left(), 0), max(pw.width() - w, 0)))
@@ -1448,7 +1449,7 @@ class DocViewer(QScrollArea):
         self.setWidget(self.container)
         self.setWidgetResizable(True)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
-        self.placeholder = QLabel("ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)")
+        self.placeholder = QLabel(tr("ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)"))
         self.placeholder.setStyleSheet(f"color:{chrome.P['sub']}; font-size:18px; padding:80px;")
         self.placeholder.setAlignment(Qt.AlignCenter); self.vbox.addWidget(self.placeholder, 0, Qt.AlignHCenter)
         self.sel: dict | None = None     # {"page", "idx": ตัวอักษรที่เลือก, "area": กรอบพื้นที่ หรือ None}
@@ -2035,8 +2036,8 @@ class ThumbList(QListWidget):
         self._resize_timer = QTimer(self); self._resize_timer.setSingleShot(True)
         self._resize_timer.timeout.connect(self._fit_icons)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.setToolTip("ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\n"
-                        "ลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า")
+        self.setToolTip(tr("ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\n"
+                        "ลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า"))
         self._drop_at: int | None = None
         self._drop_kind = "files"      # files = ไฟล์จากข้างนอก, move = ย้ายหน้าในไฟล์นี้
         self.setDragEnabled(True)
@@ -2045,7 +2046,7 @@ class ThumbList(QListWidget):
         self.rot_bar = QWidget(self.viewport())
         hb = QVBoxLayout(self.rot_bar); hb.setContentsMargins(0, 0, 0, 0); hb.setSpacing(4)
         for text, tip, deg in (("⟳", "หมุนขวา", 90), ("⟲", "หมุนซ้าย", -90)):   # ขวาอยู่บน ซ้ายอยู่ล่าง
-            b = QToolButton(self.rot_bar); b.setText(text); b.setToolTip(tip); b.setAutoRaise(False)
+            b = QToolButton(self.rot_bar); b.setText(tr(text)); b.setToolTip(tr(tip)); b.setAutoRaise(False)
             b.setFixedSize(26, 24)
             b.setStyleSheet("QToolButton{background:white; color:#1c1c1e; border:1px solid #444; border-radius:3px; font-size:15px;}"
                             "QToolButton:hover{background:#dde6f5;}")
@@ -2093,12 +2094,12 @@ class ThumbList(QListWidget):
             if row < 0:
                 self.rot_bar.hide()
             else:
-                r = self.visualItemRect(it)
-                self.rot_bar.adjustSize()
-                ir = self._icon_rect(it)   # ชิดขอบขวาของภาพย่อ กึ่งกลางแนวตั้ง
-                self.rot_bar.move(min(ir.right() - self.rot_bar.width() - 4, self.viewport().width() - self.rot_bar.width() - 2),
-                                  ir.center().y() - self.rot_bar.height() // 2)
-                self.rot_bar.show(); self.rot_bar.raise_()
+                self._place_bar(it); self.rot_bar.show(); self.rot_bar.raise_()
+
+    def _place_bar(self, it):
+        self.rot_bar.adjustSize(); ir = self._icon_rect(it)      # ชิดขอบขวาของภาพย่อ กึ่งกลางแนวตั้ง
+        self.rot_bar.move(min(ir.right() - self.rot_bar.width() - 4, self.viewport().width() - self.rot_bar.width() - 2),
+                          ir.center().y() - self.rot_bar.height() // 2)
 
     def leaveEvent(self, e):
         super().leaveEvent(e)
@@ -2339,11 +2340,28 @@ class ThumbList(QListWidget):
                 self._near_timer.start(15)
         return super().viewportEvent(e)
 
-    def refresh_page(self, doc, i):
-        if 0 <= i < self.count():
-            self._doc = doc
+    def refresh_pages(self, doc, pages):
+        """วาดภาพย่อของหน้าเหล่านี้ใหม่. หน้าเปลี่ยนแนว (หมุน): Qt ปรับขนาดช่องของหน้านั้น แต่ไม่เลื่อนช่องถัดไปให้
+        ภาพย่อจึงทับกันจนกว่าหน้าต่างจะถูกจัดใหม่ — ต้องสั่งจัดเอง และให้หน้าที่หมุนอยู่ที่เดิมบนจอ."""
+        self._doc = doc; pages = [i for i in pages if 0 <= i < self.count()]
+        if not pages:
+            return
+        shape = lambda: [self.item(i).icon().availableSizes() for i in pages]
+        was, seen, row, bar = shape(), self._seen(), self._hover_row, self.rot_bar.isVisible()
+        keep = row if bar and row in pages else next((i for i in pages if i in seen), seen.start)
+        top = lambda: self.visualItemRect(self.item(keep)).top()
+        y = top()
+        for i in pages:
             self._wait_icon(i)
-            if i in self._seen():
+        if shape() != was:
+            self.doItemsLayout(); sb = self.verticalScrollBar(); sb.setValue(sb.value() + top() - y)
+            if bar and 0 <= row < self.count():      # ปุ่มหมุนยังอยู่ใต้เมาส์ กดซ้ำได้เลย
+                self._hover_row = row; r = self.visualItemRect(self.item(row))
+                if not r.contains(self.rot_bar.geometry()):
+                    self._place_bar(self.item(row))
+                self.rot_bar.show(); self.rot_bar.raise_()
+        for i in self._seen():
+            if i in self._todo and i in pages:
                 self._draw_icon(i)
 
     def selected_pages(self):
@@ -2369,6 +2387,8 @@ class DocTab:
         self.digest: str | None = None  # เนื้อไฟล์นั้น (เวลาแก้บนไดรฟ์เครือข่ายขยับเองได้)
         self.signed = False             # มีลายเซ็นดิจิทัลที่ยังใช้ได้: บันทึกทับ = ลายเซ็นใช้ไม่ได้
         self.security: dict | None = None
+        self.disk_pw = ""               # รหัสที่เปิดไฟล์บนดิสก์ได้ (security = รหัสที่จะใช้ตอนบันทึก อาจเพิ่งเปลี่ยน)
+        self.copies_to: Path | None = None      # โฟลเดอร์ที่ 'บันทึกเป็นอีกไฟล์' ครั้งก่อนเก็บไว้
         self.ocr_worker = None          # OCR อัตโนมัติที่กำลังอ่านหน้าของแท็บนี้
         self.auto_ocr_tried: set = set()   # หน้าที่ลอง OCR อัตโนมัติแล้ว (ไม่ทำซ้ำ)
 
@@ -2492,10 +2512,10 @@ class StartupUpdate(QDialog):
         self.setStyleSheet(f"QDialog#card{{background:{chrome.P['bar']}; border:1px solid {chrome.P['line']}; border-radius:14px;}}"
                            f"QLabel{{color:{chrome.P['ink']};}} QLabel#sub{{color:{chrome.P['sub']};}}")
         v = QVBoxLayout(self); v.setContentsMargins(24, 20, 24, 20); v.setSpacing(10)
-        t = QLabel(f"PDFThai v{VERSION}"); t.setStyleSheet("font-size:17px; font-weight:bold;")
-        self.msg = QLabel("[กำลังตรวจ] ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…"); self.msg.setWordWrap(True)
+        t = QLabel(tr(f"PDFThai v{VERSION}")); t.setStyleSheet("font-size:17px; font-weight:bold;")
+        self.msg = QLabel(tr("[กำลังตรวจ] ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…")); self.msg.setWordWrap(True)
         self.bar = QProgressBar(); self.bar.setRange(0, 0); self.bar.setTextVisible(False); self.bar.setFixedHeight(8)
-        self.note = QLabel("อัปเดตเป็นแบบบังคับ — ใช้เวลาไม่กี่วินาที"); self.note.setObjectName("sub"); self.note.setWordWrap(True)
+        self.note = QLabel(tr("อัปเดตเป็นแบบบังคับ — ใช้เวลาไม่กี่วินาที")); self.note.setObjectName("sub"); self.note.setWordWrap(True)
         for x in (t, self.msg, self.bar, self.note):
             v.addWidget(x)
         self.result = "open"      # open = เปิดโปรแกรมต่อ, restart = ปิดเพื่อติดตั้งแล้ว
@@ -2526,8 +2546,8 @@ class StartupUpdate(QDialog):
         if rel is None or parse_version(rel.version) <= parse_version(VERSION):
             self.accept(); return
         self.rel = rel
-        self.msg.setText(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version} — กำลังโหลด…")
-        self.note.setText("ห้ามปิดหน้าต่างนี้ — เสร็จแล้วโปรแกรมจะติดตั้งและเปิดใหม่ให้เอง")
+        self.msg.setText(tr(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version} — กำลังโหลด…"))
+        self.note.setText(tr("ห้ามปิดหน้าต่างนี้ — เสร็จแล้วโปรแกรมจะติดตั้งและเปิดใหม่ให้เอง"))
         self._dl = UpdateDownload(rel)
         self._dl.progressed.connect(self._prog)
         self._dl.done.connect(self._downloaded)
@@ -2537,14 +2557,14 @@ class StartupUpdate(QDialog):
     def _prog(self, m, d, t):
         if t:
             self.bar.setRange(0, 1000); self.bar.setValue(int(d / t * 1000))
-            self.note.setText(f"{m}  {d / 2**20:.1f} / {t / 2**20:.1f} MB")
+            self.note.setText(tr(f"{m}  {d / 2**20:.1f} / {t / 2**20:.1f} MB"))
 
     def _dl_failed(self, e):
         self.warn = f"อัปเดตเป็น v{self.rel.version} ไม่สำเร็จ ({e}) — เปิดใช้งานเวอร์ชันเดิมไปก่อน จะลองใหม่ตอนเปิดครั้งถัดไป"
         self.accept()
 
     def _downloaded(self, n, nbytes):
-        self.msg.setText(f"[ติดตั้ง] โหลด v{self.rel.version} เสร็จ — กำลังติดตั้งและเปิดใหม่…")
+        self.msg.setText(tr(f"[ติดตั้ง] โหลด v{self.rel.version} เสร็จ — กำลังติดตั้งและเปิดใหม่…"))
         self.result = "restart"
         self.accept()
 
@@ -2609,6 +2629,7 @@ _COMPARE: list = []   # หน้าต่างเปรียบเทีย�
 _WINDOWS: list = []   # ทุกหน้าต่างหลักในโปรแกรม (ลากแท็บออก = หน้าต่างใหม่ในโปรแกรมเดียวกัน)
 
 
+_WAITING: list = []       # ไฟล์ที่ดับเบิลคลิกใน Explorer ตอนโปรแกรมกำลังถามอะไรอยู่: เปิดเมื่อตอบเสร็จ
 _CLOSED: list = []        # แท็บที่ปิดไปในรอบนี้ (จำในแรมเท่านั้น): (ที่อยู่ไฟล์, หน้า, ซูม, มีการแก้ที่ไม่ได้บันทึก)
 FITS = {"width": "กว้างพอดี", "page": "เห็นทั้งหน้า"}      # ชื่อในช่องซูม (ช่องแคบ: ชื่อยาวกว่านี้ตัวแรกหาย)
 
@@ -2622,6 +2643,34 @@ def _live_windows(exclude=None) -> list:
         except RuntimeError:          # ถูกลบไปแล้ว
             _WINDOWS.remove(w)
     return out
+
+
+def _last_backup():
+    """เก็บสำเนางานที่ยังไม่บันทึกทุกแท็บเดี๋ยวนี้ และรอจนลงดิสก์ (รอบปกติทุก 8 วินาที ไฟล์ใหญ่ห่างกว่านั้น)."""
+    jobs = []
+    for w in _live_windows():
+        for st in w._states():
+            with contextlib.suppress(Exception):
+                jobs.append(st.backup(force=True))
+    until = time.monotonic() + 4        # Windows รอโปรแกรมราว 5 วินาที
+    for j in filter(None, jobs):
+        with contextlib.suppress(Exception):
+            j.result(max(0.1, until - time.monotonic()))
+
+
+def _asking() -> bool:
+    """มีหน้าต่างถาม เมนู หรืองานที่ล็อกหน้าต่างค้างอยู่ไหม. ระหว่างนั้นห้ามเปลี่ยนแท็บหรือเนื้อไฟล์จากเบื้องหลัง:
+    คำสั่งที่รอคำตอบอยู่จะไปทำกับไฟล์ผิด (บันทึกผิดไฟล์ / ปิดแท็บแล้วงานหาย)."""
+    return QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None \
+        or any(w.busy_active() and w.busy.modal for w in _live_windows())
+
+
+def _when_free(fn):
+    """ทำเดี๋ยวนี้ หรือทันทีที่ไม่มีอะไรถามค้างอยู่. ใช้กับทุกเรื่องที่เข้ามาเอง (ไฟล์จาก Explorer, โหลดอัปเดตเสร็จ)."""
+    if _asking():
+        QTimer.singleShot(250, QApplication.instance(), lambda: _when_free(fn))
+    else:
+        fn()
 
 
 def _on_crash(etype, e, tb):
@@ -2699,10 +2748,10 @@ class MainWindow(QMainWindow):
         self._last_viewer = None
 
         self.thumb_stack = QStackedWidget(); self.thumb_stack.addWidget(self.home_thumbs)
-        d = QDockWidget("หน้า", self); d.setWidget(self.thumb_stack)
+        d = QDockWidget(tr("หน้า"), self); d.setWidget(self.thumb_stack)
         d.setFeatures(QDockWidget.DockWidgetClosable)
         head = QWidget(); head.setObjectName("dockHead"); hl = QHBoxLayout(head); hl.setContentsMargins(14, 12, 14, 6)
-        t = QLabel("หน้า"); t.setObjectName("dockTitle"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f)
+        t = QLabel(tr("หน้า")); t.setObjectName("dockTitle"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f)
         self.thumb_count = QLabel(""); self.thumb_count.setObjectName("sub")
         hl.addWidget(t); hl.addStretch(1); hl.addWidget(self.thumb_count)
         d.setTitleBarWidget(head)
@@ -2710,7 +2759,7 @@ class MainWindow(QMainWindow):
         self.dock_thumbs = d
 
         self.logbox = QPlainTextEdit(readOnly=True)
-        d = QDockWidget("บันทึกการทำงาน", self); d.setWidget(self.logbox)
+        d = QDockWidget(tr("บันทึกการทำงาน"), self); d.setWidget(self.logbox)
         d.setFeatures(QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.BottomDockWidgetArea, d)
         self.resizeDocks([d], [120], Qt.Vertical)
@@ -2725,7 +2774,7 @@ class MainWindow(QMainWindow):
         self._build_history_panel()
         self._build_find_panel()
         self.dock_comments.hide(); self.dock_history.hide(); self.dock_find.hide()   # หน้าจอโล่ง: เปิดจาก "ทั้งหมด" เมื่อต้องการ
-        self.mode_actions["highlight"].setText(f"ไฮไลต์ ({HL['name']})")
+        self.mode_actions["highlight"].setText(tr(f"ไฮไลต์ ({HL['name']})"))
         self._build_statusbar()
         self._report_engines()
         self._build_update_bar()
@@ -2774,7 +2823,7 @@ class MainWindow(QMainWindow):
             old.deleteLater()
         return dlg.exec()
 
-    def _new_tab(self, title: str) -> DocTab:
+    def _new_tab(self, title: str, at: int | None = None) -> DocTab:
         t = DocTab()
         v, th = t.viewer, t.thumbs
         v.current_changed.connect(lambda i, v=v: v is self.viewer and self._on_page_changed(i))
@@ -2782,7 +2831,7 @@ class MainWindow(QMainWindow):
         v.zoom_changed.connect(lambda v=v: v is self.viewer and self._update_ui())
         v.ann_selected.connect(lambda v=v: v is self.viewer and self._tb_sync())
         v.obj_selected.connect(lambda v=v: v is self.viewer and v.sel_obj and self.state_label.setText(
-            "รูปที่เลือก: ลากเพื่อย้าย • ดับเบิลคลิก = แปลงตัวอักษรในรูปเป็นข้อความ • คลิกขวา = เมนูเครื่องมือ"))
+            tr("รูปที่เลือก: ลากเพื่อย้าย • ดับเบิลคลิก = แปลงตัวอักษรในรูปเป็นข้อความ • คลิกขวา = เมนูเครื่องมือ")))
         v.obj_selected.connect(lambda v=v: v is self.viewer and not v.inline_active() and self._edit_bar_idle())
         th.itemClicked.connect(lambda it, v=v, th=th: v.goto(th.row(it)))
         th.key_page.connect(lambda row, v=v: v.goto(row))
@@ -2795,7 +2844,7 @@ class MainWindow(QMainWindow):
         th.customContextMenuRequested.connect(self._thumb_menu)
         self.thumb_stack.addWidget(th)
         v.mode = self.mode
-        i = self.tabs.addTab(v, title)
+        i = self.tabs.insertTab(self.tabs.count() if at is None else at, v, tr(title))
         self.central.setCurrentWidget(self.tabs)
         self.tabs.setCurrentIndex(i)
         return t
@@ -2833,7 +2882,7 @@ class MainWindow(QMainWindow):
         w.state.drop_backup(); name = w.state.path and w.state.path.name
         self._drop_tab(w)
         if name:
-            self.state_label.setText(f"[ปิดแล้ว] {name} — เปิดแท็บนี้คืน: Ctrl+Shift+T")
+            self.state_label.setText(tr(f"[ปิดแล้ว] {name} — เปิดแท็บนี้คืน: Ctrl+Shift+T"))
         return True
 
     def close_tabs(self, keep: int = -1):
@@ -2841,10 +2890,10 @@ class MainWindow(QMainWindow):
         self.viewer.finish_inline()
         kept, here = self.tabs.widget(keep), self.viewer; todo = [st.viewer for st in self._states() if st.viewer is not kept]
         if not todo:
-            return self.state_label.setText("[ไม่มีแท็บให้ปิด] เปิดอยู่แท็บเดียว")
+            return self.state_label.setText(tr("[ไม่มีแท็บให้ปิด] เปิดอยู่แท็บเดียว"))
         if not self._confirm_all(todo):
             self.tabs.setCurrentWidget(here)
-            return self.state_label.setText("[ยกเลิก] ยังไม่ได้ปิดแท็บไหน")
+            return self.state_label.setText(tr("[ยกเลิก] ยังไม่ได้ปิดแท็บไหน"))
         if kept is not None:
             self.tabs.setCurrentWidget(kept)
         was, self._quiet_ocr = getattr(self, "_quiet_ocr", False), True      # แท็บที่โผล่มาระหว่างปิด: อย่าเริ่มอ่าน OCR
@@ -2853,7 +2902,7 @@ class MainWindow(QMainWindow):
                 v.state.drop_backup(); self._drop_tab(v)
         finally:
             self._quiet_ocr = was
-        self.state_label.setText(f"[ปิดแล้ว] {len(todo)} แท็บ — เปิดคืนทีละแท็บ: Ctrl+Shift+T")
+        self.state_label.setText(tr(f"[ปิดแล้ว] {len(todo)} แท็บ — เปิดคืนทีละแท็บ: Ctrl+Shift+T"))
 
     def reopen_tab(self):
         """เปิดไฟล์ของแท็บที่เพิ่งปิด ที่หน้าและซูมเดิม (ล่าสุดก่อน). สิ่งที่เลือกไม่บันทึกไว้ไม่กลับมา — ต้องบอก."""
@@ -2861,7 +2910,7 @@ class MainWindow(QMainWindow):
         while _CLOSED and recent._key(_CLOSED[-1][0]) in opened:
             _CLOSED.pop()
         if not _CLOSED:
-            return self.state_label.setText("[ไม่มีแท็บที่เพิ่งปิด] ไฟล์ที่เคยเปิดอยู่ใน 'ไฟล์ล่าสุด' (Ctrl+Shift+O)")
+            return self.state_label.setText(tr("[ไม่มีแท็บที่เพิ่งปิด] ไฟล์ที่เคยเปิดอยู่ใน 'ไฟล์ล่าสุด' (Ctrl+Shift+O)"))
         path, page, zoom, lost = _CLOSED[-1]
         try:
             there = path.exists()
@@ -2869,14 +2918,14 @@ class MainWindow(QMainWindow):
             there = False
         if not there:
             _CLOSED.pop()
-            return self.state_label.setText(f"[ไม่พบไฟล์] {path.name} ถูกย้าย ลบ หรือไดรฟ์ไม่ได้เชื่อมต่อ")
+            return self.state_label.setText(tr(f"[ไม่พบไฟล์] {path.name} ถูกย้าย ลบ หรือไดรฟ์ไม่ได้เชื่อมต่อ"))
         self.load(str(path))
         if not self.path or recent._key(self.path) != recent._key(path):      # เปิดไม่ได้ / ยกเลิกรหัสผ่าน: กดใหม่ได้ (โปรแกรมบอกเหตุไปแล้ว)
             return
         _CLOSED.pop(); v = self.viewer; v.set_zoom(zoom); self._update_ui()
         QTimer.singleShot(0, lambda: v.state is not None and v.goto(min(page, len(v.pages) - 1)))
         if not self.dirty:                   # ไฟล์เสียที่ซ่อมใหม่ มีคำเตือนของมันอยู่แล้ว
-            self.state_label.setText(f"[เปิดแท็บคืน] {path.name} — การแก้ที่ไม่ได้บันทึกตอนปิดไม่กลับมา" if lost else f"[เปิดแท็บคืน] {path.name}")
+            self.state_label.setText(tr(f"[เปิดแท็บคืน] {path.name} — การแก้ที่ไม่ได้บันทึกตอนปิดไม่กลับมา" if lost else f"[เปิดแท็บคืน] {path.name}"))
 
     def _drop_tab(self, w):
         """เอาแท็บออก และคืนแรมของไฟล์นั้นทั้งหมด (เนื้อไฟล์ ประวัติเลิกทำ ภาพที่วาดไว้)."""
@@ -2907,17 +2956,17 @@ class MainWindow(QMainWindow):
             return
         st = self.tabs.widget(i).state
         m = chrome.once_menu(self)
-        a = m.addAction("เปิดในหน้าต่างใหม่  (ลากแท็บออกได้)", lambda: self.detach_tab(i))
+        a = m.addAction(tr("เปิดในหน้าต่างใหม่  (ลากแท็บออกได้)"), lambda: self.detach_tab(i))
         if self.tabs.count() < 2:
             a.setEnabled(False); a.setText(tr("เปิดในหน้าต่างใหม่ (ต้องเปิดไว้มากกว่า 1 ไฟล์)"))
-        b = m.addAction("เปิดโฟลเดอร์ที่เก็บไฟล์", lambda: self.open_folder(st.path))
+        b = m.addAction(tr("เปิดโฟลเดอร์ที่เก็บไฟล์"), lambda: self.open_folder(st.path))
         b.setEnabled(bool(st.path))
-        c = m.addAction("คัดลอกที่อยู่ไฟล์", lambda: QApplication.clipboard().setText(str(st.path)))
+        c = m.addAction(tr("คัดลอกที่อยู่ไฟล์"), lambda: QApplication.clipboard().setText(str(st.path)))
         c.setEnabled(bool(st.path))
         m.addSeparator()
-        m.addAction("ปิดแท็บนี้", lambda: self.close_tab(i))
+        m.addAction(tr("ปิดแท็บนี้"), lambda: self.close_tab(i))
         n = self.tabs.count() - 1
-        m.addAction(f"ปิดแท็บอื่น ({n})", lambda: self.close_tabs(keep=i)).setEnabled(n > 0)
+        m.addAction(tr(f"ปิดแท็บอื่น ({n})"), lambda: self.close_tabs(keep=i)).setEnabled(n > 0)
         m.addAction(self.a_close_all); m.addAction(self.a_reopen)
         m.exec(self.seg_tabs.mapToGlobal(pos))
 
@@ -2925,7 +2974,7 @@ class MainWindow(QMainWindow):
         """เปิด File Explorer ที่โฟลเดอร์ของไฟล์ และเลือกไฟล์นั้นไว้ให้."""
         path = Path(path or self.path or "")
         if not str(path) or not os.path.exists(path):
-            return self.state_label.setText("[เตือน] ไฟล์นี้ยังไม่ได้บันทึก / ไม่พบไฟล์ในเครื่อง")
+            return self.state_label.setText(tr("[เตือน] ไฟล์นี้ยังไม่ได้บันทึก / ไม่พบไฟล์ในเครื่อง"))
         if sys.platform == "win32":
             import subprocess
             subprocess.Popen(f'explorer /select,"{os.path.normpath(str(path))}"')
@@ -2933,7 +2982,7 @@ class MainWindow(QMainWindow):
             from PySide6.QtCore import QUrl
             from PySide6.QtGui import QDesktopServices
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
-        self.state_label.setText(f"[เปิดโฟลเดอร์] {path.parent}")
+        self.state_label.setText(tr(f"[เปิดโฟลเดอร์] {path.parent}"))
 
     def detach_tab(self, i: int, gpos: QPoint | None = None):
         """ย้ายแท็บ i ไปหน้าต่างใหม่ (โปรแกรมเดียวกัน) — ย้ายทั้งไฟล์ที่แก้ค้าง, เลิกทำ/ทำซ้ำ, หน้าที่ดู, ซูม."""
@@ -2941,7 +2990,7 @@ class MainWindow(QMainWindow):
         if w is None:
             return None
         if self.tabs.count() < 2:
-            self.state_label.setText("[แยกไม่ได้] ต้องเปิดไว้มากกว่า 1 ไฟล์ จึงจะแยกไฟล์ไปอีกหน้าต่างได้")
+            self.state_label.setText(tr("[แยกไม่ได้] ต้องเปิดไว้มากกว่า 1 ไฟล์ จึงจะแยกไฟล์ไปอีกหน้าต่างได้"))
             return None
         w.finish_inline()
         st = w.state
@@ -2960,7 +3009,7 @@ class MainWindow(QMainWindow):
             self._last_viewer = None
         self._on_tab_changed(self.tabs.currentIndex())
         name = st.path.name if st.path else tr("ไม่มีชื่อ")
-        self.state_label.setText(f"[แยกหน้าต่าง] {name} เปิดในหน้าต่างใหม่แล้ว")
+        self.state_label.setText(tr(f"[แยกหน้าต่าง] {name} เปิดในหน้าต่างใหม่แล้ว"))
         nw.raise_(); nw.activateWindow()
         return nw
 
@@ -2970,6 +3019,7 @@ class MainWindow(QMainWindow):
             setattr(t, k, getattr(src, k))
         for k in ("page_ids", "page_keys", "ocr_review", "layer_pref", "boxes"):
             setattr(t.viewer, k, getattr(src.viewer, k))
+        t.disk_pw, t.copies_to = src.disk_pw, src.copies_to
         t.disk, t.digest, t.signed, t.rec_key, t.rec_saved = src.disk, src.digest, src.signed, src.rec_key, src.rec_saved      # สำเนาสำรองย้ายตามไปด้วย
         src.rec_key, src.rec_saved = uuid.uuid4().hex, None
         src.doc = None; src.history = []; src.redo = []
@@ -2992,13 +3042,13 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ actions
     def _act(self, text, slot, shortcut=None, icon=None, tip=None, checkable=False):
-        a = QAction(text, self)
+        a = QAction(tr(text), self)
         if icon is not None:
             a.setIcon(icon if isinstance(icon, QIcon) else
                       (self.style().standardIcon(icon) if isinstance(icon, QStyle.StandardPixmap) else glyph_icon(icon)))
         if shortcut:
             a.setShortcut(QKeySequence(shortcut))
-        a.setToolTip(tr(tip or text) + (f"  ({shortcut})" if shortcut else ""))
+        a.setToolTip(tr(tr(tip or text) + (f"  ({shortcut})" if shortcut else "")))
         a.setCheckable(checkable)
         if slot:
             a.triggered.connect(slot)
@@ -3009,9 +3059,10 @@ class MainWindow(QMainWindow):
         self.a_open = self._act("เปิด", self.open_dialog, "Ctrl+O", S.SP_DialogOpenButton)
         self.a_save = self._act("บันทึก", self.save, "Ctrl+S", S.SP_DialogSaveButton)
         self.a_saveas = self._act("บันทึกเป็น…", self.save_as, "Ctrl+Shift+S")
+        self.a_saveother = self._act("บันทึกเป็นอีกไฟล์…", self.save_another, "F12", None, "เก็บงานที่แก้เป็นไฟล์ใหม่ แล้วเปิดคู่กับต้นฉบับที่ยังไม่ถูกแก้")
         self.a_saveall = self._act("บันทึกทุกแท็บ", self.save_all, None, None, "บันทึกทุกไฟล์ที่แก้ไว้ในครั้งเดียว")
         self.a_recent = self._act("ไฟล์ล่าสุด…", lambda: self.show_recent(), "Ctrl+Shift+O", None, "เลือกจากไฟล์ที่เพิ่งเปิด")
-        self.recent_menu = QMenu("ไฟล์ล่าสุด", self); self.recent_menu.aboutToShow.connect(self._fill_recent)
+        self.recent_menu = QMenu(tr("ไฟล์ล่าสุด"), self); self.recent_menu.aboutToShow.connect(self._fill_recent)
         self.a_clean = self._act("ล้างข้อมูลแฝงก่อนส่ง…", lambda: self.clean_hidden(), None, None,
                                  "หาและลบชื่อผู้สร้าง คอมเมนต์ ไฟล์แนบ ฯลฯ แล้วบันทึกเป็นไฟล์ใหม่")
         self.a_close = self._act("ปิดแท็บนี้", self.close_doc, "Ctrl+W")
@@ -3089,7 +3140,7 @@ class MainWindow(QMainWindow):
         self.mode_actions["pointer"].setChecked(True)
 
         self.doc_actions = [self.a_print, self.a_replace, self.a_stamp, self.a_security, self.a_clean, self.a_watermark, self.a_hf,
-                            self.a_clearform, self.a_save, self.a_saveas, self.a_saveall, self.a_close, self.a_close_all, self.a_insert,
+                            self.a_clearform, self.a_save, self.a_saveas, self.a_saveother, self.a_saveall, self.a_close, self.a_close_all, self.a_insert,
                             self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
                             self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
                             self.a_insert_img, self.a_paste, self.a_props, self.a_folder, self.a_detach, self.a_prev, self.a_next, self.a_first, self.a_last, self.a_goto, self.a_zin, self.a_zout, self.a_fit, self.a_fit_page, self.a_actual, self.a_history,
@@ -3097,8 +3148,8 @@ class MainWindow(QMainWindow):
 
     def _build_menus(self):
         mb = self.menuBar()
-        m = mb.addMenu("ไฟล์")
-        for a in (self.a_open, self.a_recent, self.a_img2pdf, None, self.a_save, self.a_saveas, self.a_saveall, None, self.a_print, None,
+        m = mb.addMenu(tr("ไฟล์"))
+        for a in (self.a_open, self.a_recent, self.a_img2pdf, None, self.a_save, self.a_saveas, self.a_saveother, self.a_saveall, None, self.a_print, None,
                   self.a_merge, self.a_compare, None, self.a_security, self.a_clean, None,
                   self.a_txt, self.a_img, None, self.a_props, self.a_folder, self.a_detach, None, self.a_close, self.a_close_all, self.a_reopen):
             m.addSeparator() if a is None else m.addAction(a)
@@ -3107,24 +3158,24 @@ class MainWindow(QMainWindow):
         m.addAction(self.a_default_pdf)
         m.addSeparator()
         self.a_exit = self._act("ออก", self.close, "Ctrl+Q"); m.addAction(self.a_exit)
-        self.comment_menu = QMenu("คอมเมนต์", self)
+        self.comment_menu = QMenu(tr("คอมเมนต์"), self)
         for k in COMMENT_MODES:
             self.comment_menu.addAction(self.mode_actions[k])
         self.comment_menu.addSeparator()
-        self.color_menu = QMenu("สีเส้น", self)
+        self.color_menu = QMenu(tr("สีเส้น"), self)
         g1 = QActionGroup(self)
         for i, (name, rgb) in enumerate(ANN_COLORS):
             pm = QPixmap(14, 14); pm.fill(QColor.fromRgbF(*rgb))
-            a = QAction(QIcon(pm), name, self, checkable=True); a.setChecked(i == 0)
+            a = QAction(QIcon(pm), tr(name), self, checkable=True); a.setChecked(i == 0)
             a.triggered.connect(lambda _=False, c=rgb: self._set_ann_style(color=c))
             g1.addAction(a); self.color_menu.addAction(a)
-        self.width_menu = QMenu("ความหนาเส้น", self)
+        self.width_menu = QMenu(tr("ความหนาเส้น"), self)
         g2 = QActionGroup(self)
         for name, wd in ANN_WIDTHS:
-            a = QAction(name, self, checkable=True); a.setChecked(wd == 2.0)
+            a = QAction(tr(name), self, checkable=True); a.setChecked(wd == 2.0)
             a.triggered.connect(lambda _=False, x=wd: self._set_ann_style(width=x))
             g2.addAction(a); self.width_menu.addAction(a)
-        self.hl_menu = QMenu("สีไฮไลต์", self)
+        self.hl_menu = QMenu(tr("สีไฮไลต์"), self)
         self.hl_menu.aboutToShow.connect(self._fill_hl_menu)
         self._fill_hl_menu()
         self.comment_menu.addMenu(self.hl_menu)
@@ -3137,7 +3188,7 @@ class MainWindow(QMainWindow):
         self.tb_panel = None
         self._tb_hidden = None
         self.comment_menu.addSeparator()
-        m = mb.addMenu("แก้ไข")
+        m = mb.addMenu(tr("แก้ไข"))
         m.addAction(self.a_undo); m.addAction(self.a_redo); m.addAction(self.a_history); m.addSeparator()
         for k, a in self.mode_actions.items():
             if k not in COMMENT_MODES:
@@ -3150,52 +3201,52 @@ class MainWindow(QMainWindow):
         m.addAction(self.a_replace)
         self.a_find_next = self._act("จุดที่พบถัดไป", lambda: self.do_search(1), "F3"); self.a_find_prev = self._act("จุดที่พบก่อนหน้า", lambda: self.do_search(-1), "Shift+F3")
         m.addAction(self.a_find_next); m.addAction(self.a_find_prev)
-        m = mb.addMenu("มุมมอง")
+        m = mb.addMenu(tr("มุมมอง"))
         for a in (self.a_zin, self.a_zout, self.a_fit, self.a_fit_page, self.a_actual, None, self.a_prev, self.a_next, self.a_first, self.a_last, self.a_goto, None,
                   self.a_next_tab, self.a_prev_tab):
             m.addSeparator() if a is None else m.addAction(a)
         m.addSeparator()
         m.addAction(self.dock_thumbs.toggleViewAction())
         m.addAction(self.dock_log.toggleViewAction())
-        self.a_panel = QAction("แผงคุณสมบัติด้านขวา", self, checkable=True)
+        self.a_panel = QAction(tr("แผงคุณสมบัติด้านขวา"), self, checkable=True)
         self.a_panel.setChecked(self.props_on)
         self.a_panel.toggled.connect(self._set_props_on)
         m.addAction(self.a_panel)
-        self.a_fold = QAction("พับแผงคุณสมบัติเข้าขอบ", self, checkable=True)
+        self.a_fold = QAction(tr("พับแผงคุณสมบัติเข้าขอบ"), self, checkable=True)
         self.a_fold.setShortcut(QKeySequence("Shift+F4"))
         self.a_fold.setToolTip(tr("พับแผงคุณสมบัติเข้าขอบขวา / กางออก") + "  (Shift+F4)")
         self.a_fold.toggled.connect(self._set_props_collapsed)
         m.addAction(self.a_fold)
         m.addSeparator()
-        lm = m.addMenu("ภาษา / Language")
+        lm = m.addMenu(tr("ภาษา / Language"))
         grp = QActionGroup(self)
         self.lang_actions = []
         for code, label in (("th", "ภาษาไทย"), ("en", "English")):
-            a = QAction(label, self, checkable=True)
+            a = QAction(tr(label), self, checkable=True)
             a.setChecked(i18n.LANG == code)
             a.triggered.connect(lambda _=False, c=code: self.set_language(c))
             grp.addAction(a); lm.addAction(a); self.lang_actions.append(a)
-        tm = m.addMenu("ธีม")
+        tm = m.addMenu(tr("ธีม"))
         grp = QActionGroup(self)
         self.theme_actions = []
         for code, label in (("light", "ธีมสว่าง"), ("dark", "ธีมมืด")):
-            a = QAction(label, self, checkable=True)
+            a = QAction(tr(label), self, checkable=True)
             a.setChecked(chrome.THEME == code)
             a.triggered.connect(lambda _=False, c=code: self.set_theme(c))
             grp.addAction(a); tm.addAction(a); self.theme_actions.append(a)
-        m = mb.addMenu("จัดระเบียบหน้า")
+        m = mb.addMenu(tr("จัดระเบียบหน้า"))
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
-        m = mb.addMenu("เครื่องมือ")
+        m = mb.addMenu(tr("เครื่องมือ"))
         for a in (self.a_compare, None, self.a_ocr, self.a_ocr_all, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
             m.addSeparator() if a is None else m.addAction(a)
-        m = mb.addMenu("ช่วยเหลือ")
+        m = mb.addMenu(tr("ช่วยเหลือ"))
         self.a_check_upd = self._act("ตรวจสอบอัปเดต…", lambda: self.check_update(manual=True))
         m.addAction(self.a_check_upd)
         m.addSeparator()
         self.a_about = self._act("เกี่ยวกับ", lambda: QMessageBox.about(
-            self, APP_NAME, f"{APP_NAME} v{VERSION}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\n"
-            "ใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)"))
+            self, APP_NAME, tr(f"{APP_NAME} v{VERSION}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\nCreated by Teerawat P.\n"
+            "ใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)")))
         self.a_keys = self._act("คีย์ลัดทั้งหมด", self.show_keys, "F1"); m.addAction(self.a_keys)
         m.addAction(self.a_about)
 
@@ -3223,13 +3274,13 @@ class MainWindow(QMainWindow):
 
         # ---- แถวเครื่องมือ (กระชับ): [แถบหน้า][เลิกทำ][ทำซ้ำ] • เครื่องมือ • [ค้นหา][เปิด][พิมพ์][บันทึก]
         #      อยู่ใต้แถวแท็บไฟล์, ซูมอยู่แถบสถานะ (มุมขวาล่าง แบบ Acrobat/Word)
-        self.a_side = QAction(chrome.icon("side", 20, tint=True), "แถบหน้า", self)
-        self.a_side.setToolTip("ซ่อน/แสดงแถบหน้า"); self.a_side.triggered.connect(
+        self.a_side = QAction(chrome.icon("side", 20, tint=True), tr("แถบหน้า"), self)
+        self.a_side.setToolTip(tr("ซ่อน/แสดงแถบหน้า")); self.a_side.triggered.connect(
             lambda: self.dock_thumbs.setVisible(not self.dock_thumbs.isVisible()))
         self.doc_title = QLabel(APP_NAME)   # ชื่อไฟล์อยู่ที่แท็บด้านบน + ชื่อหน้าต่าง
         self.doc_sub = QLabel(""); self.doc_sub.setObjectName("docSub")
         # ---- แถวเครื่องมือ
-        tb = QToolBar("เครื่องมือ"); tb.setObjectName("tooltb"); tb.setMovable(False); tb.setFloatable(False)
+        tb = QToolBar(tr("เครื่องมือ")); tb.setObjectName("tooltb"); tb.setMovable(False); tb.setFloatable(False)
         tb.toggleViewAction().setVisible(False)
         self.addToolBar(Qt.TopToolBarArea, tb)
         tb.addWidget(flat(self.a_side))
@@ -3257,64 +3308,65 @@ class MainWindow(QMainWindow):
             tool(ma[k])
         sep()
         self.hl_btn = tool(ma["highlight"], self.hl_menu)
-        self.cm_menu = QMenu("คอมเมนต์", self)
+        self.cm_menu = QMenu(tr("คอมเมนต์"), self)
         for k in ("comment", "note", "underline", "strike"):
             self.cm_menu.addAction(ma[k])
         self.cm_menu.addSeparator(); self.cm_menu.addAction(self.a_comments)
         self.cm_btn = tool(ma["comment"], self.cm_menu)
-        self.draw_menu = QMenu("วาด", self)
+        self.draw_menu = QMenu(tr("วาด"), self)
         for k in DRAW_MODES:
             self.draw_menu.addAction(self.mode_actions[k])
         self.draw_menu.addSeparator()
         self.draw_menu.addMenu(self.color_menu); self.draw_menu.addMenu(self.width_menu)
-        self.a_draw = QAction(chrome.icon("draw"), "วาด", self, checkable=True)
-        self.a_draw.setToolTip("วาด: ลูกศร เส้นตรง กรอบ วงรี ปากกา (กดลูกศรเล็กเพื่อเลือกแบบ/สี)")
+        self.a_draw = QAction(chrome.icon("draw"), tr("วาด"), self, checkable=True)
+        self.a_draw.setToolTip(tr("วาด: ลูกศร เส้นตรง กรอบ วงรี ปากกา (กดลูกศรเล็กเพื่อเลือกแบบ/สี)"))
         self.a_draw.triggered.connect(lambda: self.set_mode(self._last_draw))
         self._last_draw = "pen"
         self.draw_btn = tool(self.a_draw, self.draw_menu)
         tool(self.a_stamp)
         sep()
-        self.page_menu = QMenu("จัดหน้า", self)
+        self.page_menu = QMenu(tr("จัดหน้า"), self)
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, self.a_merge, None, self.a_delete):
             self.page_menu.addSeparator() if a is None else self.page_menu.addAction(a)
-        self.a_pages = QAction(chrome.icon("pages"), "จัดหน้า", self)
-        self.a_pages.setToolTip("หมุน แทรก แยก รวม ลบหน้า")
+        self.a_pages = QAction(chrome.icon("pages"), tr("จัดหน้า"), self)
+        self.a_pages.setToolTip(tr("หมุน แทรก แยก รวม ลบหน้า"))
         self.pages_btn = tool(self.a_pages)
         self.pages_btn.setPopupMode(QToolButton.InstantPopup); self.pages_btn.setMenu(self.page_menu)
         self.ocr_menu = QMenu("OCR", self)
-        self.ocr_menu.addAction("OCR ไฟล์นี้ (ทุกหน้า)", self.run_ocr)
+        self.ocr_menu.addAction(tr("OCR ไฟล์นี้ (ทุกหน้า)"), self.run_ocr)
         self.ocr_menu.addAction(self.a_ocr_all)
         self.ocr_btn = tool(self.a_ocr, self.ocr_menu)
         sep()
-        self.a_all = QAction(chrome.icon("more"), "ทั้งหมด", self)
+        self.a_all = QAction(chrome.icon("more"), tr("ทั้งหมด"), self)
         self.a_all.setShortcut(QKeySequence("Ctrl+K")); self.a_all.setToolTip(tr("เครื่องมือทั้งหมด") + "  (Ctrl+K)")
         self.a_all.triggered.connect(lambda: self.all_tools.popup(self.all_btn))
         self.all_btn = tool(self.a_all)
         tb.addWidget(grp)
         tb.addWidget(spacer())
-        self.search = QLineEdit(placeholderText="ค้นหา (Ctrl+F)"); self.search.setObjectName("searchField")
+        self.search = QLineEdit(placeholderText=tr("ค้นหา (Ctrl+F)")); self.search.setObjectName("searchField")
         self.search.setClearButtonEnabled(True); self.search.setFixedWidth(190)
         self.search.addAction(chrome.icon("search", 18), QLineEdit.LeadingPosition)
         self.search.returnPressed.connect(self.do_search)
         self._search_act = tb.addWidget(self.search)
         # จอแคบกว่า 1600: ช่องค้นหาย่อเหลือปุ่มแว่นขยาย (กด/Ctrl+F = ช่องค้นหาลอยขึ้นมา) ชื่อเครื่องมือจะได้ไม่ถูกตัด
-        self.a_search_btn = QAction(chrome.icon("search", 20, tint=True), "ค้นหา", self)
+        self.a_search_btn = QAction(chrome.icon("search", 20, tint=True), tr("ค้นหา"), self)
         self.a_search_btn.setToolTip(tr("ค้นหา") + "  (Ctrl+F)"); self.a_search_btn.triggered.connect(self._focus_search)
         self._search_btn_act = tb.addWidget(flat(self.a_search_btn))
         self.search_pop = QLineEdit(self); self.search_pop.setObjectName("searchField")
         self.search_pop.setWindowFlags(Qt.Popup); self.search_pop.setFixedWidth(260)
-        self.search_pop.setPlaceholderText("ค้นหา — Enter = ค้นหา/ถัดไป, Esc = ปิด"); self.search_pop.setClearButtonEnabled(True)
+        self.search_pop.setPlaceholderText(tr("ค้นหา — Enter = ค้นหา/ถัดไป, Esc = ปิด")); self.search_pop.setClearButtonEnabled(True)
         self.search_pop.returnPressed.connect(lambda: (self.search.setText(self.search_pop.text()), self.do_search()))
         self.search_info = QLabel(""); self.search_info.setObjectName("docSub")
         tb.addWidget(self.search_info)
         self.a_open.setIcon(chrome.icon("open", 20, tint=True))
         self._io_acts = [tb.addWidget(flat(self.a_open)), tb.addWidget(flat(self.a_print))]
-        self.save_btn = QPushButton("บันทึก"); self.save_btn.setObjectName("pill")
+        self.save_btn = QPushButton(tr("บันทึก")); self.save_btn.setObjectName("pill")
         self.save_btn.setToolTip(self.a_save.toolTip()); self.save_btn.clicked.connect(self.a_save.trigger)
         # ลูกศรติดกับปุ่มบันทึก = บันทึกเป็น…: ถ้าหาไม่เจอ คนจะกดบันทึกทับต้นฉบับ
         self.save_more = QToolButton(); self.save_more.setObjectName("pillMore"); self.save_more.setIconSize(QSize(14, 14))
         self.save_more.setIcon(chrome.icon("caret", 14, on_accent=True)); self.save_more.setToolTip(tr("บันทึกเป็น…") + "  (Ctrl+Shift+S)")
-        self.save_menu = QMenu("บันทึก", self); self.save_menu.addAction(self.a_save); self.save_menu.addAction(self.a_saveas); self.save_menu.addAction(self.a_saveall)
+        self.save_menu = QMenu(tr("บันทึก"), self); self.save_menu.addAction(self.a_save); self.save_menu.addAction(self.a_saveas)
+        self.save_menu.addAction(self.a_saveother); self.save_menu.addAction(self.a_saveall)
         self.save_more.setPopupMode(QToolButton.InstantPopup); self.save_more.setMenu(self.save_menu)
         self.save_more.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Ignored)      # สูงเท่าปุ่มบันทึกเสมอ
         self.a_save.changed.connect(lambda: (self.save_btn.setEnabled(self.a_save.isEnabled()), self.save_more.setEnabled(self.a_save.isEnabled())))
@@ -3327,7 +3379,7 @@ class MainWindow(QMainWindow):
         zo = QToolButton(); zo.setText("−"); zo.setToolTip(self.a_zout.toolTip()); zo.clicked.connect(self.a_zout.trigger)
         zi = QToolButton(); zi.setText("+"); zi.setToolTip(self.a_zin.toolTip()); zi.clicked.connect(self.a_zin.trigger)
         self.zoom_box = QComboBox(); self.zoom_box.setEditable(True)
-        self.zoom_box.addItems([*FITS.values(), "50%", "75%", "100%", "125%", "150%", "200%", "300%"])
+        self.zoom_box.addItems(trs([*FITS.values(), "50%", "75%", "100%", "125%", "150%", "200%", "300%"]))
         self.zoom_box.activated.connect(self._zoom_from_box)
         self.zoom_box.lineEdit().returnPressed.connect(self._zoom_from_box)
         self.zoom_box.lineEdit().setAlignment(Qt.AlignCenter)
@@ -3338,12 +3390,12 @@ class MainWindow(QMainWindow):
 
         # ---- แท็บไฟล์บนสุด (เครื่องมืออยู่ใต้แท็บ แบบเบราว์เซอร์/Acrobat): กว้างเท่ากันทุกแท็บ,
         #      เปิดเยอะจนล้น = ปุ่ม ◀ ▶ เลื่อนดู + ปุ่มรายชื่อไฟล์ทั้งหมด, ลากแท็บออก = แยกหน้าต่าง
-        bt = QToolBar("ไฟล์ที่เปิด"); bt.setObjectName("tabtb"); bt.setMovable(False); bt.setFloatable(False)
+        bt = QToolBar(tr("ไฟล์ที่เปิด")); bt.setObjectName("tabtb"); bt.setMovable(False); bt.setFloatable(False)
         bt.toggleViewAction().setVisible(False)
         self.insertToolBar(tb, bt); self.insertToolBarBreak(tb)
         self.files_btn = QToolButton(); self.files_btn.setObjectName("filesBtn")
         self.files_btn.setPopupMode(QToolButton.InstantPopup)
-        self.files_btn.setToolTip("ไฟล์ที่เปิดอยู่ และไฟล์ที่เปิดล่าสุด  (Ctrl+Shift+O)")
+        self.files_btn.setToolTip(tr("ไฟล์ที่เปิดอยู่ และไฟล์ที่เปิดล่าสุด  (Ctrl+Shift+O)"))
         self.files_menu = QMenu(self.files_btn); self.files_btn.setMenu(self.files_menu)
         self.files_menu.aboutToShow.connect(self._fill_files_menu)
         bt.addWidget(self.files_btn)
@@ -3390,7 +3442,7 @@ class MainWindow(QMainWindow):
         for a, name in ((ma["note"], "note"), (ma["underline"], "underline"), (ma["strike"], "strike"), (ma["arrow"], "arrow"), (ma["line"], "line"),
                         (ma["rect"], "rect"), (ma["ellipse"], "ellipse"), (ma["pen"], "pen"), (ma["redact"], "redact"),
                         (self.a_insert_img, "image"), (self.a_paste, "paste"), (self.a_history, "history"), (self.a_comments, "list"), (self.a_replace, "replace"),
-                        (self.a_save, "save"), (self.a_saveas, "saveas"), (self.a_saveall, "saveall"), (self.a_merge, "merge"), (self.a_compare, "compare"), (self.a_img2pdf, "img2pdf"),
+                        (self.a_save, "save"), (self.a_saveas, "saveas"), (self.a_saveother, "saveother"), (self.a_saveall, "saveall"), (self.a_merge, "merge"), (self.a_compare, "compare"), (self.a_img2pdf, "img2pdf"),
                         (self.a_recent, "history"), (self.a_clean, "broom"), (self.a_props, "props"), (self.a_folder, "folder"), (self.a_detach, "newwin"), (self.a_close, "close"),
                         (self.a_rot_l, "rotl"), (self.a_rot_r, "rotr"), (self.a_insert, "insert"), (self.a_blank, "blank"), (self.a_extract, "extract"),
                         (self.a_delete, "trash"), (self.a_watermark, "drop"), (self.a_hf, "hf"), (self.a_clearform, "clear"), (self.a_security, "lock"),
@@ -3398,17 +3450,17 @@ class MainWindow(QMainWindow):
             a.setIcon(chrome.icon(name, 18, menu=True)); a.setProperty("toolIcon", name)
         for a, name in ((self.a_open, "open"), (self.a_print, "print"), (self.a_undo, "undo"), (self.a_redo, "redo")):
             a.setProperty("toolIcon", name)
-        self.dock_log.toggleViewAction().setText("บันทึกการทำงาน")
-        self.dock_thumbs.toggleViewAction().setText("แถบหน้า")
+        self.dock_log.toggleViewAction().setText(tr("บันทึกการทำงาน"))
+        self.dock_thumbs.toggleViewAction().setText(tr("แถบหน้า"))
         columns = [
             [("เลือกและแก้ไข", [ma[k] for k in ("pointer", "area", "select", "edittext", "textbox")]
               + [self.a_insert_img, self.a_paste, self.a_replace, self.a_undo, self.a_redo, self.a_history])],
             [("คอมเมนต์และวาด", [ma[k] for k in COMMENT_MODES if k not in DRAW_MODES] + [ma[k] for k in DRAW_MODES] + [self.a_comments])],
             [("จัดระเบียบหน้า", [self.a_rot_l, self.a_rot_r, self.a_insert, self.a_blank, self.a_extract, self.a_delete,
                              self.a_merge, self.a_img2pdf, self.a_watermark, self.a_hf])],
-            [("ไฟล์", [self.a_open, self.a_recent, self.a_save, self.a_saveas, self.a_print, self.a_compare, self.a_repair, self.a_props,
+            [("ไฟล์", [self.a_open, self.a_recent, self.a_save, self.a_saveas, self.a_saveother, self.a_print, self.a_compare, self.a_props,
                       self.a_folder, self.a_detach, self.a_close])],
-            [("สแกนและส่งออก", [self.a_ocr, self.a_ocr_all, self.a_txt, self.a_img, self.a_compress]),
+            [("สแกนและส่งออก", [self.a_ocr, self.a_ocr_all, self.a_txt, self.a_img, self.a_compress, self.a_repair]),
              ("ลงนามและปกป้อง", [self.a_stamp, self.a_clearform, self.a_security, self.a_clean, ma["redact"]])],
         ]
         footer = [
@@ -3423,8 +3475,8 @@ class MainWindow(QMainWindow):
         if code == chrome.THEME:
             return
         chrome.set_theme(code)
-        r = QMessageBox.question(self, APP_NAME, "ต้องเปิดโปรแกรมใหม่เพื่อเปลี่ยนธีม — เปิดใหม่เลยไหม?\n"
-                                 "Restart PDFThai now to change the theme?")
+        r = QMessageBox.question(self, APP_NAME, tr("ต้องเปิดโปรแกรมใหม่เพื่อเปลี่ยนธีม — เปิดใหม่เลยไหม?\n"
+                                 "Restart PDFThai now to change the theme?"))
         if r == QMessageBox.Yes:
             self._restart = True
             self.close()
@@ -3484,12 +3536,12 @@ class MainWindow(QMainWindow):
         self.hl_menu.clear()
         for name, rgb in HL_COLORS:
             pm = QPixmap(14, 14); pm.fill(QColor.fromRgbF(*rgb))
-            a = self.hl_menu.addAction(QIcon(pm), ("✓ " if name == HL["name"] else "    ") + name)
+            a = self.hl_menu.addAction(QIcon(pm), tr(("✓ " if name == HL["name"] else "    ") + name))
             a.triggered.connect(lambda _=False, n=name, c=rgb: self._set_hl(n, c))
 
     def _set_hl(self, name, rgb):
         HL["name"], HL["rgb"] = name, rgb
-        self.mode_actions["highlight"].setText(f"ไฮไลต์ ({name})")
+        self.mode_actions["highlight"].setText(tr(f"ไฮไลต์ ({name})"))
         self.set_mode("highlight")
 
     def _build_statusbar(self):
@@ -3497,7 +3549,7 @@ class MainWindow(QMainWindow):
         self.state_label = chrome.StatusLabel(); sb.addWidget(self.state_label)        # ผลของคำสั่งได้ที่ก่อน
         self.mode_label = chrome.StatusLabel(); sb.addWidget(self.mode_label, 1)        # คำอธิบายเครื่องมือใช้ที่ที่เหลือ
         self.mode_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        lab = QLabel("หน้า"); sb.addPermanentWidget(lab)
+        lab = QLabel(tr("หน้า")); sb.addPermanentWidget(lab)
         self.page_spin = chrome.PageBox(); self.page_spin.setToolTip(tr("ไปหน้าที่…") + "  (Ctrl+G)")
         self.page_spin.typed.connect(self._page_typed); self.page_spin.left.connect(self._page_left)
         self.page_spin.cancelled.connect(lambda: (self._show_page_no(), self.viewer.setFocus()))
@@ -3524,9 +3576,9 @@ class MainWindow(QMainWindow):
     def log(self, tag, msg, show=None):
         """บันทึกการทำงาน + แถบสถานะ (แผงบันทึกซ่อนอยู่ตามปกติ: ลงบันทึกอย่างเดียว = กดแล้วจอเงียบ, กฎข้อ 5).
         show=False: รายละเอียดเสริมที่ตามหลังผลหลัก ไม่ให้ทับผลบนแถบสถานะ. ห้ามใช้กับ TAG_ERR."""
-        self.logbox.appendPlainText(f"{tag} {msg}")
+        self.logbox.appendPlainText(tr(f"{tag} {msg}"))
         if (tag != TAG_INFO if show is None else show) and hasattr(self, "state_label"):
-            self.state_label.setText(f"{tag} {msg}")
+            self.state_label.setText(tr(f"{tag} {msg}"))
 
     def _crash_note(self, etype, e, tb):
         """ข้อผิดพลาดที่ไม่คาดคิด: บอกบนจอ + ลงบันทึกกิจกรรม (เดิมใน .exe เงียบ เห็นแค่ 'กดแล้วไม่ทำงาน')."""
@@ -3536,8 +3588,8 @@ class MainWindow(QMainWindow):
             back = any([w._undo_half() for w in _live_windows()])
             at = traceback.extract_tb(tb)[-1]
             self.log(TAG_ERR, f"คำสั่งทำงานไม่สำเร็จ: {etype.__name__}: {e} ({Path(at.filename).name}:{at.lineno})")
-            self.state_label.setText(f"[ผิดพลาด] คำสั่งทำงานไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม: {e}" if back
-                                     else f"[ผิดพลาด] คำสั่งทำงานไม่สำเร็จ: {e}")
+            self.state_label.setText(tr(f"[ผิดพลาด] คำสั่งทำงานไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม: {e}" if back
+                                     else f"[ผิดพลาด] คำสั่งทำงานไม่สำเร็จ: {e}"))
         except Exception:
             pass
 
@@ -3581,11 +3633,11 @@ class MainWindow(QMainWindow):
             self.zoom_box.setEditText(tr(FITS[self.viewer.fit]) if self.viewer.fit else f"{round(self.viewer.zoom * 72 / 96 * 100)}%")
         for w in self._doc_status:          # ไม่มีไฟล์เปิด: ไม่ค้างเลขหน้า/ซูม/วิธีใช้เครื่องมือของไฟล์ที่ปิดไปแล้ว
             w.setVisible(has)
-        self.mode_label.setText(f"โหมด: {MODES[self.mode]}")
+        self.mode_label.setText(tr(f"โหมด: {MODES[self.mode]}"))
         i = self.tabs.currentIndex()
         if has and i >= 0:
             self.tabs.setTabText(i, f"{'* ' if self.dirty else ''}{self.path.name if self.path else tr('ไม่มีชื่อ')}")
-            self.tabs.setTabToolTip(i, str(self.path) if self.path else "ยังไม่ได้บันทึก")
+            self.tabs.setTabToolTip(i, str(self.path) if self.path else tr("ยังไม่ได้บันทึก"))
         self.a_ocr_all.setEnabled(self.tabs.count() > 1)
         self.a_next_tab.setEnabled(self.tabs.count() > 1); self.a_prev_tab.setEnabled(self.tabs.count() > 1)
         self.a_draw.setEnabled(has); self.a_pages.setEnabled(has); self.save_btn.setEnabled(has)
@@ -3594,11 +3646,11 @@ class MainWindow(QMainWindow):
         if has:
             self.doc_title.setText(self.path.name if self.path else tr("ไม่มีชื่อ"))
             n = self.doc.page_count
-            self.doc_sub.setText(f"แก้ไขแล้ว · ยังไม่บันทึก · {n} หน้า" if self.dirty else f"{n} หน้า")
-            self.thumb_count.setText(f"{n} หน้า")
+            self.doc_sub.setText(tr(f"แก้ไขแล้ว · ยังไม่บันทึก · {n} หน้า" if self.dirty else f"{n} หน้า"))
+            self.thumb_count.setText(tr(f"{n} หน้า"))
             self._mark_viewing(self.viewer.current)
         else:
-            self.doc_title.setText(APP_NAME); self.doc_sub.setText("เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่")
+            self.doc_title.setText(APP_NAME); self.doc_sub.setText(tr("เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่"))
             self.thumb_count.setText("")
         self.finder.sync()
 
@@ -3703,7 +3755,7 @@ class MainWindow(QMainWindow):
         except Exception as e:
             return self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {e}")
         msg = f"[กำลังอ่าน] หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ (OCR อัตโนมัติ) รอสักครู่…"
-        self.state_label.setText(msg)
+        self.state_label.setText(tr(msg))
         self.log(TAG_INFO, msg)
         import time
         mp, t0 = OcrEta.page_mp(page), time.monotonic()
@@ -3761,7 +3813,7 @@ class MainWindow(QMainWindow):
         """อ่านเสร็จตอนผู้ใช้กำลังพิมพ์ในไฟล์นั้น: รอให้พิมพ์เสร็จก่อนค่อยวางผล (วางตอนนี้ = ปิดกล่องที่พิมพ์อยู่).
         ระหว่างรอ OCR ยังนับว่าทำงานอยู่ เลขหน้าจึงยังตามหน้าเดิม (_follow_pages) และไม่เริ่มอ่านหน้าใหม่ซ้อน."""
         w = self._auto_ocr_worker
-        if w is None or w.cancelled or st not in self._states() or not (st.viewer.inline_active() or self.finder.busy):
+        if w is None or w.cancelled or st not in self._states() or not (st.viewer.inline_active() or self.finder.busy or _asking()):
             return False
         if not getattr(w, "held", False):
             w.held = True
@@ -3824,7 +3876,7 @@ class MainWindow(QMainWindow):
         w.cancelled = True
         w.job.stop()
         self._busy_stop()
-        self.state_label.setText(f"[ยกเลิก] หยุดอ่าน OCR หน้า {w.index + 1} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย")
+        self.state_label.setText(tr(f"[ยกเลิก] หยุดอ่าน OCR หน้า {w.index + 1} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย"))
 
     def _auto_ocr_done(self, st, i, lines, err):
         from core.ocr import add_ocr_layer, is_scanned_page
@@ -3874,7 +3926,7 @@ class MainWindow(QMainWindow):
         if e.key() in (Qt.Key_Home, Qt.Key_End) and self.doc and not e.modifiers() & ~(Qt.ControlModifier | Qt.KeypadModifier):      # ไม่มีส่วนไหนใช้ปุ่มนี้
             (self.a_first if e.key() == Qt.Key_Home else self.a_last).trigger(); return
         if e.key() == Qt.Key_Delete and self.doc:    # ไม่มีส่วนไหนรับปุ่มนี้ = ไม่มีอะไรถูกเลือก: อย่าเงียบ
-            self.state_label.setText("[ยังไม่ได้เลือกอะไร] ลบทั้งหน้า: คลิกหน้าในแถบซ้ายแล้วกด Delete • ลบข้อความ/รูป: คลิกขอบกรอบก่อน")
+            self.state_label.setText(tr("[ยังไม่ได้เลือกอะไร] ลบทั้งหน้า: คลิกหน้าในแถบซ้ายแล้วกด Delete • ลบข้อความ/รูป: คลิกขอบกรอบก่อน"))
         super().keyPressEvent(e)
 
     def _obj_action(self, mode, index, obj, arg):
@@ -3889,7 +3941,7 @@ class MainWindow(QMainWindow):
             return
         stream = None
         if mode == "objreplace":
-            f, _ = QFileDialog.getOpenFileName(self, "เลือกรูปใหม่", "", IMAGE_FILTER)
+            f = dialogs.pick_file(self, "เลือกรูปใหม่", IMAGE_FILTER)
             if not f:
                 return
             stream = Path(f).read_bytes()
@@ -3962,7 +4014,7 @@ class MainWindow(QMainWindow):
         v = self.viewer
         if not any(p is para or tuple(p.bbox) == tuple(para.bbox) and p.text == para.text for p in v.paras_on(index)):
             v.rerender([index])
-            return self.state_label.setText("[ยังไม่ได้ปรับกรอบ] หน้านี้เปลี่ยนไประหว่างลาก — ลองลากใหม่อีกครั้ง")
+            return self.state_label.setText(tr("[ยังไม่ได้ปรับกรอบ] หน้านี้เปลี่ยนไประหว่างลาก — ลองลากใหม่อีกครั้ง"))
         self._snapshot()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -3989,7 +4041,7 @@ class MainWindow(QMainWindow):
         if r.still:                          # ลากแค่กรอบ: ไฟล์ไม่เปลี่ยน จึงไม่ถามให้บันทึก แต่ Ctrl+Z ต้องคืนกรอบเดิม ไม่ใช่ย้อนงานก่อนหน้า
             st.history[-1]["msg"] = what
             self.log(TAG_OK, what)
-            self.state_label.setText("[กรอบใหม่] ข้อความในไฟล์ยังไม่เปลี่ยน — คลิกในกรอบแล้วพิมพ์เพิ่มได้ • Ctrl+Z = กรอบเดิม")
+            self.state_label.setText(tr("[กรอบใหม่] ข้อความในไฟล์ยังไม่เปลี่ยน — คลิกในกรอบแล้วพิมพ์เพิ่มได้ • Ctrl+Z = กรอบเดิม"))
             v.rerender([index]); self._refresh_history(); self._update_ui()
         else:
             v.clear_review(index, para.bbox)
@@ -4002,7 +4054,7 @@ class MainWindow(QMainWindow):
         if r.font_kind in ("fallback", "substitute"):
             self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {para.first.font} ในเครื่อง — ใช้ {r.font_label} "
                      "(ติดตั้งฟอนต์นั้นใน Windows หรือเลือกฟอนต์เองในแถบแก้ข้อความ)")
-            self.state_label.setText(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}")
+            self.state_label.setText(tr(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}"))
         elif r.font_kind == "mixed":
             self.log(TAG_INFO, f"ฟอนต์: {r.font_label} (ฟอนต์เดิมไม่มีอักษรไทย)")
         elif r.font_kind == "part":
@@ -4011,13 +4063,13 @@ class MainWindow(QMainWindow):
             self.log(TAG_OK, f"ฟอนต์: {r.font_label}", show=False)
         if r.off_page:
             self.log(TAG_WARN, f"ข้อความล้นขอบกระดาษ {r.off_page * 25.4 / 72:.0f} มม. — กด Ctrl+Z แล้วตัดข้อความให้สั้นลง")
-            self.state_label.setText("[เตือน] ข้อความล้นขอบกระดาษ")
+            self.state_label.setText(tr("[เตือน] ข้อความล้นขอบกระดาษ"))
         elif r.overlap:
             self.log(TAG_WARN, "ข้อความทับเนื้อหาด้านล่าง — กด Ctrl+Z แล้วเลือก 'ดันเนื้อหาด้านล่างลง' หรือ 'ย่อให้พอดี'")
-            self.state_label.setText("[เตือน] ข้อความทับเนื้อหาด้านล่าง")
+            self.state_label.setText(tr("[เตือน] ข้อความทับเนื้อหาด้านล่าง"))
         elif r.beside:
             self.log(TAG_WARN, "ข้อความทับข้อความด้านข้าง — กด Ctrl+Z หรือลากขอบกรอบให้แคบลง")
-            self.state_label.setText("[เตือน] ข้อความทับข้อความด้านข้าง — กด Ctrl+Z หรือลากขอบกรอบให้แคบลง")
+            self.state_label.setText(tr("[เตือน] ข้อความทับข้อความด้านข้าง — กด Ctrl+Z หรือลากขอบกรอบให้แคบลง"))
 
     def _para_delete(self, index, para):
         """โหมดแก้ไข: ชี้ขอบกรอบ (สี่แฉก) หรือคลิกเลือกกล่อง แล้วกด Delete = ลบทั้งกล่อง (Ctrl+Z คืนได้)."""
@@ -4044,7 +4096,7 @@ class MainWindow(QMainWindow):
         from core.scandialog import ScanTextDialog
         from core.ocr import remove_ocr_text
         if not self.tess_exe or not self.tessdata:
-            QMessageBox.warning(self, APP_NAME, "ต้องมี Tesseract และโมเดลภาษาไทยจึงจะแปลงตัวอักษรในรูปได้")
+            QMessageBox.warning(self, APP_NAME, tr("ต้องมี Tesseract และโมเดลภาษาไทยจึงจะแปลงตัวอักษรในรูปได้"))
             return
         import time
         from PySide6.QtCore import QEventLoop
@@ -4096,11 +4148,11 @@ class MainWindow(QMainWindow):
         for ex in errs:
             self.log(TAG_WARN, f"อ่านรูปไม่สำเร็จ: {ex}")
         if wk.cancel:
-            self.state_label.setText("[ยกเลิก] หยุดแปลงตัวอักษรในรูป")
+            self.state_label.setText(tr("[ยกเลิก] หยุดแปลงตัวอักษรในรูป"))
             return
         if not items:
-            self.state_label.setText("ไม่พบตัวอักษรในรูป")
-            QMessageBox.information(self, APP_NAME, "ไม่พบตัวอักษรในรูป")
+            self.state_label.setText(tr("ไม่พบตัวอักษรในรูป"))
+            QMessageBox.information(self, APP_NAME, tr("ไม่พบตัวอักษรในรูป"))
             return
         dlg = ScanTextDialog(self, items)
         if self._ask(dlg) != QDialog.Accepted:
@@ -4116,7 +4168,7 @@ class MainWindow(QMainWindow):
         except Exception as ex:
             self._rollback()
             self.log(TAG_ERR, f"แปลงเป็นข้อความไม่สำเร็จ: {ex}")
-            QMessageBox.warning(self, APP_NAME, tr("แปลงเป็นข้อความไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{ex}"); return
+            QMessageBox.warning(self, APP_NAME, tr(tr("แปลงเป็นข้อความไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{ex}")); return
         self.viewer.select_obj(None)
         self._changed(f"แปลงตัวอักษรในรูปเป็นข้อความ {n} บรรทัด หน้า {index + 1} — คลิกย่อหน้าเพื่อแก้ได้เลย",
                       rebuild=False, pages=[index])
@@ -4130,7 +4182,7 @@ class MainWindow(QMainWindow):
         except Exception as ex:
             return self.log(TAG_ERR, f"อ่านรูปไม่สำเร็จ: {ex}")
         if mode == "objsave":
-            f, _ = QFileDialog.getSaveFileName(self, "บันทึกรูป", str(Path.home() / "image.png"), "รูป PNG (*.png)")
+            f = dialogs.pick_save(self, "บันทึกรูป", str(Path.home() / "image.png"), "รูป PNG (*.png)")
             if f and self._exported(f, lambda: safefile.put(f, pix.tobytes("png"))):
                 self.log(TAG_OK, f"บันทึกรูปแล้ว: {f}")
             return
@@ -4216,8 +4268,8 @@ class MainWindow(QMainWindow):
         img = QApplication.clipboard().image() if not files else None
         if not files and (img is None or img.isNull()):
             if md and md.hasUrls():
-                return self.state_label.setText("[วางไม่ได้] ไฟล์ที่คัดลอกไว้ไม่ใช่รูป (รองรับ PNG, JPG, BMP, GIF, TIFF)")
-            return self.state_label.setText("[วางไม่ได้] คลิปบอร์ดไม่มีรูป — คัดลอกรูปก่อน (ข้อความ: ใช้ 'เพิ่มข้อความ' แล้ววาง)")
+                return self.state_label.setText(tr("[วางไม่ได้] ไฟล์ที่คัดลอกไว้ไม่ใช่รูป (รองรับ PNG, JPG, BMP, GIF, TIFF)"))
+            return self.state_label.setText(tr("[วางไม่ได้] คลิปบอร์ดไม่มีรูป — คัดลอกรูปก่อน (ข้อความ: ใช้ 'เพิ่มข้อความ' แล้ววาง)"))
         if index is None:
             index, pt, _ = self._target_point()
         if files:
@@ -4244,8 +4296,8 @@ class MainWindow(QMainWindow):
                                             "min_h": TB.get_min_h(doc, it.xref)}, ensure_ascii=False).encode("utf-8"))
         QApplication.clipboard().setMimeData(md)
         one = text.replace("\n", " / ")[:40]
-        self.state_label.setText(f"[คัดลอกแล้ว] กล่องข้อความ \"{one}\" — วางด้วย Ctrl+V หรือคลิกขวาที่ว่าง → วาง"
-                                 if st is not None else f"[คัดลอกแล้ว] ข้อความคอมเมนต์ {len(text)} ตัวอักษร")
+        self.state_label.setText(tr(f"[คัดลอกแล้ว] กล่องข้อความ \"{one}\" — วางด้วย Ctrl+V หรือคลิกขวาที่ว่าง → วาง"
+                                 if st is not None else f"[คัดลอกแล้ว] ข้อความคอมเมนต์ {len(text)} ตัวอักษร"))
 
     def paste_textbox(self, raw: bytes, index=None, pt=None):
         """วางกล่องข้อความที่คัดลอกไว้: ตรงเมาส์/จุดที่คลิกขวา; ถ้าชี้อยู่บนกล่องต้นฉบับ (เพิ่งกด Ctrl+C) = เยื้องลงขวา 12 pt."""
@@ -4253,7 +4305,7 @@ class MainWindow(QMainWindow):
             d = json.loads(raw.decode("utf-8"))
             st = TB.TBStyle.from_json(d["style"])
         except Exception as ex:
-            return self.state_label.setText(f"[วางไม่ได้] ข้อมูลในคลิปบอร์ดเสีย: {ex}")
+            return self.state_label.setText(tr(f"[วางไม่ได้] ข้อมูลในคลิปบอร์ดเสีย: {ex}"))
         if index is None:
             index, pt, _ = self._target_point()
         w, h = float(d["w"]), float(d["h"])
@@ -4277,7 +4329,7 @@ class MainWindow(QMainWindow):
         except Exception as ex:
             self._rollback()
             self.log(TAG_ERR, f"วางกล่องข้อความไม่สำเร็จ: {ex}")
-            return QMessageBox.critical(self, APP_NAME, tr("วางกล่องข้อความไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{ex}")
+            return QMessageBox.critical(self, APP_NAME, tr(tr("วางกล่องข้อความไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{ex}"))
         x = a.xref
         del a, page
         one = d.get("text", "").replace("\n", " / ")[:40]
@@ -4288,7 +4340,7 @@ class MainWindow(QMainWindow):
     def insert_image_file(self, index=None, pt=None):
         if not self.cur:
             return
-        files, _ = QFileDialog.getOpenFileNames(self, "แทรกรูป", "", IMAGE_FILTER)
+        files = dialogs.pick_files(self, "แทรกรูป", IMAGE_FILTER)
         if not files:
             return
         if index is None:
@@ -4346,7 +4398,7 @@ class MainWindow(QMainWindow):
         cur = effective_dpi(page, ob)
         if cur is not None and dpi >= cur * 0.95:
             del page
-            return self.state_label.setText(f"[ไม่ได้ลด] รูปนี้ละเอียด ≈ {cur:.0f} dpi อยู่แล้ว — ลดได้อย่างเดียว เลือกค่าที่ต่ำกว่านี้")
+            return self.state_label.setText(tr(f"[ไม่ได้ลด] รูปนี้ละเอียด ≈ {cur:.0f} dpi อยู่แล้ว — ลดได้อย่างเดียว เลือกค่าที่ต่ำกว่านี้"))
         old = len(self.doc.xref_stream_raw(ob.xref) or b"") if ob.xref else 0
         rect = pymupdf.Rect(ob.rect)
         self._snapshot()
@@ -4395,7 +4447,7 @@ class MainWindow(QMainWindow):
         if self.cur:
             self.viewer.ann_color, self.viewer.ann_width = self.ann_color, self.ann_width
         name = next((n for n, c in ANN_COLORS if c == self.ann_color), "")
-        self.state_label.setText(f"[เส้นที่ใช้วาด] สี{name} หนา {self.ann_width:g} pt — ใช้กับชิ้นต่อไป")
+        self.state_label.setText(tr(f"[เส้นที่ใช้วาด] สี{name} หนา {self.ann_width:g} pt — ใช้กับชิ้นต่อไป"))
 
     # ---------------------------------------------------------------- แผงคอมเมนต์
     def _build_comments_panel(self):
@@ -4413,11 +4465,11 @@ class MainWindow(QMainWindow):
         self.cm_list.itemDoubleClicked.connect(self._comment_edit)
         v.addWidget(self.cm_list, 1)
         h = QHBoxLayout()
-        self.cm_edit = b1 = QPushButton("แก้ข้อความคอมเมนต์"); b1.clicked.connect(lambda: self._comment_edit(self.cm_list.currentItem()))
-        self.cm_del = b2 = QPushButton("ลบคอมเมนต์"); b2.setToolTip("ลบรายการที่เลือก (Delete) — Ctrl+A = เลือกทั้งหมด, Ctrl/Shift + คลิก = เลือกหลายรายการ")
+        self.cm_edit = b1 = QPushButton(tr("แก้ข้อความคอมเมนต์")); b1.clicked.connect(lambda: self._comment_edit(self.cm_list.currentItem()))
+        self.cm_del = b2 = QPushButton(tr("ลบคอมเมนต์")); b2.setToolTip(tr("ลบรายการที่เลือก (Delete) — Ctrl+A = เลือกทั้งหมด, Ctrl/Shift + คลิก = เลือกหลายรายการ"))
         b2.clicked.connect(self._comment_delete)
         h.addWidget(b1); h.addWidget(b2); v.addLayout(h)
-        d = QDockWidget("คอมเมนต์", self); d.setWidget(w)
+        d = QDockWidget(tr("คอมเมนต์"), self); d.setWidget(w)
         d.setFeatures(QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.RightDockWidgetArea, d)
         d.visibilityChanged.connect(lambda vis: vis and self._refresh_comments())
@@ -4498,7 +4550,7 @@ class MainWindow(QMainWindow):
         page, a = self._find_annot(it)
         if a is None:
             return self._comments_stale() if it is not None else None
-        text, ok = QInputDialog.getMultiLineText(self, "คอมเมนต์", "ข้อความคอมเมนต์:", a.info.get("content", ""))
+        text, ok = QInputDialog.getMultiLineText(self, tr("คอมเมนต์"), tr("ข้อความคอมเมนต์:"), a.info.get("content", ""))
         if ok:
             self._snapshot()
             try:
@@ -4516,7 +4568,7 @@ class MainWindow(QMainWindow):
     def _comments_stale(self):
         """รายการในแผงไม่ตรงกับไฟล์แล้ว: โหลดรายการใหม่ ห้ามบอกว่าทำสำเร็จ."""
         self._refresh_comments()
-        self.state_label.setText("[ทำไม่ได้] รายการคอมเมนต์เปลี่ยนไปแล้ว — โหลดรายการใหม่ให้แล้ว เลือกอีกครั้ง")
+        self.state_label.setText(tr("[ทำไม่ได้] รายการคอมเมนต์เปลี่ยนไปแล้ว — โหลดรายการใหม่ให้แล้ว เลือกอีกครั้ง"))
 
     def _comment_delete(self):
         """ลบคอมเมนต์ที่เลือกทั้งหมดในครั้งเดียว (ย้อนกลับได้ด้วย Ctrl+Z ครั้งเดียว)."""
@@ -4596,7 +4648,7 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
         self._rollback(st)
         self.log(TAG_ERR, f"{what}ไม่สำเร็จ: {err}")
-        QMessageBox.critical(self, APP_NAME, tr(f"{what}ไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{err}")
+        QMessageBox.critical(self, APP_NAME, tr(tr(f"{what}ไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{err}"))
         return False, None
 
     # ---------------------------------------------------------------- หน้าที่หมุนไว้: ปรับให้ตรงก่อนวาง/แก้ (หน้าตาเดิม)
@@ -4629,7 +4681,7 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._rollback()
             self.log(TAG_ERR, f"{what}ไม่สำเร็จ: {e}")
-            QMessageBox.critical(self, APP_NAME, tr(f"{what}ไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{e}")
+            QMessageBox.critical(self, APP_NAME, tr(tr(f"{what}ไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{e}"))
             return None
 
     def _straight(self, mode: str, index: int, arg):
@@ -4656,7 +4708,7 @@ class MainWindow(QMainWindow):
             far = lambda o: max(abs(a - b) for a, b in zip(o.bbox if para else o.rect, want))
             first = min(pool, key=far, default=None)
             if first is None or far(first) > 3:
-                self.state_label.setText("[ทำไม่ได้] ปรับหน้าให้ตรงแล้ว แต่หาข้อความ/รูปเดิมไม่พบ — คลิกเลือกใหม่อีกครั้ง")
+                self.state_label.setText(tr("[ทำไม่ได้] ปรับหน้าให้ตรงแล้ว แต่หาข้อความ/รูปเดิมไม่พบ — คลิกเลือกใหม่อีกครั้ง"))
                 return None
             if not para:
                 v.select_obj(index, first.rect)
@@ -4669,7 +4721,7 @@ class MainWindow(QMainWindow):
         if text and text.strip():
             QApplication.clipboard().setText(text)
             msg += "\n\n" + tr("ข้อความที่พิมพ์คัดลอกไว้ให้แล้ว วางใหม่ได้ด้วย Ctrl+V") + f":\n{text[:300]}"
-        QMessageBox.warning(self, APP_NAME, msg)
+        QMessageBox.warning(self, APP_NAME, tr(msg))
 
     def _exported(self, f, write) -> bool:
         """เขียนไฟล์ส่งออก. เขียนไม่ได้ (เปิดอยู่ในโปรแกรมอื่น/ไม่มีสิทธิ์/ดิสก์เต็ม) ต้องบอกบนจอ."""
@@ -4682,7 +4734,7 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {err}")
-        QMessageBox.critical(self, APP_NAME, tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(err)) + f"\n\n{f}")
+        QMessageBox.critical(self, APP_NAME, tr(tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(err)) + f"\n\n{f}"))
         return False
 
     def _changed(self, msg, rebuild=True, pages=None, st: DocTab | None = None):
@@ -4691,13 +4743,12 @@ class MainWindow(QMainWindow):
         if st.history and st.history[-1]["msg"] is None:
             st.history[-1]["msg"] = msg
         self.log(TAG_OK, msg)
-        self.state_label.setText(f"แก้ไขแล้ว — ยังไม่ได้บันทึก: {msg}")
+        self.state_label.setText(tr(f"แก้ไขแล้ว — ยังไม่ได้บันทึก: {msg}"))
         if rebuild:
             self._reload(st)
         else:
             st.viewer.rerender(pages)
-            for i in pages or []:
-                st.thumbs.refresh_page(st.doc, i)
+            st.thumbs.refresh_pages(st.doc, pages or [])
         self._refresh_comments()
         self._refresh_history()
         if st is not self.cur:
@@ -4767,7 +4818,7 @@ class MainWindow(QMainWindow):
         word = "เลิกทำ" if steps < 0 else "ทำซ้ำ"
         msg = f"{word}: {done[0]}" if len(done) == 1 else f"{word} {len(done)} ขั้น"
         self.log(TAG_OK, msg)
-        self.state_label.setText(f"{msg} — กด Ctrl+Z / Ctrl+Y หรือคลิกในแผงประวัติเพื่อย้อน/ทำซ้ำ")
+        self.state_label.setText(tr(f"{msg} — กด Ctrl+Z / Ctrl+Y หรือคลิกในแผงประวัติเพื่อย้อน/ทำซ้ำ"))
         self._reload(st)
         st.viewer.ocr_review, st.viewer.boxes, st.viewer._lines = marks.get("review", {}), marks.get("boxes", {}), {}
         self._refresh_comments()
@@ -4777,7 +4828,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- แผงประวัติ (ย้อนกลับได้)
     def _build_history_panel(self):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(4, 4, 4, 4)
-        self.hist_info = QLabel("คลิกขั้นใดก็ได้เพื่อย้อนไปที่ขั้นนั้น (ย้อนแล้วยังทำซ้ำกลับได้)")
+        self.hist_info = QLabel(tr("คลิกขั้นใดก็ได้เพื่อย้อนไปที่ขั้นนั้น (ย้อนแล้วยังทำซ้ำกลับได้)"))
         self.hist_info.setToolTip(tr("คลิกขั้นใดก็ได้เพื่อย้อนไปที่ขั้นนั้น (ย้อนแล้วยังทำซ้ำกลับได้)"))
         self.hist_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); self.hist_info.setWordWrap(True); v.addWidget(self.hist_info)
         self.hist_list = QListWidget(); self.hist_list.setWordWrap(True); self.hist_list.setSpacing(1)
@@ -4786,10 +4837,10 @@ class MainWindow(QMainWindow):
         self.hist_list.setMinimumHeight(70)
         v.addWidget(self.hist_list, 1)
         h = QHBoxLayout()
-        b1 = QPushButton("↶ เลิกทำ"); b1.clicked.connect(self.undo)
-        b2 = QPushButton("↷ ทำซ้ำ"); b2.clicked.connect(self.redo)
+        b1 = QPushButton(tr("↶ เลิกทำ")); b1.clicked.connect(self.undo)
+        b2 = QPushButton(tr("↷ ทำซ้ำ")); b2.clicked.connect(self.redo)
         h.addWidget(b1); h.addWidget(b2); v.addLayout(h)
-        d = QDockWidget("ประวัติ", self); d.setWidget(w)
+        d = QDockWidget(tr("ประวัติ"), self); d.setWidget(w)
         d.setFeatures(QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.RightDockWidgetArea, d)
         self.tabifyDockWidget(self.dock_comments, d)
@@ -4836,7 +4887,7 @@ class MainWindow(QMainWindow):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        allf = [u.toLocalFile() for u in e.mimeData().urls()]
+        allf = [u.toLocalFile() for u in e.mimeData().urls()]; i18n.keep(*allf)
         e.acceptProposedAction()
         # ถามหลังจบการลาก: ถ้าเปิดหน้าต่างถามระหว่าง drop, Explorer บน Windows จะค้างรอ
         QTimer.singleShot(0, lambda: self._handle_drop(allf))
@@ -4846,7 +4897,7 @@ class MainWindow(QMainWindow):
         pdfs = [f for f in allf if f.lower().endswith(".pdf")]
         if not pdfs and not images:
             if allf:
-                self.state_label.setText("[เปิดไม่ได้] รองรับเฉพาะไฟล์ PDF และรูปภาพ")
+                self.state_label.setText(tr("[เปิดไม่ได้] รองรับเฉพาะไฟล์ PDF และรูปภาพ"))
             return
         n = self.tabs.count()
         # วางกลางหน้าทำงาน = เปิดเป็นแท็บใหม่ทันที (ไม่ถาม) • จะรวมไฟล์ ให้ลากไปวางที่แถบหน้าซ้ายมือ (มีเส้นบอกตำแหน่งแทรก)
@@ -4855,11 +4906,11 @@ class MainWindow(QMainWindow):
         if images:   # รูป = สร้าง PDF จากรูปเป็นแท็บใหม่
             self.images_to_pdf(images)
         if pdfs and self.tabs.count() > n and not self.dirty:     # เปิดไม่ได้/ถูกซ่อม: ข้อความนั้นสำคัญกว่า ไม่ทับ
-            self.state_label.setText("[เปิดแท็บใหม่] ต้องการรวมไฟล์ ให้ลากไฟล์ไปวางที่แถบหน้าซ้ายมือแทน (มีเส้นบอกตำแหน่งแทรก)")
+            self.state_label.setText(tr("[เปิดแท็บใหม่] ต้องการรวมไฟล์ ให้ลากไฟล์ไปวางที่แถบหน้าซ้ายมือแทน (มีเส้นบอกตำแหน่งแทรก)"))
 
     def open_dialog(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "เปิดไฟล์ (เลือกได้หลายไฟล์ — เปิดเป็นแท็บ)", "",
-                                                f"PDF และรูปภาพ (*.pdf {IMAGE_FILTER.split('(')[1][:-1]});;PDF (*.pdf);;{IMAGE_FILTER};;ทุกไฟล์ (*)")
+        files = dialogs.pick_files(self, "เปิดไฟล์ (เลือกได้หลายไฟล์ — เปิดเป็นแท็บ)",
+                                   f"PDF และรูปภาพ (*.pdf {IMAGE_FILTER.split('(')[1][:-1]});;PDF (*.pdf);;{IMAGE_FILTER};;ทุกไฟล์ (*)")
         images = [f for f in files if Path(f).suffix.lower() in pagetools.IMAGE_EXT]
         for f in files:
             if f not in images:
@@ -4867,12 +4918,16 @@ class MainWindow(QMainWindow):
         if images:
             self.images_to_pdf(images)
 
-    def load(self, path):
-        for st in self._states():  # เปิดอยู่แล้ว -> สลับไปแท็บนั้น
-            if st.path and os.path.normcase(os.path.abspath(st.path)) == os.path.normcase(os.path.abspath(path)):
-                self.tabs.setCurrentWidget(st.viewer)
-                self.state_label.setText(f"{Path(path).name} เปิดอยู่แล้ว")
-                return
+    def load(self, path, at: int | None = None, pw: str | None = None, again: bool = False):
+        """เปิดไฟล์เป็นแท็บใหม่ (at = ตำแหน่งแท็บ). pw = รหัสที่รู้อยู่แล้ว ลองก่อนถาม, again = เพิ่งเปิดไฟล์นี้ไป: เรื่องไฟล์เสียบอกแล้ว ไม่ต้องขึ้นกล่องซ้ำ."""
+        i18n.keep(path)
+        for w in [self, *_live_windows(exclude=self)]:      # เปิดอยู่แล้ว (หน้าต่างไหนก็ตาม) -> ไปที่แท็บนั้น ไม่เปิดซ้ำเป็นสองชุดที่แก้แยกกัน
+            for st in w._states():
+                if st.path and safefile.same(st.path, path):
+                    w.tabs.setCurrentWidget(st.viewer); w.state_label.setText(tr(f"{st.path.name} เปิดอยู่แล้ว"))
+                    if w is not self:
+                        self.state_label.setText(tr(f"[เปิดอยู่แล้ว] {st.path.name} อยู่อีกหน้าต่างหนึ่ง")); w._come_front()
+                    return w
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             res = open_pdf(path)
@@ -4882,12 +4937,13 @@ class MainWindow(QMainWindow):
         for line in res.log:
             self.log(TAG_INFO, line)
         if res.doc is not None and res.doc.needs_pass:
-            pw = ask_password(self, res.doc, Path(path).name)
+            if pw is None or not res.doc.authenticate(pw):
+                pw = ask_password(self, res.doc, Path(path).name)
             if pw is None:
                 self.log(TAG_WARN, f"ยังไม่ได้เปิด {Path(path).name} — ไม่ได้ใส่รหัสผ่านที่ถูกต้อง"); return
             guard = self._security_of(res.doc, pw); unlock(res)
         else:
-            guard = self._security_of(res.doc, "") if res.doc is not None else None      # อ่านก่อนซ่อม: สำเนาที่ซ่อมไม่มีรหัสแล้ว
+            pw = ""; guard = self._security_of(res.doc, "") if res.doc is not None else None      # อ่านก่อนซ่อม: สำเนาที่ซ่อมไม่มีรหัสแล้ว
         if res.doc is not None and not res.doc.is_encrypted and res.doc.page_count:
             try:  # ซ่อมสิ่งที่มองไม่เห็น: ตัวอักษรที่ถอดเพี้ยน, รูปแบบข้อความที่ทำให้แก้แล้วคำอื่นขยับ
                 from core.textfix import fix_document
@@ -4903,10 +4959,10 @@ class MainWindow(QMainWindow):
         if res.doc is None or res.doc.page_count == 0:
             why = res.why or "ไฟล์เสียเกินกว่าจะกู้"
             self.log(TAG_ERR, f"เปิดไฟล์ไม่ได้: {why}")
-            QMessageBox.critical(self, APP_NAME, f"{Path(path).name}\n\n" + tr(f"เปิดไฟล์ไม่ได้: {why}"))
+            QMessageBox.critical(self, APP_NAME, tr(f"{Path(path).name}\n\n" + tr(f"เปิดไฟล์ไม่ได้: {why}")))
             return
-        self._new_tab(Path(path).name)
-        self.doc, self.path, self.history = res.doc, Path(path), []
+        self._new_tab(Path(path).name, at)
+        self.doc, self.path, self.history = res.doc, Path(path), []; self.cur.disk_pw = pw
         self.cur.base_msg = f"เปิดไฟล์ {Path(path).name}"; self.cur.disk, self.cur.digest, self.cur.signed = res.stamp, res.digest, res.signed
         self._remember(path)
         self.security = guard
@@ -4921,30 +4977,30 @@ class MainWindow(QMainWindow):
         got = f"กู้ได้ {res.pages} จาก {res.pages + res.lost} หน้า"
         if res.repaired:
             self.log(TAG_WARN, f"ไฟล์เสีย — ซ่อมแล้วด้วย {res.method} กด 'บันทึกเป็น…' เพื่อเก็บไฟล์ที่ซ่อมแล้ว")
-            self.state_label.setText(f"[ไฟล์เสีย] {got} — ยังไม่ได้บันทึก" if res.lost else
+            self.state_label.setText(tr(f"[ไฟล์เสีย] {got} — ยังไม่ได้บันทึก" if res.lost else
                                      f"[ไฟล์เสียหนัก] กู้ได้ {res.pages} หน้า ไม่รู้ว่าเดิมมีกี่หน้า — ยังไม่ได้บันทึก" if res.unsure else
                                      "[เตือน] ไฟล์นี้ถูกซ่อม บางหน้าอาจมีรูปหรือข้อความหายไป ตรวจก่อนใช้ — ยังไม่ได้บันทึก" if res.holes else
-                                     "[เตือน] ไฟล์นี้ถูกซ่อม — ยังไม่ได้บันทึก")
+                                     "[เตือน] ไฟล์นี้ถูกซ่อม — ยังไม่ได้บันทึก"))
         elif res.converted:
             self.log(TAG_WARN, "ไฟล์นี้เป็นรูปภาพ ไม่ใช่ PDF — แปลงเป็น PDF ให้แล้ว ยังไม่ได้บันทึก")
         elif res.healed:
             self.log(TAG_WARN, f"กู้รูป {res.healed} รูปที่เสียจากคำสั่งลดขนาดไฟล์ของรุ่นก่อน — ยังไม่ได้บันทึก กดบันทึกเพื่อเก็บ")
-            self.state_label.setText(f"[กู้รูปแล้ว] {res.healed} รูปกลับมาอ่านได้ — ยังไม่ได้บันทึก")
+            self.state_label.setText(tr(f"[กู้รูปแล้ว] {res.healed} รูปกลับมาอ่านได้ — ยังไม่ได้บันทึก"))
         else:
             self.log(TAG_OK, f"เปิดได้ปกติ ({self.doc.page_count} หน้า)")
-            self.state_label.setText("[ปกติ] เปิดไฟล์แล้ว")
+            self.state_label.setText(tr("[ปกติ] เปิดไฟล์แล้ว"))
         if res.signed:
             self.log(TAG_INFO, "ไฟล์นี้มีลายเซ็นดิจิทัล — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้ (โปรแกรมจะถามก่อนบันทึกทับ)")
             if not (res.repaired or res.converted):
-                self.state_label.setText("[มีลายเซ็นดิจิทัล] เปิดไฟล์แล้ว — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้")
+                self.state_label.setText(tr("[มีลายเซ็นดิจิทัล] เปิดไฟล์แล้ว — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้"))
         scanned = sum(1 for p in self.doc if page_needs_ocr(p))
         if scanned:
             self.log(TAG_INFO, f"มี {scanned} หน้าที่เป็นภาพ — ใช้ 'OCR ภาษาไทย' เพื่อให้ค้นหาได้")
         self.viewer.set_doc(self.doc)
         self.thumbs.load(self.doc)
         self._update_ui()
-        if res.lost or res.unsure:       # หน้าหายไปต้องบอกให้เห็นแน่ๆ: แถบสถานะอย่างเดียวมองข้ามได้ แล้วส่งเอกสารไม่ครบให้คนอื่น
-            QMessageBox.warning(self, APP_NAME, f"{Path(path).name}\n\n" + lost_note(res))
+        if (res.lost or res.unsure) and not again:       # หน้าหายไปต้องบอกให้เห็นแน่ๆ: แถบสถานะอย่างเดียวมองข้ามได้ แล้วส่งเอกสารไม่ครบให้คนอื่น
+            QMessageBox.warning(self, APP_NAME, tr(f"{Path(path).name}\n\n" + lost_note(res)))
 
     # ------------------------------------------------------------ ไฟล์ล่าสุด
     def _remember(self, path):
@@ -4953,14 +5009,15 @@ class MainWindow(QMainWindow):
             w.recent_panel.refresh()
 
     def open_recent(self, path: str):
+        i18n.keep(path)
         try:
             ok = Path(path).exists()
         except OSError:
             ok = False
         if ok:
             self.load(path); return
-        m = QMessageBox(QMessageBox.Warning, APP_NAME, f"[ไม่พบไฟล์] {Path(path).name}\n{recent.folder(path)}\n\n" + tr("ไฟล์ถูกย้าย ลบ เปลี่ยนชื่อ หรือไดรฟ์ยังไม่ได้ต่อ"), parent=self)
-        rm = m.addButton("เอาออกจากรายการ", QMessageBox.AcceptRole); keep = m.addButton("เก็บไว้", QMessageBox.RejectRole)
+        m = QMessageBox(QMessageBox.Warning, APP_NAME, tr(f"[ไม่พบไฟล์] {Path(path).name}\n{recent.folder(path)}\n\n" + tr("ไฟล์ถูกย้าย ลบ เปลี่ยนชื่อ หรือไดรฟ์ยังไม่ได้ต่อ")), parent=self)
+        rm = m.addButton(tr("เอาออกจากรายการ"), QMessageBox.AcceptRole); keep = m.addButton(tr("เก็บไว้"), QMessageBox.RejectRole)
         m.setDefaultButton(keep); self._ask(m)
         if m.clickedButton() is rm:
             recent.remove(path)
@@ -4985,7 +5042,7 @@ class MainWindow(QMainWindow):
                 if not getattr(self, "_backup_warned", False):
                     self._backup_warned = True
                     self.log(TAG_WARN, f"สำรองงานอัตโนมัติไม่สำเร็จ: {last.exception()}")
-                    self.state_label.setText("[เตือน] สำรองงานอัตโนมัติไม่ได้ — กดบันทึกบ่อยๆ ไว้ก่อน")
+                    self.state_label.setText(tr("[เตือน] สำรองงานอัตโนมัติไม่ได้ — กดบันทึกบ่อยๆ ไว้ก่อน"))
                 st.rec_saved = None; self._backup_job = None
             try:
                 self._backup_job = st.backup() or getattr(self, "_backup_job", None)
@@ -5001,7 +5058,7 @@ class MainWindow(QMainWindow):
         d = start_ui.RecoveryDialog(self, items)
         self._ask(d); picked = d.picked()
         if d.choice == "delete":
-            r = QMessageBox.question(self, APP_NAME, f"ลบงานค้าง {len(picked)} ไฟล์ทิ้ง? กู้คืนอีกไม่ได้", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            r = QMessageBox.question(self, APP_NAME, tr(f"ลบงานค้าง {len(picked)} ไฟล์ทิ้ง? กู้คืนอีกไม่ได้"), QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if r == QMessageBox.Yes:
                 for o in picked:
                     o.remove()
@@ -5014,7 +5071,7 @@ class MainWindow(QMainWindow):
             if doc.needs_pass:
                 pw = ask_password(self, doc, o.name)
                 if pw is None:
-                    self.state_label.setText(f"[ยังไม่ได้กู้คืน] {o.name} — สำเนายังอยู่ จะถามใหม่ครั้งหน้า")
+                    self.state_label.setText(tr(f"[ยังไม่ได้กู้คืน] {o.name} — สำเนายังอยู่ จะถามใหม่ครั้งหน้า"))
                     return False
             guard = self._security_of(doc, pw)
             if pw:
@@ -5023,13 +5080,13 @@ class MainWindow(QMainWindow):
                 raise ValueError(tr("เปิดไฟล์ไม่ได้"))
         except Exception as e:
             self.log(TAG_ERR, f"กู้คืนไม่สำเร็จ: {o.name}: {e}")
-            QMessageBox.warning(self, APP_NAME, f"กู้คืนไม่สำเร็จ: {o.name}\n{e}"); return False
+            QMessageBox.warning(self, APP_NAME, tr(f"กู้คืนไม่สำเร็จ: {o.name}\n{e}")); return False
         path = o.target()
         self._new_tab(path.name if path else "ไม่มีชื่อ")
         self.doc, self.path, self.history, self.security = doc, path, [], None
         self.security = guard
         self.cur.base_msg = f"กู้คืนงานค้าง {o.name}"
-        self.cur.disk = recovery.stamp(path) if path else None
+        self.cur.disk = recovery.stamp(path) if path else None; self.cur.disk_pw = pw
         with contextlib.suppress(OSError):
             self.cur.signed = bool(path) and safefile.is_signed(path.read_bytes())
         self.viewer.hits = []
@@ -5042,10 +5099,10 @@ class MainWindow(QMainWindow):
             self.log(TAG_WARN, f"สำรองงานอัตโนมัติไม่สำเร็จ: {e}")
         self.log(TAG_OK, f"กู้คืนแล้ว: {o.name}")
         self._update_ui()
-        self.state_label.setText(f"[กู้คืนแล้ว ยังไม่บันทึก] {o.name} — ตรวจดูแล้วกดบันทึก")
+        self.state_label.setText(tr(f"[กู้คืนแล้ว ยังไม่บันทึก] {o.name} — ตรวจดูแล้วกดบันทึก"))
         if o.meta.get("typing"):
             m = QMessageBox(QMessageBox.Information, APP_NAME, tr("ข้อความที่กำลังพิมพ์ค้างอยู่ตอนโปรแกรมปิด ยังไม่ได้ลงในหน้า") + f":\n\n{o.meta['typing'][:600]}", parent=self)
-            cp = m.addButton("คัดลอกข้อความ", QMessageBox.AcceptRole); m.addButton("ปิด", QMessageBox.RejectRole); self._ask(m)
+            cp = m.addButton(tr("คัดลอกข้อความ"), QMessageBox.AcceptRole); m.addButton(tr("ปิด"), QMessageBox.RejectRole); self._ask(m)
             if m.clickedButton() is cp:
                 QApplication.clipboard().setText(o.meta["typing"])
         return True
@@ -5080,17 +5137,17 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         if found is None:
-            QMessageBox.warning(self, APP_NAME, "ตรวจข้อมูลแฝงไม่สำเร็จ — ดูรายละเอียดในบันทึกการทำงาน"); return
+            QMessageBox.warning(self, APP_NAME, tr("ตรวจข้อมูลแฝงไม่สำเร็จ — ดูรายละเอียดในบันทึกการทำงาน")); return
         dlg = CleanDialog(self, found, name)
         if self._ask(dlg) != QDialog.Accepted:
             return
         keys = dlg.keys()
         default = str(st.path.with_name(st.path.stem + "_clean.pdf")) if st.path else "clean.pdf"
-        f, _ = QFileDialog.getSaveFileName(self, "บันทึกไฟล์ที่ล้างแล้ว", default, "PDF (*.pdf)")
+        f = ask_pdf_name(self, "บันทึกไฟล์ที่ล้างแล้ว", default)
         if not f:
             return
-        if any(s.path and os.path.normcase(os.path.abspath(s.path)) == os.path.normcase(os.path.abspath(f)) for m in _live_windows() for s in m._states()):
-            QMessageBox.warning(self, APP_NAME, "ไฟล์นี้เปิดอยู่ในโปรแกรม — ตั้งชื่อใหม่ เพื่อไม่ให้ทับต้นฉบับ"); return
+        if any(s.path and safefile.same(s.path, f) for m in _live_windows() for s in m._states()):
+            QMessageBox.warning(self, APP_NAME, tr("ไฟล์นี้เปิดอยู่ในโปรแกรม — ตั้งชื่อใหม่ เพื่อไม่ให้ทับต้นฉบับ")); return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             out = clean.clean(src, keys)
@@ -5100,17 +5157,17 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QApplication.restoreOverrideCursor()
             self.log(TAG_ERR, f"ล้างข้อมูลแฝงไม่สำเร็จ: {e}")
-            QMessageBox.critical(self, APP_NAME, f"ล้างข้อมูลแฝงไม่สำเร็จ:\n{e}"); return
+            QMessageBox.critical(self, APP_NAME, tr(f"ล้างข้อมูลแฝงไม่สำเร็จ:\n{e}")); return
         QApplication.restoreOverrideCursor()
         done = ", ".join(tr(clean.ITEMS[k][0]) for k in clean.ITEMS if k in keys and k not in left)
         warn = [tr("[เตือน] ยังเหลือ") + ": " + ", ".join(tr(clean.ITEMS[k][0]) for k in left)] if left else []
         if found.covered:
             warn.append(tr("[เตือน] ข้อความใต้กรอบทึบยังอยู่ ผู้รับคัดลอกได้"))
         self.log(TAG_WARN if warn else TAG_OK, f"ล้างข้อมูลแฝงแล้ว: {f} ({done})")
-        self.state_label.setText(f"[ล้างแล้ว] {Path(f).name}")
-        m = QMessageBox(QMessageBox.Warning if warn else QMessageBox.Information, APP_NAME, "\n\n".join([
-            (tr("[ล้างแล้ว แต่ยังมีเรื่องต้องดู]") if warn else tr("[ล้างแล้ว ตรวจซ้ำแล้วไม่พบ]")) + f" {Path(f).name}", tr("ลบแล้ว") + ": " + done, *warn]), parent=self)
-        m.addButton("ปิด", QMessageBox.RejectRole); fo = m.addButton("เปิดโฟลเดอร์", QMessageBox.ActionRole); self._ask(m)
+        self.state_label.setText(tr(f"[ล้างแล้ว] {Path(f).name}"))
+        m = QMessageBox(QMessageBox.Warning if warn else QMessageBox.Information, APP_NAME, tr("\n\n".join([
+            (tr("[ล้างแล้ว แต่ยังมีเรื่องต้องดู]") if warn else tr("[ล้างแล้ว ตรวจซ้ำแล้วไม่พบ]")) + f" {Path(f).name}", tr("ลบแล้ว") + ": " + done, *warn])), parent=self)
+        m.addButton(tr("ปิด"), QMessageBox.RejectRole); fo = m.addButton(tr("เปิดโฟลเดอร์"), QMessageBox.ActionRole); self._ask(m)
         if m.clickedButton() is fo:
             self.open_folder(Path(f))
 
@@ -5124,7 +5181,9 @@ class MainWindow(QMainWindow):
         st.viewer.finish_inline()        # พิมพ์ค้างอยู่แล้วกดบันทึก: เก็บข้อความนั้นก่อน
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            return save_clean(st.doc, target, **(dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security) if st.security else {}))
+            done = save_clean(st.doc, target, **(dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, **st.security) if st.security else {}))
+            st.disk_pw = st.security["user_pw"] if st.security else ""
+            return done
         finally:
             QApplication.restoreOverrideCursor()
             st.viewer.renumbered()       # เลขวัตถุเปลี่ยนแล้วแม้บันทึกไม่สำเร็จ
@@ -5134,9 +5193,9 @@ class MainWindow(QMainWindow):
     def _save_failed(self, e, hint=""):
         """บันทึกไม่ได้: บอกเหตุเป็นคำ และบอกว่างานยังอยู่."""
         self.log(TAG_ERR, f"บันทึกไม่สำเร็จ: {e}")
-        self.state_label.setText("[บันทึกไม่สำเร็จ] งานยังอยู่ในโปรแกรม ยังไม่ได้ลงไฟล์")
-        QMessageBox.critical(self, APP_NAME, "\n\n".join(filter(None, [
-            tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(e)), tr("ไฟล์เดิมไม่เปลี่ยน และงานที่แก้ยังอยู่ครบในโปรแกรม"), hint and tr(hint)])))
+        self.state_label.setText(tr("[บันทึกไม่สำเร็จ] งานยังอยู่ในโปรแกรม ยังไม่ได้ลงไฟล์"))
+        QMessageBox.critical(self, APP_NAME, tr("\n\n".join(filter(None, [
+            tr("[บันทึกไม่สำเร็จ]") + " " + tr(safefile.why(e)), tr("ไฟล์เดิมไม่เปลี่ยน และงานที่แก้ยังอยู่ครบในโปรแกรม"), hint and tr(hint)]))))
 
     def _may_overwrite(self, st: DocTab) -> str:
         """ก่อนบันทึกทับไฟล์เดิม: '' = ทับได้เลย, 'gone' = ไฟล์เดิมหายไป (สร้างใหม่ได้), 'over' = ผู้ใช้สั่งทับ, 'new' = บันทึกเป็นไฟล์ใหม่, 'no' = ยกเลิก."""
@@ -5148,9 +5207,9 @@ class MainWindow(QMainWindow):
             why.append(tr("[มีลายเซ็นดิจิทัล] บันทึกทับ = ลายเซ็นจะใช้ไม่ได้ ผู้รับจะเห็นว่าเอกสารถูกแก้หลังเซ็น"))
         if not why:
             return state
-        m = QMessageBox(QMessageBox.Warning, APP_NAME, f"{st.path.name}\n\n" + "\n\n".join(why))
-        new = m.addButton("บันทึกเป็นไฟล์ใหม่", QMessageBox.AcceptRole); over = m.addButton("บันทึกทับ", QMessageBox.DestructiveRole)
-        no = m.addButton("ยกเลิก", QMessageBox.RejectRole); m.setDefaultButton(new); m.setEscapeButton(no); self._ask(m)
+        m = QMessageBox(QMessageBox.Warning, APP_NAME, tr(f"{st.path.name}\n\n" + "\n\n".join(why)))
+        new = m.addButton(tr("บันทึกเป็นไฟล์ใหม่"), QMessageBox.AcceptRole); over = m.addButton(tr("บันทึกทับ"), QMessageBox.DestructiveRole)
+        no = m.addButton(tr("ยกเลิก"), QMessageBox.RejectRole); m.setDefaultButton(new); m.setEscapeButton(no); self._ask(m)
         return "new" if m.clickedButton() is new else "over" if m.clickedButton() is over else "no"
 
     def save(self):
@@ -5160,12 +5219,12 @@ class MainWindow(QMainWindow):
             return self.save_as()
         st = self.cur; st.viewer.finish_inline()
         if st.signed and not st.dirty:
-            return self.state_label.setText("[ไม่ได้บันทึก] ยังไม่ได้แก้อะไร จึงไม่เขียนทับ เพื่อให้ลายเซ็นดิจิทัลยังใช้ได้")
+            return self.state_label.setText(tr("[ไม่ได้บันทึก] ยังไม่ได้แก้อะไร จึงไม่เขียนทับ เพื่อให้ลายเซ็นดิจิทัลยังใช้ได้"))
         how = self._may_overwrite(st)
         if how == "new":
             return self.save_as()
         if how == "no":
-            return self.state_label.setText("[ยังไม่ได้บันทึก] ยกเลิกแล้ว — ไฟล์เดิมไม่เปลี่ยน")
+            return self.state_label.setText(tr("[ยังไม่ได้บันทึก] ยกเลิกแล้ว — ไฟล์เดิมไม่เปลี่ยน"))
         try:
             done = self._write(str(self.path)); st.signed = False
         except Exception as e:
@@ -5176,31 +5235,80 @@ class MainWindow(QMainWindow):
         """บันทึกทุกแท็บที่แก้ไว้. ไฟล์ที่ผู้ใช้ต้องตัดสินใจ (ยังไม่มีชื่อ มีลายเซ็น มีคนอื่นแก้) = เปิดแท็บนั้นแล้วถามทีละไฟล์."""
         self.viewer.finish_inline(); todo = [st for st in self._states() if st.dirty]
         if not todo:
-            return self.state_label.setText("[ไม่มีอะไรต้องบันทึก] ทุกแท็บบันทึกแล้ว")
+            return self.state_label.setText(tr("[ไม่มีอะไรต้องบันทึก] ทุกแท็บบันทึกแล้ว"))
         back = self.viewer; ok, bad, held = self._save_quiet(todo); left = [st for st, _e in bad]
         for st in held:
             self.tabs.setCurrentWidget(st.viewer); self.save()
             ok, left = (ok + 1, left) if not st.dirty else (ok, left + [st])
         self.tabs.setCurrentWidget(back); self._update_ui()
         names = [st.path.name if st.path else tr("ไม่มีชื่อ") for st in left]
-        self.state_label.setText(f"[บันทึกแล้ว] {ok} ไฟล์" if not left else f"[เตือน] บันทึกได้ {ok} ไฟล์ ยังไม่ได้บันทึก {len(left)} ไฟล์: {', '.join(names)}")
+        self.state_label.setText(tr(f"[บันทึกแล้ว] {ok} ไฟล์" if not left else f"[เตือน] บันทึกได้ {ok} ไฟล์ ยังไม่ได้บันทึก {len(left)} ไฟล์: {', '.join(names)}"))
         if bad:
-            QMessageBox.warning(self, APP_NAME, tr("[บันทึกไม่สำเร็จ] ไฟล์เดิมไม่เปลี่ยน และงานที่แก้ยังอยู่ในโปรแกรม:") + "\n\n"
-                                + "\n".join(f"{st.path.name} — {tr(safefile.why(e))}" for st, e in bad))
+            QMessageBox.warning(self, APP_NAME, tr(tr("[บันทึกไม่สำเร็จ] ไฟล์เดิมไม่เปลี่ยน และงานที่แก้ยังอยู่ในโปรแกรม:") + "\n\n"
+                                + "\n".join(f"{st.path.name} — {tr(safefile.why(e))}" for st, e in bad)))
 
     def save_as(self):
+        """แท็บนี้กลายเป็นไฟล์ใหม่ (ต้นฉบับอยู่บนดิสก์เหมือนเดิม)."""
+        if self.doc:
+            self.viewer.finish_inline()
+            self._save_new("บันทึกเป็น", str(self.path.with_name(self.path.stem + "_edit.pdf")) if self.path else "", self.save)
+
+    def save_another(self):
+        """บันทึกเป็นอีกไฟล์: งานที่แก้เก็บลงไฟล์ใหม่ แล้วเปิดคู่กับต้นฉบับที่ยังไม่ถูกแก้ (กรอกแบบฟอร์มเดิมใบต่อไปได้เลย).
+        แท็บที่แก้อยู่กลายเป็นไฟล์ใหม่ทั้งแท็บ (ประวัติเลิกทำตามไป) ต้นฉบับอ่านใหม่จากดิสก์มาแทรกที่เดิม: อ่านไม่ได้ งานก็อยู่ครบในไฟล์ใหม่แล้ว."""
         if not self.doc:
             return
-        st = self.cur; st.viewer.finish_inline()
-        default = str(self.path.with_name(self.path.stem + "_edit.pdf")) if self.path else ""
-        f, _ = QFileDialog.getSaveFileName(self, "บันทึกเป็น", default, "PDF (*.pdf)")
-        if not f:
+        st, v = self.cur, self.viewer; v.finish_inline()
+        src, pw, was, edited = st.path, st.disk_pw, (st.disk, st.digest), st.dirty; at = self.tabs.indexOf(v); look = v.fit or v.zoom, v.current, v._view_at()
+
+        def itself():
+            QMessageBox.warning(self, APP_NAME, tr("[ยังไม่ได้บันทึก] นี่คือชื่อของต้นฉบับ — ตั้งชื่ออื่น ต้นฉบับจะได้ไม่ถูกทับ"))
+        note = self._save_new("บันทึกเป็นอีกไฟล์", str(self._free_name(src, st.copies_to)) if src else "", itself)
+        if note is None:
             return
-        key = lambda p: os.path.normcase(os.path.abspath(p))
-        if self.path and key(f) == key(self.path):          # เลือกไฟล์เดิม = บันทึกทับ: ถามเหมือนกัน
-            return self.save()
-        if any(s.path and s is not st and key(s.path) == key(f) for m in _live_windows() for s in m._states()):
-            QMessageBox.warning(self, APP_NAME, "[ยังไม่ได้บันทึก] ไฟล์ชื่อนี้เปิดอยู่ในโปรแกรม — ตั้งชื่อใหม่ หรือปิดไฟล์นั้นก่อน"); return
+        told = [f"[บันทึกแล้ว] {st.path.name}"] + ([note] if note else []); state = safefile.changed(src, *was) if src else ""
+        if src is None:
+            told.append("งานนี้ยังไม่เคยเป็นไฟล์ จึงไม่มีต้นฉบับให้เปิดคู่")
+        elif state == "gone":
+            told.append(f"เปิดต้นฉบับ {src.name} คู่กันไม่ได้: ไฟล์ถูกย้าย ลบ หรือไดรฟ์ไม่ได้เชื่อมต่อ")
+        else:
+            self.load(str(src), at, pw, again=True); new = self.cur
+            if new is st:                       # อ่านไม่ได้ / ไม่ใส่รหัส: เหตุบอกไปแล้ว
+                told.append(f"เปิดต้นฉบับ {src.name} คู่กันไม่ได้")
+            else:
+                new.copies_to = st.path.parent; self._look_like(new.viewer, *look)
+                told[0] = f"[บันทึกแล้ว] {st.path.name} อยู่แท็บถัดไป"
+                told.append(f"แท็บนี้คือ {src.name} ฉบับล่าสุดที่คนอื่นบันทึกไว้" if state == "changed" else
+                            f"แท็บนี้คือ {src.name} ที่ยังไม่ถูกแก้" if edited else f"แท็บนี้คือ {src.name} ตามที่บันทึกไว้ล่าสุด")
+                if new.dirty:                   # ไฟล์เสียที่ซ่อมใหม่ / กู้รูปใหม่: คำเตือนนั้นยังต้องเห็น
+                    told.append(self.state_label.text())
+        self._update_ui(); self.state_label.setText(" • ".join(tr(t) for t in told))
+
+    @staticmethod
+    def _free_name(src: Path, folder: Path | None) -> Path:
+        """ชื่อที่เสนอให้: ชื่อเดิม_2.pdf หรือเลขถัดไปที่ยังไม่มีไฟล์."""
+        folder = folder if folder is not None and os.path.isdir(folder) else src.parent
+        names = (folder / f"{src.stem}_{n}.pdf" for n in range(2, 100))
+        return next((p for p in names if not os.path.exists(p)), folder / f"{src.stem}_new.pdf")
+
+    def _look_like(self, v, zoom, page, at):
+        """ให้จออยู่หน้า/ซูม/ตำแหน่งเดียวกับที่ดูอยู่ก่อนหน้า."""
+        def back():
+            if v.state is not None and v.pages:
+                same = at[0] < len(v.pages) and abs(v.pages[at[0]].height() - at[2]) <= 1       # หน้าขนาดเดิม: ตรงจุดเดิมพอดี
+                v._view_back(at) if same else v.goto(min(page, len(v.pages) - 1))
+        v.set_zoom(zoom); back(); QTimer.singleShot(0, v, back)
+
+    def _save_new(self, title: str, default: str, itself) -> str | None:
+        """ถามชื่อ แล้วเขียนแท็บนี้ลงไฟล์ใหม่. คืนหมายเหตุ ('' = ไม่มี) หรือ None = ไม่ได้บันทึก. itself() = ผู้ใช้เลือกไฟล์ของแท็บนี้เอง."""
+        st = self.cur
+        f = ask_pdf_name(self, title, default)
+        if not f:
+            return None
+        if self.path and safefile.same(f, self.path):          # เลือกไฟล์เดิม
+            itself(); return None
+        if any(s.path and s is not st and safefile.same(s.path, f) for m in _live_windows() for s in m._states()):
+            QMessageBox.warning(self, APP_NAME, tr("[ยังไม่ได้บันทึก] ไฟล์ชื่อนี้เปิดอยู่ในโปรแกรม — ตั้งชื่อใหม่ หรือปิดไฟล์นั้นก่อน")); return None
         note, same = "", None
         try:
             if st.signed and not st.dirty:                  # ไม่ได้แก้: คัดลอกไฟล์เดิมทั้งไฟล์ ลายเซ็นจึงยังใช้ได้
@@ -5212,9 +5320,10 @@ class MainWindow(QMainWindow):
                 note = "ลายเซ็นดิจิทัลในไฟล์ใหม่ใช้ไม่ได้ เพราะเอกสารถูกแก้" if st.signed else ""
                 done = self._write(f); st.signed = False
         except Exception as e:
-            return self._save_failed(e)
+            self._save_failed(e); return None
         self.path = Path(f)
         self._saved(f, done, note)
+        return note
 
     def _saved(self, f, digest=None, note=""):
         self.dirty = False
@@ -5238,8 +5347,8 @@ class MainWindow(QMainWindow):
         if code == i18n.LANG:
             return
         i18n.set_lang(code)
-        r = QMessageBox.question(self, APP_NAME, "ต้องเปิดโปรแกรมใหม่เพื่อเปลี่ยนภาษา — เปิดใหม่เลยไหม?\n"
-                                 "Restart PDFThai now to change the language?")
+        r = QMessageBox.question(self, APP_NAME, tr("ต้องเปิดโปรแกรมใหม่เพื่อเปลี่ยนภาษา — เปิดใหม่เลยไหม?\n"
+                                 "Restart PDFThai now to change the language?"))
         if r == QMessageBox.Yes:
             self._restart = True
             self.close()
@@ -5289,35 +5398,40 @@ class MainWindow(QMainWindow):
             return
         if getattr(self, "ipc", None) is not None:   # เลิกรับไฟล์ก่อน ไม่งั้นไฟล์ที่ดับเบิลคลิกตอนนี้ถูกส่งมาที่ตัวที่กำลังปิด แล้วไม่เปิด
             self.ipc.close()
-        if restart:
+        waiting, _WAITING[:] = _WAITING[:], []       # ไฟล์ที่รอเปิดอยู่ตอนถาม 'บันทึกก่อนปิดไหม': ผู้ใช้ยังอยากดู เปิดโปรแกรมใหม่ให้
+        update = getattr(self, "_install_on_exit", False)
+        if waiting and update:
+            with contextlib.suppress(OSError):
+                (app_dir() / REOPEN_FILE).write_text(json.dumps(waiting), encoding="utf-8")
+        if restart or waiting and not update:
             from PySide6.QtCore import QProcess
             files = [str(self.tabs.widget(i).state.path) for i in range(self.tabs.count())
-                     if self.tabs.widget(i).state.path] + files_all
+                     if restart and self.tabs.widget(i).state.path] + files_all + waiting
             args = files if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())] + files
             QProcess.startDetached(sys.executable, args)
-        if getattr(self, "_install_on_exit", False):
+        if update:
             from core.updater import apply_and_restart
-            apply_and_restart(restart=False)
+            apply_and_restart(restart=bool(waiting))
 
     def set_default_pdf(self):
         from core import winassoc
         if not winassoc.available():
-            QMessageBox.information(self, APP_NAME, "ใช้ได้เฉพาะ PDFThai.exe บน Windows"); return
+            QMessageBox.information(self, APP_NAME, tr("ใช้ได้เฉพาะ PDFThai.exe บน Windows")); return
         try:
             winassoc.register()
         except Exception as e:
             self.log(TAG_ERR, f"ลงทะเบียนโปรแกรมเปิด PDF ไม่สำเร็จ: {e}")
-            QMessageBox.warning(self, APP_NAME, f"ลงทะเบียนไม่สำเร็จ (เครื่ององค์กรอาจล็อกไว้):\n{e}"); return
+            QMessageBox.warning(self, APP_NAME, tr(f"ลงทะเบียนไม่สำเร็จ (เครื่ององค์กรอาจล็อกไว้):\n{e}")); return
         self.log(TAG_OK, "ลงทะเบียน PDFThai เป็นตัวเลือกเปิดไฟล์ PDF แล้ว (คลิกขวาไฟล์ → Open with → PDFThai)")
         if winassoc.is_default():
-            QMessageBox.information(self, APP_NAME, "PDFThai เป็นโปรแกรมเปิดไฟล์ PDF อยู่แล้ว"); return
+            QMessageBox.information(self, APP_NAME, tr("PDFThai เป็นโปรแกรมเปิดไฟล์ PDF อยู่แล้ว")); return
         QMessageBox.information(
             self, APP_NAME,
-            "Windows ไม่ให้โปรแกรมตั้งตัวเองเป็นโปรแกรมหลัก — ต้องกดเลือกเองครั้งเดียว:\n\n"
+            tr("Windows ไม่ให้โปรแกรมตั้งตัวเองเป็นโปรแกรมหลัก — ต้องกดเลือกเองครั้งเดียว:\n\n"
             "1. หน้า Settings จะเปิดขึ้นมา\n"
             "2. ที่ .pdf กดแล้วเลือก PDFThai\n\n"
             "เสร็จแล้วไฟล์ PDF ทุกไฟล์จะเป็นไอคอน PDFThai และดับเบิลคลิกจะเปิดเป็นแท็บในโปรแกรมนี้\n"
-            "(ถ้าองค์กรล็อกโปรแกรมเปิด PDF ไว้ จะเปลี่ยนไม่ได้ — ใช้ คลิกขวา → Open with → PDFThai แทน)")
+            "(ถ้าองค์กรล็อกโปรแกรมเปิด PDF ไว้ จะเปลี่ยนไม่ได้ — ใช้ คลิกขวา → Open with → PDFThai แทน)"))
         winassoc.open_settings()
 
     def _ipc_receive(self):
@@ -5336,10 +5450,27 @@ class MainWindow(QMainWindow):
         target = aw if aw in live else (live[-1] if live else self)
         if not target.isVisible():
             target.show()
+        if files and _asking():         # กำลังถามอะไรอยู่: คำตอบต้องลงไฟล์ที่ถาม ไม่ใช่ไฟล์ที่เพิ่งเข้ามา
+            _WAITING.extend(files); _when_free(target._open_waiting)
+            target.state_label.setText(tr(f"[รอเปิด] {', '.join(Path(f).name for f in files)} จะเปิดให้เองเมื่อตอบหน้าต่างที่ถามอยู่ หรืองานที่ทำอยู่เสร็จ"))
+            return target._come_front()
         for f in files:
-            target.load(f)
-        onscreen.unfold(target)
-        target.raise_(); target.activateWindow()
+            target = target.load(f) or target
+        target._come_front()
+
+    def _come_front(self):
+        onscreen.unfold(self)
+        self.raise_(); self.activateWindow()
+
+    @staticmethod
+    def _open_waiting():
+        files, _WAITING[:] = _WAITING[:], []
+        live = _live_windows()
+        if files and live:
+            aw = QApplication.activeWindow(); w = aw if aw in live else live[-1]
+            for f in files:
+                w = w.load(f) or w
+            w._come_front()
 
     def compare_files(self):
         """หน้าต่างเปรียบเทียบ 2 ไฟล์. เปิดอยู่ 2 แท็บพอดี = เทียบให้ทันที (แท็บซ้าย = เดิม, ขวา = ใหม่)."""
@@ -5363,14 +5494,14 @@ class MainWindow(QMainWindow):
         size = f"{on_disk[1] / 1024:,.0f} KB" if on_disk else "-"
         fonts = sorted({f[3] for p in self.doc for f in p.get_fonts()})
         r = self.doc[0].rect
-        QMessageBox.information(self, "คุณสมบัติเอกสาร", "\n".join([
+        QMessageBox.information(self, tr("คุณสมบัติเอกสาร"), tr("\n".join([
             f"ไฟล์: {self.path or '-'}", f"ขนาดไฟล์: {size}", f"จำนวนหน้า: {self.doc.page_count}",
             f"ขนาดหน้าแรก: {r.width * 25.4 / 72:.0f} × {r.height * 25.4 / 72:.0f} มม.",
-            f"ชื่อเรื่อง: {m.get('title') or '-'}", f"ผู้สร้าง: {m.get('author') or '-'}",
+            f"ชื่อเรื่อง: {i18n.own(m.get('title') or '-')}", f"ผู้สร้าง: {i18n.own(m.get('author') or '-')}",
             f"สร้างด้วย: {m.get('creator') or '-'} / {m.get('producer') or '-'}",
             f"PDF เวอร์ชัน: {m.get('format') or '-'}", f"เข้ารหัส: {'ใช่' if self.security else 'ไม่'}",
             f"ฟอนต์ ({len(fonts)}): " + (", ".join(fonts[:12]) + (" …" if len(fonts) > 12 else "")),
-        ]))
+        ])))
 
     # ------------------------------------------------------------ pages
     def _go_page(self, i: int):
@@ -5378,9 +5509,9 @@ class MainWindow(QMainWindow):
         n = self.doc.page_count
         if not 0 <= i < n:
             self._show_page_no()
-            return self.state_label.setText(f"[ไม่มีหน้า {i + 1}] ไฟล์นี้มี {n} หน้า")
+            return self.state_label.setText(tr(f"[ไม่มีหน้า {i + 1}] ไฟล์นี้มี {n} หน้า"))
         self.viewer.goto(i); self._show_page_no()
-        self.state_label.setText(f"[ไปหน้า] {i + 1} / {n}")
+        self.state_label.setText(tr(f"[ไปหน้า] {i + 1} / {n}"))
 
     def _show_page_no(self):
         self.page_spin.setValue(self.viewer.current + 1)
@@ -5389,7 +5520,7 @@ class MainWindow(QMainWindow):
         """Ctrl+G: พิมพ์เลขหน้าในช่องที่แถบล่าง (ไม่มีหน้าต่างเด้ง)."""
         self.viewer.finish_inline(); self._show_page_no()
         self.page_spin.setFocus(Qt.ShortcutFocusReason); self.page_spin.selectAll()
-        self.state_label.setText(f"[ไปหน้าที่…] พิมพ์เลขหน้า 1-{self.doc.page_count} ในช่องที่แถบล่าง แล้วกด Enter")
+        self.state_label.setText(tr(f"[ไปหน้าที่…] พิมพ์เลขหน้า 1-{self.doc.page_count} ในช่องที่แถบล่าง แล้วกด Enter"))
 
     def _page_typed(self, i: int):
         if self.cur:
@@ -5405,7 +5536,7 @@ class MainWindow(QMainWindow):
         if 0 <= i < self.doc.page_count:
             self.viewer.goto(i)
         else:
-            self.state_label.setText("[หน้าแรก] ไม่มีหน้าก่อนหน้านี้แล้ว" if d < 0 else "[หน้าสุดท้าย] ไม่มีหน้าถัดไปแล้ว")
+            self.state_label.setText(tr("[หน้าแรก] ไม่มีหน้าก่อนหน้านี้แล้ว" if d < 0 else "[หน้าสุดท้าย] ไม่มีหน้าถัดไปแล้ว"))
 
     def _target_pages(self):
         sel = self.thumbs.selected_pages()
@@ -5428,7 +5559,7 @@ class MainWindow(QMainWindow):
     def delete_pages(self):
         pages = self._target_pages()
         if len(pages) >= self.doc.page_count:
-            QMessageBox.warning(self, APP_NAME, "ลบทุกหน้าไม่ได้ ต้องเหลืออย่างน้อย 1 หน้า"); return
+            QMessageBox.warning(self, APP_NAME, tr("ลบทุกหน้าไม่ได้ ต้องเหลืออย่างน้อย 1 หน้า")); return
         box = QMessageBox(QMessageBox.Warning, tr("ลบหน้า"),
                           tr(f"ลบหน้า {self._fmt(pages)} ({len(pages)} หน้า) ออกจากไฟล์นี้?") + "\n\n"
                           + tr("เลิกทำได้ด้วย Ctrl+Z (ก่อนบันทึก)"), parent=self)
@@ -5450,16 +5581,16 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._rollback()
             self.log(TAG_ERR, f"ลบหน้าไม่สำเร็จ: {e}")
-            QMessageBox.critical(self, APP_NAME, f"ลบหน้าไม่สำเร็จ:\n{e}"); return
+            QMessageBox.critical(self, APP_NAME, tr(f"ลบหน้าไม่สำเร็จ:\n{e}")); return
         for w in why:
             self.log(TAG_WARN, f"ลบหน้าแบบปกติไม่ได้ ({w}) — ใช้วิธีสำรอง")
         self.viewer._current = min(pages[0], self.doc.page_count - 1)     # ดูต่อที่เดิม ไม่เด้งไปหน้า 1
         self._changed(f"ลบหน้า {self._fmt(pages)}")
         # บอกผลเป็นข้อความตรงที่ผู้ใช้มอง: หน้าถัดไปอาจหน้าตาเหมือนหน้าที่ลบ (ต้นฉบับ/สำเนา) ดูจากภาพย่อไม่รู้ว่าลบแล้ว
         n = self.doc.page_count
-        self.state_label.setText(f"[ลบแล้ว] หน้า {self._fmt(pages)} — เหลือ {n} หน้า • กด Delete อีก = ลบหน้าที่กำลังดู • Ctrl+Z = เลิกทำ")
+        self.state_label.setText(tr(f"[ลบแล้ว] หน้า {self._fmt(pages)} — เหลือ {n} หน้า • กด Delete อีก = ลบหน้าที่กำลังดู • Ctrl+Z = เลิกทำ"))
         self.thumb_count.setMinimumWidth(1)       # ข้อความยาวขึ้นต้องไม่ดันแถบหน้าให้กว้าง (หน้ากระดาษจะขยับ)
-        self.thumb_count.setText(f"[ลบแล้ว] เหลือ {n}")
+        self.thumb_count.setText(tr(f"[ลบแล้ว] เหลือ {n}"))
         self.thumbs.setCurrentRow(self.viewer._current, QItemSelectionModel.NoUpdate)
         self.thumbs.scrollToItem(self.thumbs.currentItem(), QAbstractItemView.PositionAtCenter)
         self.thumbs.setFocus()           # กด Delete / ลูกศร ต่อได้เลย ไม่ต้องคลิกแถบหน้าใหม่
@@ -5493,7 +5624,7 @@ class MainWindow(QMainWindow):
         self.viewer.finish_inline()      # พิมพ์ค้างอยู่: ไฟล์ที่แยกออกไปต้องมีข้อความนั้นด้วย
         pages = self._target_pages()
         default = str(self.path.with_name(f"{self.path.stem}_p{pages[0] + 1}-{pages[-1] + 1}.pdf")) if self.path else ""
-        f, _ = QFileDialog.getSaveFileName(self, "แยกหน้าเป็นไฟล์ใหม่", default, "PDF (*.pdf)")
+        f = ask_pdf_name(self, "แยกหน้าเป็นไฟล์ใหม่", default)
         if not f:
             return
 
@@ -5546,7 +5677,7 @@ class MainWindow(QMainWindow):
             msg.append(tr("[หน้าไม่ครบ] ไฟล์เสีย หน้าที่เหลือกู้ไม่ได้ ตรวจกับต้นฉบับ:") + "\n\n" + "\n".join(short))
         if msg:
             QApplication.setOverrideCursor(Qt.ArrowCursor)
-            QMessageBox.warning(self, APP_NAME, "\n\n".join(msg))
+            QMessageBox.warning(self, APP_NAME, tr("\n\n".join(msg)))
             QApplication.restoreOverrideCursor()
         return added
 
@@ -5559,12 +5690,12 @@ class MainWindow(QMainWindow):
             return
         if not added:                    # เข้าไม่ได้สักไฟล์ (บอกในกล่องแล้ว): ไฟล์ไม่เปลี่ยน ไม่ทิ้งขั้นว่างไว้ในประวัติ
             self.history.pop()
-            return self.state_label.setText("[ไม่ได้เพิ่มหน้า] เปิดไฟล์ที่เลือกไม่ได้")
+            return self.state_label.setText(tr("[ไม่ได้เพิ่มหน้า] เปิดไฟล์ที่เลือกไม่ได้"))
         self._changed(f"เพิ่ม {added} หน้าจาก {len(files)} ไฟล์")
 
     def merge_files(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "เลือกไฟล์ที่จะรวมต่อท้าย (PDF หรือรูปภาพ)" if self.doc else "เลือกไฟล์ที่จะรวมเป็นไฟล์เดียว (PDF หรือรูปภาพ)", "",
-                                                f"PDF และรูปภาพ (*.pdf {IMAGE_FILTER.split('(')[1][:-1]})")
+        files = dialogs.pick_files(self, "เลือกไฟล์ที่จะรวมต่อท้าย (PDF หรือรูปภาพ)" if self.doc else "เลือกไฟล์ที่จะรวมเป็นไฟล์เดียว (PDF หรือรูปภาพ)",
+                                   f"PDF และรูปภาพ (*.pdf {IMAGE_FILTER.split('(')[1][:-1]})")
         if files:
             self._merge(files) if self.doc else self.combine_new(files)
 
@@ -5585,11 +5716,11 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self.viewer.set_doc(self.doc); self.thumbs.load(self.doc)
         self.log(TAG_OK, f"รวม {len(files)} ไฟล์ ได้ {n} หน้า — กด 'บันทึก' เพื่อตั้งชื่อไฟล์")
-        self.state_label.setText(f"[ใหม่] รวม {len(files)} ไฟล์ เรียงตามชื่อไฟล์ — ยังไม่ได้บันทึก (ลากหน้าในแถบซ้ายเพื่อสลับลำดับ)")
+        self.state_label.setText(tr(f"[ใหม่] รวม {len(files)} ไฟล์ เรียงตามชื่อไฟล์ — ยังไม่ได้บันทึก (ลากหน้าในแถบซ้ายเพื่อสลับลำดับ)"))
         self._update_ui()
 
     def insert_from_file(self):
-        f, _ = QFileDialog.getOpenFileName(self, "แทรกหน้าจากไฟล์", "", "PDF (*.pdf)")
+        f = dialogs.pick_file(self, "แทรกหน้าจากไฟล์")
         if f:
             self._merge([f], at=self.viewer.current + 1)
 
@@ -5646,7 +5777,7 @@ class MainWindow(QMainWindow):
         md = QMimeData()
         md.setData(PAGES_MIME, json.dumps(head).encode() + b"\n" + out.tobytes(garbage=4, deflate=True))      # 3 ช้ากว่า 4 มาก (หลายร้อยหน้า = เป็นนาที)
         QApplication.clipboard().setMimeData(md)
-        self.state_label.setText(f"[คัดลอกแล้ว] หน้า {self._fmt(pages)} ({len(pages)} หน้า) — ไปที่ไฟล์ปลายทาง คลิกขวาที่แถบหน้า → วาง (หรือ Ctrl+V)")
+        self.state_label.setText(tr(f"[คัดลอกแล้ว] หน้า {self._fmt(pages)} ({len(pages)} หน้า) — ไปที่ไฟล์ปลายทาง คลิกขวาที่แถบหน้า → วาง (หรือ Ctrl+V)"))
 
     def paste_pages(self, at: int | None = None):
         """แทรกหน้าที่คัดลอกไว้ก่อนตำแหน่ง at (ไม่บอก = หลังหน้าที่เลือก/หน้าที่ดูอยู่)."""
@@ -5717,12 +5848,12 @@ class MainWindow(QMainWindow):
         if mode == "parsize":
             return self._para_size(index, *rect)
         if mode == "parsizeoff":
-            return self.state_label.setText("[ยกเลิกแล้ว] กรอบกลับเป็นขนาดเดิม")
+            return self.state_label.setText(tr("[ยกเลิกแล้ว] กรอบกลับเป็นขนาดเดิม"))
         if mode == "parsizefail":
             return self.log(TAG_ERR, f"ปรับขนาดกรอบไม่ได้ หน้า {index + 1}: {rect[0]}")
         if mode == "parselect":
             t = rect[0].text.replace("\n", " ")
-            return self.state_label.setText(f"[เลือกกล่อง] \"{t[:30]}\" — Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • คลิกข้างใน = แก้ข้อความ • Esc = เลิกเลือก")
+            return self.state_label.setText(tr(f"[เลือกกล่อง] \"{t[:30]}\" — Delete = ลบ • ลากขอบ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • คลิกข้างใน = แก้ข้อความ • Esc = เลิกเลือก"))
         if mode in ("objcopy", "objsave"):
             return self._obj_export(mode, index, rect[0])
         if mode == "objpaste":
@@ -5746,10 +5877,10 @@ class MainWindow(QMainWindow):
         if mode == "edittext":
             pa = self.viewer.para_at(index, rect.tl)
             if not pa and leaning_text(page, rect.tl):
-                self.state_label.setText("[แก้ตรงนี้ไม่ได้] ข้อความตรงนี้ตะแคงอยู่ — กดปุ่มหมุนหน้าให้อ่านตรงก่อน แล้วคลิกแก้ (เสร็จแล้วหมุนกลับได้)")
+                self.state_label.setText(tr("[แก้ตรงนี้ไม่ได้] ข้อความตรงนี้ตะแคงอยู่ — กดปุ่มหมุนหน้าให้อ่านตรงก่อน แล้วคลิกแก้ (เสร็จแล้วหมุนกลับได้)"))
                 return
             if not pa:
-                self.state_label.setText("ไม่พบข้อความตรงนี้ (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน หรือใช้ 'เพิ่มข้อความ')")
+                self.state_label.setText(tr("ไม่พบข้อความตรงนี้ (ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน หรือใช้ 'เพิ่มข้อความ')"))
                 return
             return self._start_inline(index, pa)
         if mode == "comment":   # กล่องข้อความ: คลิก/ลากบนหน้า แล้วพิมพ์ในกล่องได้เลย
@@ -5770,7 +5901,7 @@ class MainWindow(QMainWindow):
                 msg = f"ไฮไลต์พื้นที่ หน้า {index + 1} (ไม่มีข้อความให้เลือก)"
             else:
                 self.history.pop()
-                self.state_label.setText("ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน")
+                self.state_label.setText(tr("ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน"))
                 return
             self._sign(a)
             self._changed(msg, rebuild=False, pages=[index])
@@ -5791,7 +5922,7 @@ class MainWindow(QMainWindow):
             self._sign(a)
             self._changed(f"{tr(MODES[mode].split(' — ')[0])} หน้า {index + 1}", rebuild=False, pages=[index])
         elif mode == "note":
-            text, ok = QInputDialog.getMultiLineText(self, "โน้ต", "ข้อความโน้ต:")
+            text, ok = QInputDialog.getMultiLineText(self, tr("โน้ต"), tr("ข้อความโน้ต:"))
             if ok and text.strip():
                 self._snapshot()
                 a = page.add_text_annot(rect.tl, text, icon="Note")
@@ -5801,9 +5932,9 @@ class MainWindow(QMainWindow):
             del page
             return self._at_new(index, rect)
         elif mode == "redact":
-            if QMessageBox.warning(self, "ปิดทับข้อมูล",
-                                   "ข้อความ/ภาพใต้กรอบจะถูกลบออกจากไฟล์อย่างถาวร (ไม่ใช่แค่ทับสีดำ)\n"
-                                   "ช่องฟอร์ม คอมเมนต์ และลิงก์ที่แตะกรอบถูกเอาออกด้วย\nดำเนินการต่อ?",
+            if QMessageBox.warning(self, tr("ปิดทับข้อมูล"),
+                                   tr("ข้อความ/ภาพใต้กรอบจะถูกลบออกจากไฟล์อย่างถาวร (ไม่ใช่แค่ทับสีดำ)\n"
+                                   "ช่องฟอร์ม คอมเมนต์ และลิงก์ที่แตะกรอบถูกเอาออกด้วย\nดำเนินการต่อ?"),
                                    QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
                 return
             del page
@@ -5827,7 +5958,7 @@ class MainWindow(QMainWindow):
             if not text:
                 return self._sel_action("copyimg", index, p)
             QApplication.clipboard().setText(clip_text(text))
-            self.state_label.setText(f"[คัดลอกแล้ว] {len(text)} ตัวอักษร — วางที่อื่นได้ด้วย Ctrl+V")
+            self.state_label.setText(tr(f"[คัดลอกแล้ว] {len(text)} ตัวอักษร — วางที่อื่นได้ด้วย Ctrl+V"))
             return self.log(TAG_OK, f"คัดลอกข้อความ {len(text)} ตัวอักษร: '{short}'", show=False)
         if kind == "copyimg":
             page = self.doc[index]
@@ -5835,7 +5966,7 @@ class MainWindow(QMainWindow):
             pix = page.get_pixmap(dpi=200, clip=clip, annots=True)
             img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
             QApplication.clipboard().setImage(img)
-            self.state_label.setText(f"[คัดลอกแล้ว] รูปขนาด {pix.width}×{pix.height} พิกเซล — วางที่อื่นได้ด้วย Ctrl+V")
+            self.state_label.setText(tr(f"[คัดลอกแล้ว] รูปขนาด {pix.width}×{pix.height} พิกเซล — วางที่อื่นได้ด้วย Ctrl+V"))
             return self.log(TAG_OK, f"คัดลอกพื้นที่เป็นรูป หน้า {index + 1} ({pix.width}×{pix.height} พิกเซล)", show=False)
         if kind in ("comment", "note"):
             anchor = (rects[-1] if rects else area) if (rects or area) else None
@@ -5845,7 +5976,7 @@ class MainWindow(QMainWindow):
         if not rects:
             if kind == "highlight" and area is not None:   # ไม่มีข้อความ: ไฮไลต์เป็นกรอบ
                 return self._on_page_action("highlight", index, area)
-            return self.state_label.setText("ไม่มีข้อความที่เลือก — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน")
+            return self.state_label.setText(tr("ไม่มีข้อความที่เลือก — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน"))
         page = self.doc[index]
         self._snapshot()
         add = {"highlight": page.add_highlight_annot, "underline": page.add_underline_annot,
@@ -5897,7 +6028,7 @@ class MainWindow(QMainWindow):
             ("คอมเมนต์ (ขีดฆ่าแล้ว) — พิมพ์ข้อความ" if strike_xref else "คอมเมนต์ — พิมพ์ข้อความ")
         ed = NoteEditor(pw, pw.disp_rect(box), title)
         viewer.inline = ed
-        self.state_label.setText("พิมพ์คอมเมนต์ แล้วกด ตกลง / Ctrl+Enter / คลิกที่อื่น — Esc = ไม่ใส่ข้อความ")
+        self.state_label.setText(tr("พิมพ์คอมเมนต์ แล้วกด ตกลง / Ctrl+Enter / คลิกที่อื่น — Esc = ไม่ใส่ข้อความ"))
         short = text.replace("\n", " ")[:40]
         ed.done.connect(lambda t: self._comment_done(st, index, t, box, sb, strike_xref, short, note, turned))
         ed.cancelled.connect(lambda: self._comment_done(st, index, "", box, sb, strike_xref, short, note, turned))
@@ -6002,7 +6133,7 @@ class MainWindow(QMainWindow):
         on = QApplication.focusWidget()
         if index < len(st.viewer.pages) and (on is None or st.viewer.isAncestorOf(on)):       # คลิกไปช่องอื่นแล้ว (เช่นช่องค้นหา): ไม่แย่งเคอร์เซอร์
             st.viewer.pages[index].setFocus()
-        self.state_label.setText("ข้อความว่าง: กล่องเดิมยังอยู่และเลือกไว้ให้แล้ว — กด Delete ถ้าจะลบ")
+        self.state_label.setText(tr("ข้อความว่าง: กล่องเดิมยังอยู่และเลือกไว้ให้แล้ว — กด Delete ถ้าจะลบ"))
 
     def _comment_done(self, st, index, typed, *how):
         if st is None or st.doc is None:
@@ -6023,7 +6154,7 @@ class MainWindow(QMainWindow):
                 self._rollback(st)
             else:
                 st.history.pop()
-            return self.state_label.setText("ยกเลิกคอมเมนต์")
+            return self.state_label.setText(tr("ยกเลิกคอมเมนต์"))
         if note:
             a = page.add_text_annot(pymupdf.Point(min(sb.x1 + 2, page.rect.x1 - 20), max(sb.y0 - 4, 0)), typed, icon="Note")
             self._sign(a)
@@ -6188,7 +6319,7 @@ class MainWindow(QMainWindow):
         viewer.inline = ed
         if hasattr(ed, "style_key"):
             ed.style_key.connect(lambda e: self.tb_panel.style_row.key(e))
-        self.state_label.setText("[พิมพ์อยู่] พิมพ์ในกล่องได้เลย — คลิกที่อื่น / Esc / Ctrl+Enter = เสร็จ • ฟอนต์/สี/เส้นกรอบ ปรับที่แผงขวา")
+        self.state_label.setText(tr("[พิมพ์อยู่] พิมพ์ในกล่องได้เลย — คลิกที่อื่น / Esc / Ctrl+Enter = เสร็จ • ฟอนต์/สี/เส้นกรอบ ปรับที่แผงขวา"))
         ed.done.connect(lambda t: self._tb_done(tab, index, ed, t))
         ed.cancelled.connect(lambda: self._tb_done(tab, index, ed, None))
         self._tb_sync()
@@ -6227,7 +6358,7 @@ class MainWindow(QMainWindow):
             ed.style_key.connect(lambda e: self.tb_panel.style_row.key(e))
         ed.done.connect(lambda t: self._at_done(tab, index, ed, t))
         ed.cancelled.connect(lambda: self._at_done(tab, index, ed, None))
-        self.state_label.setText("[พิมพ์อยู่] พิมพ์ได้เลย — คลุมดำ / Space / Tab / ฟอนต์-ขนาด ที่แผงขวา • คลิกที่อื่น / Esc = เสร็จ")
+        self.state_label.setText(tr("[พิมพ์อยู่] พิมพ์ได้เลย — คลุมดำ / Space / Tab / ฟอนต์-ขนาด ที่แผงขวา • คลิกที่อื่น / Esc = เสร็จ"))
         self._tb_sync()
         return ed
 
@@ -6237,7 +6368,7 @@ class MainWindow(QMainWindow):
             return
         if text is None:
             tab.viewer.rerender([index])
-            return self.state_label.setText("ไม่ได้เพิ่มข้อความ (ว่าง)")
+            return self.state_label.setText(tr("ไม่ได้เพิ่มข้อความ (ว่าง)"))
         self._snapshot(tab)
         try:
             self._upright(index, tab)
@@ -6277,7 +6408,7 @@ class MainWindow(QMainWindow):
         if text is None or (ed.xref is not None and text == (next((a.info.get("content", "") for a in doc[index].annots() or []
                                                                     if a.xref == ed.xref), None)) and st == TB.get_style(doc, ed.xref)):
             tab.viewer.rerender([index])
-            self.state_label.setText("ไม่ได้สร้างกล่องข้อความ (กล่องว่าง)" if ed.xref is None and text is None else "ไม่มีการเปลี่ยนแปลง")
+            self.state_label.setText(tr("ไม่ได้สร้างกล่องข้อความ (กล่องว่าง)" if ed.xref is None and text is None else "ไม่มีการเปลี่ยนแปลง"))
             if ed.xref is not None and ed.emptied:
                 self._ann_emptied(tab, index, ed.xref)
             QTimer.singleShot(0, self._tb_sync)
@@ -6306,7 +6437,7 @@ class MainWindow(QMainWindow):
 
     def _start_inline(self, index: int, para):
         if self.doc[index].rotation:
-            QMessageBox.information(self, APP_NAME, "หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ"); return
+            QMessageBox.information(self, APP_NAME, tr("หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนแก้ข้อความ")); return
         viewer = self.viewer
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -6321,8 +6452,8 @@ class MainWindow(QMainWindow):
         self._set_inspector(ie.bar)
         ie.finished.connect(self._edit_bar_idle)
         ie.committed.connect(lambda text, opts: self._inline_commit(viewer, ed, para, text, opts))
-        ie.cancelled.connect(lambda: (viewer.rerender([index]), self.state_label.setText("ยกเลิกการแก้ข้อความ")))
-        self.state_label.setText(f"กำลังแก้ข้อความหน้า {index + 1} — Ctrl+Enter หรือคลิกที่อื่น = ตกลง, Esc = ยกเลิก")
+        ie.cancelled.connect(lambda: (viewer.rerender([index]), self.state_label.setText(tr("ยกเลิกการแก้ข้อความ"))))
+        self.state_label.setText(tr(f"กำลังแก้ข้อความหน้า {index + 1} — Ctrl+Enter หรือคลิกที่อื่น = ตกลง, Esc = ยกเลิก"))
 
     def _inline_commit(self, viewer, ed, para, text, opts):
         idx = para.page_no
@@ -6364,7 +6495,7 @@ class MainWindow(QMainWindow):
         if self._ask(dlg) == QDialog.Accepted and dlg.chosen:
             self.stamp_path = dlg.chosen
             self.set_mode("stamp")
-            self.state_label.setText(f"วาง '{dlg.chosen.stem}': คลิกบนหน้า หรือลากกรอบ • Esc เพื่อหยุด")
+            self.state_label.setText(tr(f"วาง '{dlg.chosen.stem}': คลิกบนหน้า หรือลากกรอบ • Esc เพื่อหยุด"))
 
     def _fill_field(self, index: int, pt):
         page = self.doc[index]
@@ -6374,7 +6505,7 @@ class MainWindow(QMainWindow):
         T = pymupdf
         name = w.field_label or w.field_name or "ช่อง"
         if w.field_flags & T.PDF_FIELD_IS_READ_ONLY:
-            self.state_label.setText(f"ช่อง '{name}' เป็นแบบอ่านอย่างเดียว"); return
+            self.state_label.setText(tr(f"ช่อง '{name}' เป็นแบบอ่านอย่างเดียว")); return
         ft = w.field_type
         if ft in (T.PDF_WIDGET_TYPE_CHECKBOX, T.PDF_WIDGET_TYPE_RADIOBUTTON):
             x = w.xref
@@ -6393,26 +6524,26 @@ class MainWindow(QMainWindow):
                 self._annot_action("annotedit", index, on, None, None)
             else:
                 self._start_inline(index, on)
-            return self.state_label.setText(f"[แก้ข้อความบนหน้า] ข้อความนี้พิมพ์ทับไว้ ไม่ได้อยู่ในช่อง '{name}' — แก้ได้เลย, คลิกที่อื่น = ตกลง (ลบข้อความนี้ออกแล้วจึงกรอกลงช่องได้)")
+            return self.state_label.setText(tr(f"[แก้ข้อความบนหน้า] ข้อความนี้พิมพ์ทับไว้ ไม่ได้อยู่ในช่อง '{name}' — แก้ได้เลย, คลิกที่อื่น = ตกลง (ลบข้อความนี้ออกแล้วจึงกรอกลงช่องได้)"))
         elif ft == T.PDF_WIDGET_TYPE_LISTBOX:
             opts = [o[1] if isinstance(o, (list, tuple)) else o for o in (w.choice_values or [])]
             m = chrome.once_menu(self); now = FF.info(page, w).value
             for o in opts:
-                a = m.addAction(o); a.setCheckable(True); a.setChecked(o == now)
+                a = QAction(o.replace("&", "&&"), m); a.setData(o); m.addAction(a); a.setCheckable(True); a.setChecked(o == now)
             pw = self.viewer.pages[index]
             if not opts:
-                self.state_label.setText(f"[ใช้ไม่ได้] ช่อง '{name}' ไม่มีตัวเลือกให้เลือก"); return
+                self.state_label.setText(tr(f"[ใช้ไม่ได้] ช่อง '{name}' ไม่มีตัวเลือกให้เลือก")); return
             a = m.exec(pw.mapToGlobal(pw.disp_rect(pymupdf.Rect(w.rect)).bottomLeft().toPoint()))
             if a is None:
                 return
             x = w.xref
             del w, page
             self._snapshot()
-            return self._changed(f"เลือก '{name}' = {a.text()}", rebuild=False, pages=FF.choose(self.doc, index, x, a.text()))
+            return self._changed(f"เลือก '{name}' = {a.data()}", rebuild=False, pages=FF.choose(self.doc, index, x, a.data()))
         elif ft == T.PDF_WIDGET_TYPE_SIGNATURE:
-            self.state_label.setText("ช่องลายเซ็นดิจิทัล — ใช้ 'ลายเซ็น/ตรายาง' วางรูปลายเซ็นแทน"); return
+            self.state_label.setText(tr("ช่องลายเซ็นดิจิทัล — ใช้ 'ลายเซ็น/ตรายาง' วางรูปลายเซ็นแทน")); return
         else:
-            self.state_label.setText(f"[ใช้ไม่ได้] '{name}' เป็นปุ่มสั่งงานในฟอร์ม โปรแกรมนี้ไม่รันคำสั่งในไฟล์")
+            self.state_label.setText(tr(f"[ใช้ไม่ได้] '{name}' เป็นปุ่มสั่งงานในฟอร์ม โปรแกรมนี้ไม่รันคำสั่งในไฟล์"))
 
     # ---------------------------------------------------------------- กรอกช่องฟอร์มบนหน้า + แผงฟอนต์/ขนาด/สีทางขวา
     def _ff(self):
@@ -6441,7 +6572,7 @@ class MainWindow(QMainWindow):
         ed.adapted.connect(self._tb_sync)
         c = ed.geometry().center()
         viewer.ensureVisible(ed.pw.x() + c.x(), ed.pw.y() + c.y(), 60, 80)
-        self.state_label.setText("[กรอกช่อง] พิมพ์ได้เลย — ฟอนต์/ขนาด/สี ปรับที่แผงขวา • Tab = ช่องถัดไป • Esc = ยกเลิก")
+        self.state_label.setText(tr("[กรอกช่อง] พิมพ์ได้เลย — ฟอนต์/ขนาด/สี ปรับที่แผงขวา • Tab = ช่องถัดไป • Esc = ยกเลิก"))
         self._tb_sync()
         if f.kind == FF.COMBO and not f.value and f.choices:
             QTimer.singleShot(0, lambda: None if ed.closed else ed.showPopup())
@@ -6455,7 +6586,7 @@ class MainWindow(QMainWindow):
         if text is None or (text, ed.st, ed.auto) == ed.before:
             tab.viewer.rerender([index])
             if text is None:
-                self.state_label.setText(f"[ยกเลิก] ช่อง '{name}' คงค่าเดิม")
+                self.state_label.setText(tr(f"[ยกเลิก] ช่อง '{name}' คงค่าเดิม"))
         else:
             over = ed.overflow()
             self._snapshot(tab)
@@ -6469,7 +6600,7 @@ class MainWindow(QMainWindow):
                           f"สี{TB.color_name(ed.st.color)})", rebuild=False, pages=pages, st=tab)
             if over:
                 self.log(TAG_WARN, f"ช่อง '{name}': ข้อความยาวเกินช่อง ส่วนที่ล้นจะมองไม่เห็น")
-                self.state_label.setText(f"[ล้นช่อง] '{name}' ยาวเกินช่อง — คลิกช่องแล้วติ๊ก 'ขนาดอัตโนมัติ' หรือลดขนาด")
+                self.state_label.setText(tr(f"[ล้นช่อง] '{name}' ยาวเกินช่อง — คลิกช่องแล้วติ๊ก 'ขนาดอัตโนมัติ' หรือลดขนาด"))
         if ed.step and tab is self.cur:
             nx = FF.neighbours(tab.doc, index, ed.xref, ed.step)
             if nx:
@@ -6505,15 +6636,15 @@ class MainWindow(QMainWindow):
         self._ff_open(index, xref)
         if over:
             self.log(TAG_WARN, f"ใช้รูปแบบเดียวกันแล้ว มี {over} ช่องที่ข้อความล้น ส่วนที่ล้นจะมองไม่เห็น")
-        self.state_label.setText(f"[ล้นช่อง] ตั้งแล้ว {n} ช่อง แต่ {over} ช่องข้อความล้น — ติ๊ก 'ขนาดอัตโนมัติ' แล้วกดอีกครั้ง หรือ Ctrl+Z" if over
-                                 else f"[ตั้งแล้ว] ใช้รูปแบบนี้กับ {n} ช่อง — Ctrl+Z ย้อนได้")
+        self.state_label.setText(tr(f"[ล้นช่อง] ตั้งแล้ว {n} ช่อง แต่ {over} ช่องข้อความล้น — ติ๊ก 'ขนาดอัตโนมัติ' แล้วกดอีกครั้ง หรือ Ctrl+Z" if over
+                                 else f"[ตั้งแล้ว] ใช้รูปแบบนี้กับ {n} ช่อง — Ctrl+Z ย้อนได้"))
 
     def clear_form(self):
         self.viewer.finish_inline()
         n = sum(len(list(p.widgets() or [])) for p in self.doc)
         if not n:
-            QMessageBox.information(self, APP_NAME, "ไฟล์นี้ไม่มีฟอร์ม"); return
-        if QMessageBox.question(self, APP_NAME, f"ล้างค่าในฟอร์มทั้งหมด ({n} ช่อง)?") != QMessageBox.Yes:
+            QMessageBox.information(self, APP_NAME, tr("ไฟล์นี้ไม่มีฟอร์ม")); return
+        if QMessageBox.question(self, APP_NAME, tr(f"ล้างค่าในฟอร์มทั้งหมด ({n} ช่อง)?")) != QMessageBox.Yes:
             return
         self._snapshot()
         pages = []
@@ -6537,10 +6668,10 @@ class MainWindow(QMainWindow):
             if self.security["permissions"] != -1:
                 parts.append("จำกัดสิทธิ์")
             self.log(TAG_OK, f"ตั้งการป้องกันแล้ว ({', '.join(parts)}) — มีผลเมื่อกดบันทึก")
-            self.state_label.setText("[ป้องกัน] จะเข้ารหัสตอนบันทึก — ยังไม่ได้บันทึก")
+            self.state_label.setText(tr("[ป้องกัน] จะเข้ารหัสตอนบันทึก — ยังไม่ได้บันทึก"))
         else:
             self.log(TAG_OK, "ลบการป้องกันแล้ว — มีผลเมื่อกดบันทึก")
-            self.state_label.setText("[ไม่ป้องกัน] จะบันทึกแบบไม่มีรหัสผ่าน")
+            self.state_label.setText(tr("[ไม่ป้องกัน] จะบันทึกแบบไม่มีรหัสผ่าน"))
         self._update_ui()
 
     def add_watermark(self):
@@ -6550,7 +6681,7 @@ class MainWindow(QMainWindow):
         try:
             wm, pages = dlg.value()
         except ValueError as e:
-            QMessageBox.warning(self, APP_NAME, str(e)); return
+            QMessageBox.warning(self, APP_NAME, tr(str(e))); return
         if not wm.text.strip():
             return
         if not self._attempt("ใส่ลายน้ำ", lambda: pagetools.add_watermark(self.doc, pages, wm), self.doc.page_count)[0]:
@@ -6564,7 +6695,7 @@ class MainWindow(QMainWindow):
         try:
             hf, pages = dlg.value()
         except ValueError as e:
-            QMessageBox.warning(self, APP_NAME, str(e)); return
+            QMessageBox.warning(self, APP_NAME, tr(str(e))); return
         if not hf.slots:
             return
         ok, n = self._attempt("ใส่หัว-ท้ายกระดาษ", lambda: pagetools.add_header_footer(self.doc, pages, hf), self.doc.page_count)
@@ -6576,7 +6707,7 @@ class MainWindow(QMainWindow):
 
     def images_to_pdf(self, files=None):
         if not files:
-            files, _ = QFileDialog.getOpenFileNames(self, "เลือกรูปภาพ", "", IMAGE_FILTER)
+            files = dialogs.pick_files(self, "เลือกรูปภาพ", IMAGE_FILTER)
             if not files:
                 return
         dlg = ImagesDialog(self, list(files))
@@ -6594,7 +6725,7 @@ class MainWindow(QMainWindow):
         for l in log:
             self.log(TAG_INFO if "ข้าม" not in l else TAG_ERR, l)
         if not doc.page_count:
-            QMessageBox.warning(self, APP_NAME, "ไม่มีรูปที่เปิดได้"); return
+            QMessageBox.warning(self, APP_NAME, tr("ไม่มีรูปที่เปิดได้")); return
         self._new_tab("ไม่มีชื่อ")
         self.doc, self.path, self.history, self.security = doc, None, [], None
         self.cur.base_msg = f"สร้าง PDF จากรูป {doc.page_count} หน้า"
@@ -6602,10 +6733,10 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self.viewer.set_doc(self.doc); self.thumbs.load(self.doc)
         self.log(TAG_OK, f"สร้าง PDF จากรูป {doc.page_count} หน้า — กด 'บันทึก' เพื่อตั้งชื่อไฟล์")
-        self.state_label.setText("[ใหม่] PDF จากรูปภาพ — ยังไม่ได้บันทึก")
+        self.state_label.setText(tr("[ใหม่] PDF จากรูปภาพ — ยังไม่ได้บันทึก"))
         self._update_ui()
         if bad:
-            QMessageBox.warning(self, APP_NAME, tr(f"[ไม่ได้ใส่ {len(bad)} รูป] เปิดไม่ได้หรือเปิดได้ไม่ครบ:") + "\n\n" + "\n".join(bad))
+            QMessageBox.warning(self, APP_NAME, tr(tr(f"[ไม่ได้ใส่ {len(bad)} รูป] เปิดไม่ได้หรือเปิดได้ไม่ครบ:") + "\n\n" + "\n".join(bad)))
         if do_ocr:
             self.run_ocr()
 
@@ -6624,12 +6755,12 @@ class MainWindow(QMainWindow):
         """Enter = ค้นหา / จุดถัดไป. ไฟล์ที่ดูอยู่ได้ผลทันที ไฟล์อื่นที่เปิดอยู่ค้นต่อในแผง 'ค้นหา'."""
         q = self.search.text().strip()
         if not self.doc:
-            return self.state_label.setText("[ยังไม่ได้เปิดไฟล์] เปิดไฟล์ก่อน แล้วค่อยค้นหา")
+            return self.state_label.setText(tr("[ยังไม่ได้เปิดไฟล์] เปิดไฟล์ก่อน แล้วค่อยค้นหา"))
         v, F1 = self.viewer, self.finder
         if not q:
             v.hits, v.hit_now = [], None; self.search_info.setText(""); v.rerender([])
             self._focus_search()
-            return self.state_label.setText("[ยังไม่มีคำค้น] พิมพ์คำในช่องค้นหาแล้วกด Enter")
+            return self.state_label.setText(tr("[ยังไม่มีคำค้น] พิมพ์คำในช่องค้นหาแล้วกด Enter"))
         again = F1.query == q and v.hit_now is not None and v.hits is getattr(v, "find_hits", None)
         if not self.dock_find.isVisible() and not self._find_closed and self.props_on and not self.props_collapsed:
             self._open_find()           # แผงขวากางอยู่แล้ว: หน้ากระดาษไม่ขยับ
@@ -6642,12 +6773,12 @@ class MainWindow(QMainWindow):
         full = [h for h in f.hits if h.kind != "part"]
         if not f.hits:
             self.log(TAG_INFO, f"ไม่พบ '{q}'" + (f" — หน้า {self._fmt(f.unread)} เป็นภาพ ให้ทำ OCR ก่อน" if f.unread else ""))
-            self.state_label.setText(f"{f.status()} '{q}'")
+            self.state_label.setText(tr(f"{f.status()} '{q}'"))
         else:
             pages = sorted({h.page for h in f.hits})
             if not again:
                 self.log(TAG_OK, f"พบ '{q}' {len(f.hits)} แห่ง หน้า {self._fmt(pages)} (กรอบสีน้ำเงิน)")
-            self.state_label.setText(f"{f.status()} '{q}' หน้า {self._fmt(pages)} — Enter = จุดถัดไป" + ("" if full else " • เจอแค่ในเลข/คำที่ยาวกว่า"))
+            self.state_label.setText(tr(f"{f.status()} '{q}' หน้า {self._fmt(pages)} — Enter = จุดถัดไป" + ("" if full else " • เจอแค่ในเลข/คำที่ยาวกว่า")))
         if not self.dock_find.isVisible() and len([st for w in _live_windows() for st in w._states() if st.doc]) > 1:
             self.state_label.setText(self.state_label.text() + " • " + tr("ค้นทุกไฟล์ที่เปิด: Ctrl+Shift+F"))
 
@@ -6657,7 +6788,7 @@ class MainWindow(QMainWindow):
         v.hits = v.find_hits = [(h.page, r) for h in f.hits for r in h.rects]
         v.hit_now, v.hit_tag = None, ""
         if f.st is self.cur:
-            self.search_info.setText(f"พบ {len(f.hits)} แห่ง" if f.hits else "ต้อง OCR ก่อน" if f.unread else "ไม่พบ")
+            self.search_info.setText(tr(f"พบ {len(f.hits)} แห่ง" if f.hits else "ต้อง OCR ก่อน" if f.unread else "ไม่พบ"))
         if now is not None:
             v.hit_now, v.hit_tag = (now.page, now.rects[0]), f"{f.hits.index(now) + 1}/{len(f.hits)}"
             v.show_rect(now.page, now.rects[0])
@@ -6697,7 +6828,7 @@ class MainWindow(QMainWindow):
 
     def _build_find_panel(self):
         self.finder = FindPanel(self, _live_windows); self._find_closed = False
-        d = QDockWidget("ค้นหา", self); d.setWidget(self.finder)
+        d = QDockWidget(tr("ค้นหา"), self); d.setWidget(self.finder)
         d.setFeatures(QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.RightDockWidgetArea, d); self.tabifyDockWidget(self.dock_comments, d)
         self.dock_find = d
@@ -6706,7 +6837,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ update
     def _build_edit_bar(self):
         """แผงด้านขวา "ข้อความ": แสดงตลอดโหมดแก้ข้อความ (หน้ากระดาษไม่กระตุก), ปุ่มกดได้เมื่อคลิกย่อหน้า."""
-        d = QDockWidget("ข้อความ", self)
+        d = QDockWidget(tr("ข้อความ"), self)
         d.setFeatures(QDockWidget.NoDockWidgetFeatures)
         d.setTitleBarWidget(QWidget())
         d.setFixedWidth(300)   # กว้างคงที่: เปลี่ยนเนื้อหาแผงแล้วหน้ากระดาษ/ซูมไม่ขยับ
@@ -6719,8 +6850,8 @@ class MainWindow(QMainWindow):
         body = QWidget(); bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
         head = QHBoxLayout(); head.setContentsMargins(10, 6, 10, 0); head.addStretch(1)
         self.props_fold = QToolButton(); self.props_fold.setObjectName("foldBtn")
-        self.props_fold.setText("พับเข้าขอบ ▸")
-        self.props_fold.setToolTip("พับแผงนี้เก็บเข้าขอบขวา (ค้างไว้ จำไว้ครั้งหน้า) — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก")
+        self.props_fold.setText(tr("พับเข้าขอบ ▸"))
+        self.props_fold.setToolTip(tr("พับแผงนี้เก็บเข้าขอบขวา (ค้างไว้ จำไว้ครั้งหน้า) — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก"))
         self.props_fold.clicked.connect(lambda: self._set_props_collapsed(True))
         head.addWidget(self.props_fold)
         bl.addLayout(head)
@@ -6770,8 +6901,8 @@ class MainWindow(QMainWindow):
         self.props_collapsed = bool(on)
         self._save_pref("props_collapsed", self.props_collapsed)
         self._apply_props_fold()
-        self.state_label.setText("[พับแผง] แผงคุณสมบัติพับเข้าขอบขวา — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก" if on
-                                 else "[กางแผง] แผงคุณสมบัติกางค้างไว้")
+        self.state_label.setText(tr("[พับแผง] แผงคุณสมบัติพับเข้าขอบขวา — กดแถบ 'คุณสมบัติ' ที่ขอบเพื่อกางออก" if on
+                                 else "[กางแผง] แผงคุณสมบัติกางค้างไว้"))
 
     def _save_pref(self, key, value):
         try:
@@ -6793,15 +6924,15 @@ class MainWindow(QMainWindow):
             f = QFrame(); f.setObjectName("inspector"); f.setAttribute(Qt.WA_StyledBackground, True)
             f._keep = True
             v = QVBoxLayout(f); v.setContentsMargins(16, 14, 16, 16); v.setSpacing(10)
-            t = QLabel("คุณสมบัติ"); ft = t.font(); ft.setPointSizeF(ft.pointSizeF() * 1.5); t.setFont(ft)
+            t = QLabel(tr("คุณสมบัติ")); ft = t.font(); ft.setPointSizeF(ft.pointSizeF() * 1.5); t.setFont(ft)
             f.sub = QLabel(""); f.sub.setObjectName("sub"); f.sub.setWordWrap(True)
             f.status = QLabel(""); f.status.setWordWrap(True); f.status.setStyleSheet("font-weight:bold;")
-            hint = QLabel("• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n"
+            hint = QLabel(tr("• คอมเมนต์ → คลิกบนหน้าเพื่อวางกล่องข้อความ แล้วปรับฟอนต์/ขนาด/เส้นกรอบ/พื้นหลังที่นี่\n"
                           "• แก้ข้อความ → คลิกย่อหน้าแล้วปรับฟอนต์/ขนาดที่นี่\n"
                           "• ช่องฟอร์ม → คลิกช่องแล้วพิมพ์ในช่องได้เลย ปรับฟอนต์/ขนาด/สีที่นี่\n"
                           "• คลิกกล่องข้อความที่มีอยู่ → ปรับรูปแบบกล่องนั้นได้ทันที\n"
                           "• รูป: Ctrl+V วางรูปที่คัดลอกไว้ / Ctrl+Shift+I แทรกรูปจากไฟล์ → ปรับตำแหน่ง/ขนาด/ความละเอียดที่นี่\n"
-                          "• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)")
+                          "• พับแผงนี้เข้าขอบ: ปุ่ม 'พับเข้าขอบ ▸' ด้านบน หรือ Shift+F4 (กางคืน: กดแถบที่ขอบขวา)"))
             hint.setObjectName("sub"); hint.setWordWrap(True)
             for w in (t, f.sub, f.status, hint):
                 v.addWidget(w)
@@ -6810,11 +6941,11 @@ class MainWindow(QMainWindow):
         f = self.props_panel
         it = self.viewer.selected_ann(self.viewer.sel_ann[0]) if self.cur and self.viewer.sel_ann else None
         if it is not None:
-            f.sub.setText(f"เลือกอยู่: {ANN_TYPES.get(it.kind, it.kind)} หน้า {self.viewer.sel_ann[0] + 1}")
-            f.status.setText("[เลือกอยู่] Delete = ลบ • คลิกขวา = เมนู")
+            f.sub.setText(tr(f"เลือกอยู่: {ANN_TYPES.get(it.kind, it.kind)} หน้า {self.viewer.sel_ann[0] + 1}"))
+            f.status.setText(tr("[เลือกอยู่] Delete = ลบ • คลิกขวา = เมนู"))
         else:
-            f.sub.setText("ยังไม่ได้เลือกอะไร")
-            f.status.setText("[ว่าง] ไม่มีค่าให้ปรับตอนนี้")
+            f.sub.setText(tr("ยังไม่ได้เลือกอะไร"))
+            f.status.setText(tr("[ว่าง] ไม่มีค่าให้ปรับตอนนี้"))
         self._set_inspector(f)
 
     def _edit_bar_idle(self):
@@ -6828,12 +6959,12 @@ class MainWindow(QMainWindow):
         if self._img_sync():
             return
         f = QFrame()
-        fb = QComboBox(); fb.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)")
-        sz = chrome.NumBox(); sz.setSpecialValueText("ขนาด — pt")
-        ws = [fb, QLabel("ฟอนต์: —"), sz, QCheckBox("ดันเนื้อหาด้านล่างลง"), QCheckBox("ย่อให้พอดีที่เดิม")]
-        status = QLabel("[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ")
-        hint = QLabel("คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • Esc = ออกจากโหมดแก้ไข")
-        bs = [QPushButton("ลบย่อหน้า"), QPushButton("ยกเลิก"), QPushButton("ตกลง")]
+        fb = QComboBox(); fb.addItem(tr("ฟอนต์: อัตโนมัติ (แนะนำ)"))
+        sz = chrome.NumBox(); sz.setSpecialValueText(tr("ขนาด — pt"))
+        ws = [fb, QLabel(tr("ฟอนต์: —")), sz, QCheckBox(tr("ดันเนื้อหาด้านล่างลง")), QCheckBox(tr("ย่อให้พอดีที่เดิม"))]
+        status = QLabel(tr("[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ"))
+        hint = QLabel(tr("คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • Esc = ออกจากโหมดแก้ไข"))
+        bs = [QPushButton(tr("ลบย่อหน้า")), QPushButton(tr("ยกเลิก")), QPushButton(tr("ตกลง"))]
         for w in ws + bs:
             w.setEnabled(False)
         status.setStyleSheet("font-weight:bold;")
@@ -6843,15 +6974,15 @@ class MainWindow(QMainWindow):
         self._set_inspector(f)
 
     def _build_update_bar(self):
-        bar = QToolBar("อัปเดต"); bar.setMovable(False)
+        bar = QToolBar(tr("อัปเดต")); bar.setMovable(False)
         bar.toggleViewAction().setVisible(False)       # ไม่ให้เมนูคลิกขวาของแถบเปิดแถบเปล่าขึ้นมา
         self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
         bar.setStyleSheet(f"QToolBar{{background:{chrome.P['soft']}; border-bottom:1px solid {chrome.P['line']};}}")
         self.upd_label = QLabel(""); self.upd_label.setStyleSheet("padding:4px 8px;")
         bar.addWidget(self.upd_label)
-        b1 = QPushButton("อัปเดตเลย"); b1.clicked.connect(self.start_update)
-        b2 = QPushButton("ดูว่ามีอะไรใหม่"); b2.clicked.connect(self._show_notes)
-        b3 = QPushButton("ไว้ทีหลัง"); b3.clicked.connect(lambda: bar.hide())
+        b1 = QPushButton(tr("อัปเดตเลย")); b1.clicked.connect(self.start_update)
+        b2 = QPushButton(tr("ดูว่ามีอะไรใหม่")); b2.clicked.connect(self._show_notes)
+        b3 = QPushButton(tr("ไว้ทีหลัง")); b3.clicked.connect(lambda: bar.hide())
         for b in (b1, b2, b3):
             bar.addWidget(b)
         bar.hide()
@@ -6861,12 +6992,12 @@ class MainWindow(QMainWindow):
         if "--updated" in sys.argv and not manual:
             sys.argv.remove("--updated")
             self.log(TAG_OK, f"อัปเดตเป็น v{VERSION} เรียบร้อย")
-            self.state_label.setText(f"[สำเร็จ] อัปเดตเป็น v{VERSION} แล้ว")
+            self.state_label.setText(tr(f"[สำเร็จ] อัปเดตเป็น v{VERSION} แล้ว"))
         if manual and getattr(self, "_install_on_exit", False) and self.upd_rel:
-            QMessageBox.information(self, APP_NAME, f"โหลด v{self.upd_rel.version} ไว้แล้ว — จะติดตั้งตอนปิดโปรแกรม\n(ตอนนี้ v{VERSION})")
+            QMessageBox.information(self, APP_NAME, tr(f"โหลด v{self.upd_rel.version} ไว้แล้ว — จะติดตั้งตอนปิดโปรแกรม\n(ตอนนี้ v{VERSION})"))
             return
         if manual:
-            self.state_label.setText(f"[กำลังตรวจ] ตรวจสอบเวอร์ชันล่าสุด… (ตอนนี้ v{VERSION})")
+            self.state_label.setText(tr(f"[กำลังตรวจ] ตรวจสอบเวอร์ชันล่าสุด… (ตอนนี้ v{VERSION})"))
         self._upd_manual = manual
         t = UpdateCheck()
         t.found.connect(lambda rel, m=manual: self._here() and self._on_update_found(rel, m))
@@ -6880,7 +7011,7 @@ class MainWindow(QMainWindow):
     def _on_update_error(self, e, manual=False):
         self.log(TAG_WARN if manual else TAG_INFO, f"ตรวจสอบอัปเดตไม่ได้: {e}")
         if manual:
-            QMessageBox.warning(self, APP_NAME, f"ตรวจสอบอัปเดตไม่ได้ (เช็กอินเทอร์เน็ต)\n{e}")
+            QMessageBox.warning(self, APP_NAME, tr(f"ตรวจสอบอัปเดตไม่ได้ (เช็กอินเทอร์เน็ต)\n{e}"))
 
     def _on_update_found(self, rel, manual=False):
         """เทียบเลขรุ่นก่อนเสมอ: ล่าสุดแล้ว = ซ่อนแถบอัปเดต (ถ้าค้างอยู่) + แจ้งว่าล่าสุด, ใหม่กว่า = แจ้ง/ถาม."""
@@ -6888,23 +7019,23 @@ class MainWindow(QMainWindow):
         if rel is None or parse_version(rel.version) <= parse_version(VERSION):
             self.upd_bar.hide(); self.upd_rel = None
             if manual:
-                self.state_label.setText(f"[ล่าสุดแล้ว] ใช้ v{VERSION} ซึ่งเป็นเวอร์ชันล่าสุด")
-                QMessageBox.information(self, APP_NAME, f"ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{VERSION})")
+                self.state_label.setText(tr(f"[ล่าสุดแล้ว] ใช้ v{VERSION} ซึ่งเป็นเวอร์ชันล่าสุด"))
+                QMessageBox.information(self, APP_NAME, tr(f"ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{VERSION})"))
             return
         self.upd_rel = rel
         self.log(TAG_INFO, f"มีเวอร์ชันใหม่ v{rel.version} (ตอนนี้ v{VERSION})")
         if manual:   # กดตรวจเอง: ถามเลย ไม่ต้องขึ้นแถบค้าง
             self.upd_bar.hide()
-            self.state_label.setText(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version} (ตอนนี้ v{VERSION})")
+            self.state_label.setText(tr(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version} (ตอนนี้ v{VERSION})"))
             self.start_update()
             return
-        self.upd_label.setText(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version}  (ตอนนี้ v{VERSION})")
+        self.upd_label.setText(tr(f"[อัปเดต] มีเวอร์ชันใหม่ v{rel.version}  (ตอนนี้ v{VERSION})"))
         self.upd_bar.show()
 
     def _show_notes(self):
         if self.upd_rel:
-            QMessageBox.information(self, f"มีอะไรใหม่ใน v{self.upd_rel.version}",
-                                    self.upd_rel.notes or "(ไม่มีรายละเอียด)")
+            QMessageBox.information(self, tr(f"มีอะไรใหม่ใน v{self.upd_rel.version}"),
+                                    tr(self.upd_rel.notes or "(ไม่มีรายละเอียด)"))
 
     def start_update(self):
         from core.updater import can_self_update
@@ -6912,14 +7043,14 @@ class MainWindow(QMainWindow):
         if not rel:
             return
         if not can_self_update():
-            QMessageBox.information(self, APP_NAME, "อัปเดตอัตโนมัติใช้ได้เฉพาะ PDFThai.exe บน Windows\n"
-                                    f"ดาวน์โหลดเองได้ที่:\n{rel.page}")
+            QMessageBox.information(self, APP_NAME, tr("อัปเดตอัตโนมัติใช้ได้เฉพาะ PDFThai.exe บน Windows\n"
+                                    f"ดาวน์โหลดเองได้ที่:\n{rel.page}"))
             return
-        if QMessageBox.question(self, "อัปเดต", f"มีเวอร์ชันใหม่: v{rel.version} (ตอนนี้ v{VERSION})\nอัปเดตเลยไหม?\n\n"
-                                "โปรแกรมจะโหลดเฉพาะไฟล์ที่เปลี่ยน แล้วถามก่อนปิดเพื่อติดตั้ง") != QMessageBox.Yes:
+        if QMessageBox.question(self, tr("อัปเดต"), tr(f"มีเวอร์ชันใหม่: v{rel.version} (ตอนนี้ v{VERSION})\nอัปเดตเลยไหม?\n\n"
+                                "โปรแกรมจะโหลดเฉพาะไฟล์ที่เปลี่ยน แล้วถามก่อนปิดเพื่อติดตั้ง")) != QMessageBox.Yes:
             return
-        self.upd_prog = QProgressDialog("กำลังเตรียม…", "ยกเลิก", 0, 0, self)
-        self.upd_prog.setWindowTitle(f"อัปเดตเป็น v{rel.version}")
+        self.upd_prog = QProgressDialog(tr("กำลังเตรียม…"), tr("ยกเลิก"), 0, 0, self)
+        self.upd_prog.setWindowTitle(tr(f"อัปเดตเป็น v{rel.version}"))
         self.upd_prog.setWindowModality(Qt.WindowModal); self.upd_prog.setMinimumDuration(0)
         self.upd_prog.setMinimumWidth(460)
         self._dl = UpdateDownload(rel)
@@ -6933,7 +7064,7 @@ class MainWindow(QMainWindow):
                 msg += f"\n{d / 2**20:.1f} / {t / 2**20:.1f} MB"
             else:
                 self.upd_prog.setMaximum(0)
-            self.upd_prog.setLabelText(msg)
+            self.upd_prog.setLabelText(tr(msg))
         self._dl.progressed.connect(prog)
         self._dl.done.connect(self._update_downloaded)
         self._dl.failed.connect(self._update_failed)
@@ -6943,16 +7074,19 @@ class MainWindow(QMainWindow):
         self.upd_prog.close(); self.upd_prog.deleteLater()
         self.log(TAG_ERR, f"อัปเดตไม่สำเร็จ: {e}")
         if "ยกเลิก" not in e:
-            QMessageBox.warning(self, APP_NAME, f"อัปเดตไม่สำเร็จ:\n{e}\n\nดาวน์โหลดเองได้ที่:\n{self.upd_rel.page}")
+            QMessageBox.warning(self, APP_NAME, tr(f"อัปเดตไม่สำเร็จ:\n{e}\n\nดาวน์โหลดเองได้ที่:\n{self.upd_rel.page}"))
 
     def _update_downloaded(self, n, nbytes):
-        from core.updater import apply_and_restart
         self.upd_prog.close(); self.upd_prog.deleteLater()
         self.log(TAG_OK, f"โหลดอัปเดตแล้ว: {n} ไฟล์ ({nbytes / 2**20:.1f} MB)")
-        if QMessageBox.question(self, "ติดตั้งอัปเดต",
-                                f"โหลด v{self.upd_rel.version} เสร็จแล้ว ({n} ไฟล์, {nbytes / 2**20:.1f} MB)\n"
+        _when_free(lambda: self._here() and self._ask_install(n, nbytes))      # อีกหน้าต่างอาจถามอะไรค้างอยู่
+
+    def _ask_install(self, n, nbytes):
+        from core.updater import apply_and_restart
+        if QMessageBox.question(self, tr("ติดตั้งอัปเดต"),
+                                tr(f"โหลด v{self.upd_rel.version} เสร็จแล้ว ({n} ไฟล์, {nbytes / 2**20:.1f} MB)\n"
                                 "ปิดโปรแกรมเพื่อติดตั้งและเปิดใหม่เลยไหม?\n\n"
-                                "(ถ้าเลือก No จะติดตั้งให้ตอนปิดโปรแกรมครั้งถัดไป)") == QMessageBox.Yes:
+                                "(ถ้าเลือก No จะติดตั้งให้ตอนปิดโปรแกรมครั้งถัดไป)")) == QMessageBox.Yes:
             if not self._confirm_all():
                 return
             for st in self._states():
@@ -6974,11 +7108,11 @@ class MainWindow(QMainWindow):
         if self._ask(dlg) != QDialog.Accepted:
             return
         opts, printer = dlg.opts, dlg.printer
-        prog = QProgressDialog("กำลังส่งงานพิมพ์…", "ยกเลิก", 0, len(opts.pages), self)
-        prog.setWindowTitle("พิมพ์"); prog.setWindowModality(Qt.WindowModal); prog.setMinimumDuration(300)
+        prog = QProgressDialog(tr("กำลังส่งงานพิมพ์…"), tr("ยกเลิก"), 0, len(opts.pages), self)
+        prog.setWindowTitle(tr("พิมพ์")); prog.setWindowModality(Qt.WindowModal); prog.setMinimumDuration(300)
 
         def cb(n, total):
-            prog.setValue(n); prog.setLabelText(f"กำลังส่งหน้า {min(n + 1, total)} / {total} ไปที่ {printer.printerName()}")
+            prog.setValue(n); prog.setLabelText(tr(f"กำลังส่งหน้า {min(n + 1, total)} / {total} ไปที่ {printer.printerName()}"))
             QApplication.processEvents()
             return not prog.wasCanceled()
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -6986,14 +7120,14 @@ class MainWindow(QMainWindow):
             done = paint_pages(self.doc, printer, opts, cb)
         except Exception as e:
             self.log(TAG_ERR, f"พิมพ์ไม่สำเร็จ: {e}")
-            QMessageBox.critical(self, APP_NAME, f"พิมพ์ไม่สำเร็จ:\n{e}"); return
+            QMessageBox.critical(self, APP_NAME, tr(f"พิมพ์ไม่สำเร็จ:\n{e}")); return
         finally:
             QApplication.restoreOverrideCursor(); prog.close(); prog.deleteLater()
         if done < len(opts.pages):
             self.log(TAG_WARN, f"ยกเลิกการพิมพ์ (ส่งไปแล้ว {done} หน้า)")
         else:
             self.log(TAG_OK, f"ส่งงานพิมพ์ {done} หน้า × {printer.copyCount()} ชุด ไปที่ {printer.printerName()}")
-            self.state_label.setText(f"[สำเร็จ] ส่งงานพิมพ์แล้ว {done} หน้า")
+            self.state_label.setText(tr(f"[สำเร็จ] ส่งงานพิมพ์แล้ว {done} หน้า"))
 
     # ------------------------------------------------------------ tools
     def run_ocr(self):
@@ -7009,7 +7143,7 @@ class MainWindow(QMainWindow):
 
     def _start_ocr(self, sts, many):
         if not self.tessdata:
-            QMessageBox.warning(self, APP_NAME, "ไม่พบโมเดลภาษาไทย\nวางไฟล์ tha.traineddata ในโฟลเดอร์ tessdata ข้างโปรแกรม")
+            QMessageBox.warning(self, APP_NAME, tr("ไม่พบโมเดลภาษาไทย\nวางไฟล์ tha.traineddata ในโฟลเดอร์ tessdata ข้างโปรแกรม"))
             return
         if self.busy_active() and self.busy.modal:
             return
@@ -7078,14 +7212,14 @@ class MainWindow(QMainWindow):
             state, n = report[0][2:]
             if state == "cancel":
                 self.log(TAG_WARN, "OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
-                self.state_label.setText("[ยกเลิก] OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
+                self.state_label.setText(tr("[ยกเลิก] OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร"))
             elif state == "none":
                 self.log(TAG_INFO, "ไม่มีหน้าที่ต้องอ่าน — ทุกหน้ามีข้อความอยู่แล้ว ไฟล์ไม่ถูกแก้")
-                self.state_label.setText("[ไม่ต้องอ่าน] ทุกหน้ามีข้อความอยู่แล้ว — ค้นหา/คัดลอกได้เลย")
+                self.state_label.setText(tr("[ไม่ต้องอ่าน] ทุกหน้ามีข้อความอยู่แล้ว — ค้นหา/คัดลอกได้เลย"))
             elif state == "part":
                 self.log(TAG_WARN, f"[ควรตรวจ] อ่านได้ {n} หน้า บางหน้าล้มเหลว")
             elif state == "fail":
-                QMessageBox.critical(self, APP_NAME, "OCR ล้มเหลว — ดูรายละเอียดใน 'บันทึกการทำงาน'")
+                QMessageBox.critical(self, APP_NAME, tr("OCR ล้มเหลว — ดูรายละเอียดใน 'บันทึกการทำงาน'"))
         self._update_ui()
         if many:
             self._ocr_report(report)
@@ -7188,26 +7322,26 @@ class MainWindow(QMainWindow):
         ok, bad, held = self._save_quiet([st for st in sts if st in self._states() and st.path])
         bad = [st.path.name for st, _e in bad]; held = [st.path.name + " — " + tr("มีลายเซ็นดิจิทัล" if st.signed else "มีคนอื่นแก้ไฟล์นี้") for st in held]
         if bad or held:
-            self.state_label.setText(f"[เตือน] บันทึกได้ {ok} ไฟล์ ไม่สำเร็จ {len(bad) + len(held)} ไฟล์")
-            QMessageBox.warning(self, APP_NAME, "\n\n".join(filter(None, [
+            self.state_label.setText(tr(f"[เตือน] บันทึกได้ {ok} ไฟล์ ไม่สำเร็จ {len(bad) + len(held)} ไฟล์"))
+            QMessageBox.warning(self, APP_NAME, tr("\n\n".join(filter(None, [
                 bad and tr("บันทึกไม่สำเร็จ (ไฟล์อาจเปิดอยู่ในโปรแกรมอื่น):") + "\n" + "\n".join(bad),
-                held and tr("[ยังไม่ได้บันทึก] ไฟล์เหล่านี้ต้องไปที่แท็บนั้นแล้วกดบันทึกเอง:") + "\n" + "\n".join(held)])))
+                held and tr("[ยังไม่ได้บันทึก] ไฟล์เหล่านี้ต้องไปที่แท็บนั้นแล้วกดบันทึกเอง:") + "\n" + "\n".join(held)]))))
         else:
-            self.state_label.setText(f"[บันทึกแล้ว] {ok} ไฟล์")
+            self.state_label.setText(tr(f"[บันทึกแล้ว] {ok} ไฟล์"))
 
     def _ocr_failed(self, msg):
         self._busy_stop()
         self.log(TAG_ERR, f"OCR ล้มเหลว: {msg}")
-        QMessageBox.critical(self, APP_NAME, f"OCR ล้มเหลว:\n{msg}")
+        QMessageBox.critical(self, APP_NAME, tr(f"OCR ล้มเหลว:\n{msg}"))
         self._update_ui()
 
     def compress(self):
-        q, ok = QInputDialog.getItem(self, "ลดขนาดไฟล์", "ระดับ:", [
+        q = dialogs.pick_item(self, "ลดขนาดไฟล์", "ระดับ:", [
             "มาตรฐาน (รูป 150 dpi, คุณภาพ 75%)", "เล็กที่สุด (รูป 96 dpi, คุณภาพ 60%)",
-            "คุณภาพสูง (รูป 220 dpi, คุณภาพ 85%)"], 0, False)
-        if not ok:
+            "คุณภาพสูง (รูป 220 dpi, คุณภาพ 85%)"])
+        if q is None:
             return
-        dpi, qual = {"ม": (150, 75), "เ": (96, 60), "ค": (220, 85)}[q[0]]
+        dpi, qual = ((150, 75), (96, 60), (220, 85))[q]
         self.viewer.finish_inline()
         before = len(self.doc.tobytes(deflate=True))       # บีบอัดแบบเดียวกับตอนบันทึก ไม่งั้นบอกว่าลดได้เกินจริง
 
@@ -7231,24 +7365,24 @@ class MainWindow(QMainWindow):
         self.viewer.finish_inline()
         text = "\n\n".join(p.get_text(flags=FLAGS_TEXT) for p in self.doc)      # อ่านจากไฟล์ตอนนี้เสมอ (รวมชั้นข้อความ OCR และที่แก้หลัง OCR)
         if not text.strip():
-            QMessageBox.information(self, APP_NAME, "ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน"); return
+            QMessageBox.information(self, APP_NAME, tr("ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน")); return
         default = str(self.path.with_suffix(".txt")) if self.path else ""
-        f, _ = QFileDialog.getSaveFileName(self, "ส่งออกข้อความ", default, "ข้อความ (*.txt)")
+        f = dialogs.pick_save(self, "ส่งออกข้อความ", default, "ข้อความ (*.txt)")
         if f and self._exported(f, lambda: safefile.put(f, text.replace("\n", os.linesep).encode("utf-8-sig"))):
             self.log(TAG_OK, f"ส่งออกข้อความแล้ว: {f}")
 
     def export_images(self):
         self.viewer.finish_inline()
-        d = QFileDialog.getExistingDirectory(self, "เลือกโฟลเดอร์ที่จะบันทึกรูป")
+        d = dialogs.pick_folder(self, "เลือกโฟลเดอร์ที่จะบันทึกรูป")
         if not d:
             return
-        dpi, ok = QInputDialog.getInt(self, "ส่งออกเป็นรูปภาพ", "ความละเอียด (dpi):", 150, 72, 600)
+        dpi, ok = QInputDialog.getInt(self, tr("ส่งออกเป็นรูปภาพ"), tr("ความละเอียด (dpi):"), 150, 72, 600)
         if not ok:
             return
         stem = self.path.stem if self.path else "page"
         out = [Path(d) / f"{stem}_{i + 1:03d}.png" for i in range(self.doc.page_count)]; old = sum(f.exists() for f in out)
-        if old and QMessageBox.question(self, APP_NAME, f"[มีรูปชื่อเดียวกันอยู่แล้ว {old} ไฟล์] ในโฟลเดอร์นี้ เขียนทับไหม?\n\n{d}") != QMessageBox.Yes:
-            return self.state_label.setText("[ยังไม่ได้ส่งออก] ไฟล์รูปเดิมไม่เปลี่ยน")
+        if old and QMessageBox.question(self, APP_NAME, tr(f"[มีรูปชื่อเดียวกันอยู่แล้ว {old} ไฟล์] ในโฟลเดอร์นี้ เขียนทับไหม?\n\n{d}")) != QMessageBox.Yes:
+            return self.state_label.setText(tr("[ยังไม่ได้ส่งออก] ไฟล์รูปเดิมไม่เปลี่ยน"))
         if self._exported(d, lambda: [safefile.put(f, p.get_pixmap(dpi=dpi).tobytes("png")) for f, p in zip(out, self.doc)]):
             self.log(TAG_OK, f"ส่งออก {self.doc.page_count} รูป ไปที่ {d}")
 
@@ -7294,9 +7428,10 @@ def main():
     MainWindow.startup_checked = upd_warn is None
     w = MainWindow()
     sys.excepthook = _on_crash
+    app.commitDataRequest.connect(lambda _m: _last_backup(), Qt.DirectConnection)       # Windows กำลังปิดเครื่อง: เก็บงานที่ยังไม่บันทึกไว้กู้คืน
     onscreen.open_window(w)
     if upd_warn:
-        w.log(TAG_WARN, upd_warn); w.state_label.setText("[เตือน] " + upd_warn)
+        w.log(TAG_WARN, upd_warn); w.state_label.setText(tr("[เตือน] " + upd_warn))
     QLocalServer.removeServer(name)
     w.ipc = QLocalServer(w)
     if w.ipc.listen(name):

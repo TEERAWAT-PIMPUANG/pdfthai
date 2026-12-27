@@ -40,7 +40,7 @@ class Input(ctypes.Structure):
 
 
 # ปุ่มที่ไม่ใช่ตัวอักษร: (scan code, เป็นปุ่มชุดขยาย)
-NAMED = {"Tab": (0x0F, 0), "F1": (0x3B, 0), "F3": (0x3D, 0), "F4": (0x3E, 0), "F8": (0x42, 0), "PgUp": (0x49, 1), "PgDown": (0x51, 1), "Del": (0x53, 1), "Backspace": (0x0E, 0),
+NAMED = {"Tab": (0x0F, 0), "F1": (0x3B, 0), "F3": (0x3D, 0), "F4": (0x3E, 0), "F8": (0x42, 0), "F12": (0x58, 0), "PgUp": (0x49, 1), "PgDown": (0x51, 1), "Del": (0x53, 1), "Backspace": (0x0E, 0),
          "Ctrl": (0x1D, 0), "Shift": (0x2A, 0), "Alt": (0x38, 0), "Home": (0x47, 1), "End": (0x4F, 1), "Esc": (0x01, 0), "Return": (0x1C, 0)}
 qa = QApplication(sys.argv); qa.setStyle("Fusion"); bad = []
 US, TH = user.LoadKeyboardLayoutW("00000409", 0), user.LoadKeyboardLayoutW("0000041E", 0)
@@ -93,7 +93,7 @@ main.MainWindow.startup_checked = True; heard = Heard(); qa.installEventFilter(h
 tmp = pathlib.Path(tempfile.mkdtemp()); d = pymupdf.open()
 for n in range(2):
     d.new_page().insert_text((72, 100), f"alpha beta {n}", fontsize=14)
-d.save(tmp / "a.pdf"); d.save(tmp / "b.pdf")
+d.save(tmp / "a.pdf"); d.save(tmp / "b.pdf"); d.save(tmp / "c.pdf")
 
 # ---- 1. ทุกคำสั่งในหน้าต่างหลัก: ถอดงานจริงออก เหลือแค่จดว่าคำสั่งไหนถูกเรียก
 w = main.MainWindow(); main.onscreen.open_window(w); w.load(str(tmp / "a.pdf")); w.load(str(tmp / "b.pdf")); pump(800)
@@ -108,7 +108,7 @@ for lang, h in (("English", US), ("Thai", TH)):
             a.setEnabled(True); got.clear(); k = s.toString(); press(k); see(lang, k, got == [a.text()], got)
 
 # ---- 2. ตอนพิมพ์บนหน้า และหน้าต่างเปรียบเทียบ (คีย์ที่ไม่ได้อยู่ในเมนู)
-w2 = main.MainWindow(); main.onscreen.open_window(w2); w2.load(str(tmp / "a.pdf")); pump(600); w2.set_mode("edittext"); pump(200)
+w2 = main.MainWindow(); main.onscreen.open_window(w2); w2.load(str(tmp / "c.pdf")); pump(600); w2.set_mode("edittext"); pump(200)
 for lang, h in (("English", US), ("Thai", TH)):
     w2._start_inline(0, w2.viewer.paras_on(0)[0]); pump(200); ed = w2.viewer.inline.edit; steps, styles = [], []
     ed.size_step.connect(steps.append); ed.style_key.connect(lambda e: styles.append(e.key())); ed.setFocus(); layout(h, w2)

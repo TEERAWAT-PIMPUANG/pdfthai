@@ -28,7 +28,7 @@ class ImagePanel(QFrame):
         self._ratio = 1.0
         self.setObjectName("inspector"); self.setAttribute(Qt.WA_StyledBackground, True)
         v = QVBoxLayout(self); v.setContentsMargins(16, 14, 16, 16); v.setSpacing(10)
-        t = QLabel("รูปภาพ"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f); v.addWidget(t)
+        t = QLabel(tr("รูปภาพ")); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f); v.addWidget(t)
         self.sub = QLabel(""); self.sub.setObjectName("sub"); self.sub.setWordWrap(True); v.addWidget(self.sub)
 
         def card(*rows):
@@ -47,8 +47,8 @@ class ImagePanel(QFrame):
         self.sw.setMinimum(1); self.sh.setMinimum(1)
         g = QGridLayout(); g.setSpacing(6)
         g.addWidget(self.sx, 0, 0); g.addWidget(self.sy, 0, 1); g.addWidget(self.sw, 1, 0); g.addWidget(self.sh, 1, 1)
-        self.lock = QCheckBox("คงสัดส่วนรูป"); self.lock.setChecked(True)
-        pos_t = QLabel("ตำแหน่ง/ขนาด เป็นมิลลิเมตร (วัดจากมุมซ้ายบนของหน้า)"); pos_t.setObjectName("sub"); pos_t.setWordWrap(True)
+        self.lock = QCheckBox(tr("คงสัดส่วนรูป")); self.lock.setChecked(True)
+        pos_t = QLabel(tr("ตำแหน่ง/ขนาด เป็นมิลลิเมตร (วัดจากมุมซ้ายบนของหน้า)")); pos_t.setObjectName("sub"); pos_t.setWordWrap(True)
         v.addWidget(card(pos_t, g, self.lock))
 
         self.dpi_info = QLabel(""); self.dpi_info.setWordWrap(True)
@@ -57,26 +57,26 @@ class ImagePanel(QFrame):
             self.dpi_box.addItem(tr(name), d)
         self.dpi_box.setCurrentIndex(2)
         self.dpi_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); self.dpi_box.setMinimumContentsLength(8)
-        self.b_dpi = QPushButton("ลดความละเอียดเหลือเท่านี้")
+        self.b_dpi = QPushButton(tr("ลดความละเอียดเหลือเท่านี้"))
         self.b_dpi.clicked.connect(lambda: self.resample.emit(self.dpi_box.currentData()))
         v.addWidget(card(self.dpi_info, self.dpi_box, self.b_dpi))
 
-        self.b_front, self.b_back = QPushButton("ไว้หน้าข้อความ"), QPushButton("ไว้หลังข้อความ")
+        self.b_front, self.b_back = QPushButton(tr("ไว้หน้าข้อความ")), QPushButton(tr("ไว้หลังข้อความ"))
         self.b_front.clicked.connect(lambda: self.layer.emit(True))
         self.b_back.clicked.connect(lambda: self.layer.emit(False))
         h = QHBoxLayout(); h.setSpacing(6); h.addWidget(self.b_front); h.addWidget(self.b_back)
-        self.b_replace, self.b_insert = QPushButton("แทนที่รูป…"), QPushButton("แทรกรูปใหม่…")
+        self.b_replace, self.b_insert = QPushButton(tr("แทนที่รูป…")), QPushButton(tr("แทรกรูปใหม่…"))
         self.b_replace.clicked.connect(self.replace_clicked); self.b_insert.clicked.connect(self.insert_clicked)
         h2 = QHBoxLayout(); h2.setSpacing(6); h2.addWidget(self.b_replace); h2.addWidget(self.b_insert)
         v.addWidget(card(h, h2))
 
         self.status = QLabel(""); self.status.setWordWrap(True); self.status.setStyleSheet("font-weight:bold;")
         v.addWidget(self.status)
-        hint = QLabel("ลากรูป = ย้าย • ลากมุม = ย่อ-ขยาย (กด Shift = ไม่คงสัดส่วน) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • "
-                      "Ctrl+C / Ctrl+V = คัดลอก/วางรูป • Delete = ลบ")
+        hint = QLabel(tr("ลากรูป = ย้าย • ลากมุม = ย่อ-ขยาย (กด Shift = ไม่คงสัดส่วน) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • "
+                      "Ctrl+C / Ctrl+V = คัดลอก/วางรูป • Delete = ลบ"))
         hint.setObjectName("sub"); hint.setWordWrap(True); v.addWidget(hint)
         v.addStretch(1)
-        self.b_del = QPushButton("ลบรูป"); self.b_del.clicked.connect(self.delete_clicked); v.addWidget(self.b_del)
+        self.b_del = QPushButton(tr("ลบรูป")); self.b_del.clicked.connect(self.delete_clicked); v.addWidget(self.b_del)
         for w in (self.b_front, self.b_back, self.b_replace, self.b_insert):
             w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); w.setStyleSheet("padding:6px 3px;")   # ให้ "✓ …" เห็นครบในครึ่งแผง
         for s in (self.sx, self.sy, self.sw, self.sh):
@@ -92,9 +92,9 @@ class ImagePanel(QFrame):
             self.dpi_info.setText(tr(f"ความละเอียดตอนนี้ ≈ {dpi:.0f} dpi ({px[0]}×{px[1]} พิกเซล)"))
         else:
             self.dpi_info.setText(tr("ความละเอียดตอนนี้: — (รูปนี้ประกอบจากหลายชิ้น)"))
-        mark = lambda on, s: ("✓ " if on else "") + tr(s)   # ชั้นปัจจุบันมี ✓ (ไม่ใช้สีอย่างเดียว)
-        self.b_front.setText(mark(layer in ("front", None), "ไว้หน้าข้อความ"))
-        self.b_back.setText(mark(layer == "back", "ไว้หลังข้อความ"))
+        mark = lambda on, s: ("✓ " if on else "") + s   # ชั้นปัจจุบันมี ✓ (ไม่ใช้สีอย่างเดียว)
+        self.b_front.setText(mark(layer in ("front", None), tr("ไว้หน้าข้อความ")))
+        self.b_back.setText(mark(layer == "back", tr("ไว้หลังข้อความ")))
         self.status.setText(tr("[เลือกอยู่] พิมพ์ตัวเลขแล้วกด Enter = ย้าย/ปรับขนาดทันที"))
         self._loading = False
 

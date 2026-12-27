@@ -41,6 +41,20 @@ def set_lang(lang: str):
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.89: บันทึกเป็นอีกไฟล์
+    "[รอเปิด] {} จะเปิดให้เองเมื่อตอบหน้าต่างที่ถามอยู่ หรืองานที่ทำอยู่เสร็จ": "[Waiting] {} opens by itself when you have answered the open question, or the running job is done",
+    "[เปิดอยู่แล้ว] {} อยู่อีกหน้าต่างหนึ่ง": "[Already open] {} is in the other window",
+    "บันทึกเป็นอีกไฟล์…": "Save as another file…", "บันทึกเป็นอีกไฟล์": "Save as another file",
+    "เก็บงานที่แก้เป็นไฟล์ใหม่ แล้วเปิดคู่กับต้นฉบับที่ยังไม่ถูกแก้": "Keep the edits in a new file, and open it next to the unedited original",
+    "[บันทึกแล้ว] {} อยู่แท็บถัดไป": "[Saved] {} is in the next tab",
+    "แท็บนี้คือ {} ที่ยังไม่ถูกแก้": "This tab is {}, without the edits",
+    "แท็บนี้คือ {} ตามที่บันทึกไว้ล่าสุด": "This tab is {}, as it was last saved",
+    "แท็บนี้คือ {} ฉบับล่าสุดที่คนอื่นบันทึกไว้": "This tab is {}, the latest version saved by someone else",
+    "งานนี้ยังไม่เคยเป็นไฟล์ จึงไม่มีต้นฉบับให้เปิดคู่": "This work was never a file before, so there is no original to open next to it",
+    "เปิดต้นฉบับ {} คู่กันไม่ได้: ไฟล์ถูกย้าย ลบ หรือไดรฟ์ไม่ได้เชื่อมต่อ": "The original {} cannot be opened next to it: moved, deleted, or its drive is not connected",
+    "เปิดต้นฉบับ {} คู่กันไม่ได้": "The original {} could not be opened next to it",
+    "[ยังไม่ได้บันทึก] นี่คือชื่อของต้นฉบับ — ตั้งชื่ออื่น ต้นฉบับจะได้ไม่ถูกทับ": "[Not saved] This is the name of the original — choose another name so the original is not overwritten",
+    "มีไฟล์ชื่อ {} อยู่แล้ว — บันทึกทับไหม?": "A file named {} already exists — overwrite it?",
     # v0.6.85: คำสั่งพื้นฐาน (เห็นทั้งหน้า, หน้าแรก/สุดท้าย, ไปหน้าที่, ปิดทุกแท็บ, เปิดแท็บคืน, บันทึกทุกแท็บ)
     "เห็นทั้งหน้า": "Fit page", "หน้าแรก": "First page", "หน้าสุดท้าย": "Last page", "ไปหน้าที่…": "Go to page…",
     "มุมมองและแท็บ": "View and tabs", "ซูมเข้า": "Zoom in", "ซูมออก": "Zoom out", "ซูมให้กว้างพอดีจอ": "Zoom to fit the width",
@@ -85,6 +99,7 @@ EN: dict[str, str] = {
     "ลองใช้ 'บันทึกเป็น…' เก็บไว้ที่อื่นก่อน": "Try 'Save as…' to keep it somewhere else for now",
     "ไฟล์นี้เปิดอยู่ในโปรแกรมอื่น หรือมีคนอื่นเปิดใช้อยู่": "This file is open in another program or in use by someone else",
     "ที่เก็บไฟล์เต็ม หรือใช้เกินโควตา": "The disk is full or your quota is used up",
+    "ที่อยู่กับชื่อไฟล์รวมกันยาวเกินที่ Windows รับได้ (259 ตัวอักษร) — ตั้งชื่อให้สั้นลง หรือบันทึกในโฟลเดอร์ที่ตื้นกว่านี้": "The folder and file name together are longer than Windows allows (259 characters) — use a shorter name, or save in a folder that is not so deep",
     "ติดต่อที่เก็บไฟล์ไม่ได้ — ไดรฟ์เครือข่ายหลุด หรือโฟลเดอร์ถูกย้าย": "The location cannot be reached — the network drive is disconnected or the folder was moved",
     "ไม่มีสิทธิ์เขียนที่นี่ ไฟล์เป็นแบบอ่านอย่างเดียว หรือเปิดอยู่ในโปรแกรมอื่น": "You may not write here, the file is read-only, or it is open in another program",
     # v0.6.46: เครื่องมือชี้อัจฉริยะ
@@ -445,8 +460,8 @@ EN: dict[str, str] = {
     "คงรูปเดิมไว้ {} หน้า เพราะย่อแล้วหน้าตาเปลี่ยน": "Kept the original images on {} page(s): they looked different after reducing",
     "กู้รูป {} รูปที่เสียจากคำสั่งลดขนาดไฟล์ของรุ่นก่อน — ยังไม่ได้บันทึก กดบันทึกเพื่อเก็บ": "Recovered {} image(s) damaged by Reduce file size in an older version — not saved yet, press Save to keep",
     "[กู้รูปแล้ว] {} รูปกลับมาอ่านได้ — ยังไม่ได้บันทึก": "[Recovered] {} image(s) readable again — not saved yet",
-    "{} v{}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\nใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)":
-        "{} v{}\nPDF editor for internal company use\nUses MuPDF (AGPL), qpdf, Tesseract, Sarabun font (OFL)",
+    "{} v{}\nโปรแกรม PDF สำหรับใช้ภายในองค์กร\nCreated by Teerawat P.\nใช้ MuPDF (AGPL), qpdf, Tesseract, ฟอนต์ Sarabun (OFL)":
+        "{} v{}\nPDF editor for internal company use\nCreated by Teerawat P.\nUses MuPDF (AGPL), qpdf, Tesseract, Sarabun font (OFL)",
     "ซ่อมการอ่านตัวอักษรที่เพี้ยน {} รูปอักษร (เช่น วรรณยุกต์/ตัวเลข) — ค้นหา/คัดลอกได้ถูกต้องแล้ว":
         "Repaired {} garbled glyph mappings (e.g. Thai tone marks/digits) — search and copy now work",
     "ปรับรูปแบบข้อความ {} หน้า ให้แก้ข้อความได้โดยคำอื่นไม่ขยับ (หน้าตาเหมือนเดิม)":
@@ -544,7 +559,7 @@ EN: dict[str, str] = {
     "วิธีวาง: คลิกตรงจุดที่ต้องการ (กว้าง 120 pt) หรือลากกรอบเพื่อกำหนดขนาดเอง • วางได้หลายจุด กด Esc หรือปุ่ม 'เลือก' เพื่อหยุด":
         "How to place: click where you want it (120 pt wide) or drag a box to set the size • place as many as you like; "
         "press Esc or 'Select' to stop",
-    "ชื่อ เช่น ลายเซ็น ธีรวัฒน์": "Name, e.g. My signature", "ชื่อ:": "Name:", "บันทึกลงคลัง": "Save to library",
+    "ชื่อ เช่น ลายเซ็นผู้จัดการ": "Name, e.g. My signature", "ชื่อ:": "Name:", "บันทึกลงคลัง": "Save to library",
     "รหัสเจ้าของ (ห้ามซ้ำกับรหัสเปิดไฟล์)": "Owner password (must differ from the open password)",
     "ใช้การเข้ารหัส AES-256 • มีผลเมื่อกดบันทึก • ถ้าลืมรหัส จะเปิดไฟล์ไม่ได้อีก":
         "Uses AES-256 encryption • applies when you save • if you forget the password, the file cannot be opened",
@@ -998,16 +1013,36 @@ EN: dict[str, str] = {
 }
 
 _templates: list = []
+_own: dict[str, None] = {}              # ชื่อไฟล์และที่อยู่ไฟล์ของผู้ใช้: ห้ามแปล ('หน้า 3.pdf' ไม่ใช่ 'Page 3.pdf')
+_MARK = "\u2060"                         # คร่อมข้อความของผู้ใช้ (มองไม่เห็น) — ดู own()
+_OWNED = re.compile(_MARK + "(.*?)" + _MARK, re.S)
+
+
+def keep(*paths) -> None:
+    """จำชื่อไฟล์ของผู้ใช้ไว้ ไม่ให้ tr() แปลส่วนนั้นของข้อความ. เรียกเมื่อโปรแกรมรู้จักไฟล์ใหม่ (เปิด บันทึก เลือก ลากมาวาง)."""
+    for p in map(str, filter(None, paths)):
+        k = max(p.rfind("/"), p.rfind("\\")); name = p[k + 1:]
+        for t in (p if k >= 0 else "", p[:max(k, 0)], name if "." in name else ""):       # ไม่มีนามสกุล: อาจตรงกับชื่อปุ่ม จำไม่ได้
+            if t and _THAI.search(t):
+                _own.pop(t, None); _own[t] = None
+    while len(_own) > 900:
+        del _own[next(iter(_own))]
+
+
+def own(s: str) -> str:
+    """ข้อความของผู้ใช้ที่จะใส่ในประโยคของโปรแกรม (ใช้เมื่อไม่ได้อยู่ในเครื่องหมายคำพูด ซึ่ง tr() ไม่แปลให้อยู่แล้ว)."""
+    return f"{_MARK}{s}{_MARK}" if LANG == "en" and isinstance(s, str) and _THAI.search(s) else s
 
 
 def _compile():
     for th, en in EN.items():
         if "{}" not in th:
             continue
-        lit = th.replace("{{", "\x00").replace("}}", "\x01")
-        parts = [re.escape(p.replace("\x00", "{").replace("\x01", "}")) for p in lit.split("{}")]
-        rx = re.compile("^" + "(.*?)".join(parts) + "$", re.S)
-        _templates.append((len(th) - 2 * th.count("{}"), rx, en))
+        lit = [p.replace("\x00", "{").replace("\x01", "}") for p in th.replace("{{", "\x00").replace("}}", "\x01").split("{}")]
+        rx = re.compile("^" + "(.*?)".join(re.escape(p) for p in lit) + "$", re.S)
+        # ช่องที่อยู่ในเครื่องหมายคำพูด หรือหลัง ' = ' คือข้อความของผู้ใช้ (คำในเอกสาร ชื่อช่อง ค่าที่กรอก): คงไว้ตามเดิม
+        theirs = tuple(p.endswith(("\"", "'", "«", "“", " = ")) for p in lit[:-1])
+        _templates.append((len(th) - 2 * th.count("{}"), rx, en, theirs))
     _templates.sort(key=lambda t: -t[0])
 
 
@@ -1016,40 +1051,65 @@ _WRAP = re.compile(r"^(\s*(?:✓\s*)?)(\S.*?)(\s*)$", re.S)
 _TAG = re.compile(r"^(\[[^\]]{1,40}\])(\s*)(.*)$", re.S)
 
 
-def tr(s, _depth: int = 0):
-    """แปลข้อความไทยเป็นอังกฤษ (ถ้าตั้งเป็น English). ข้อความอื่นคืนตามเดิม."""
-    if LANG != "en" or not isinstance(s, str) or not s or not _THAI.search(s) or _depth > 4:
+def tr(s):
+    """แปลข้อความไทยเป็นอังกฤษ (ถ้าตั้งเป็น English). ข้อความอื่นคืนตามเดิม. ชื่อไฟล์และข้อความของผู้ใช้ในประโยคไม่ถูกแปล (keep, own)."""
+    if LANG != "en" or not isinstance(s, str) or not s or not _THAI.search(s):
+        return s
+    theirs: list[str] = []
+
+    def hide(t) -> str:
+        theirs.append(t); return f"\ue000{chr(0xE100 + len(theirs) - 1)}"
+    out = _OWNED.sub(lambda m: hide(m[1]), s) if _MARK in s else s
+    for name in sorted((n for n in _own if n in out), key=len, reverse=True):
+        out = out.replace(name, hide(name))
+    out = _tr(out)
+    for i in range(len(theirs) - 1, -1, -1):
+        out = out.replace(f"\ue000{chr(0xE100 + i)}", theirs[i])
+    return out
+
+
+def trs(items) -> list:
+    """แปลทั้งรายการ (ตัวเลือกในช่องเลือก หัวตาราง)."""
+    return [tr(x) for x in items]
+
+
+def _fill(m, en, theirs, depth):
+    return en.format(*(g if mine else _tr(g, depth + 1) for g, mine in zip(m.groups(), theirs)))
+
+
+def _tr(s, _depth: int = 0):
+    if not s or not _THAI.search(s) or _depth > 4:
         return s
     if s in EN:
         return EN[s]
     if s.startswith("["):  # แม่แบบที่ขึ้นต้นด้วยแท็กเอง เช่น "[ดันลง {} pt] ..."
-        for _, rx, en in _templates:
+        for _, rx, en, theirs in _templates:
             if rx.pattern.startswith("^\\["):
                 mm = rx.match(s)
                 if mm:
                     try:
-                        return en.format(*(tr(g, _depth + 1) for g in mm.groups()))
+                        return _fill(mm, en, theirs, _depth)
                     except (IndexError, KeyError, ValueError):
                         pass
     m = _TAG.match(s)    # แท็กสถานะมาตรฐาน [สำเร็จ] ฯลฯ ก่อนแม่แบบกว้างๆ
     if m and m.group(1) in EN and m.group(3):
-        return EN[m.group(1)] + m.group(2) + tr(m.group(3), _depth + 1)
+        return EN[m.group(1)] + m.group(2) + _tr(m.group(3), _depth + 1)
     m = _WRAP.match(s)   # ช่องว่าง/เครื่องหมาย ✓ หัวท้าย
     if m and (m.group(1) or m.group(3)):
-        return m.group(1) + tr(m.group(2), _depth + 1) + m.group(3)
-    for _, rx, en in _templates:
+        return m.group(1) + _tr(m.group(2), _depth + 1) + m.group(3)
+    for _, rx, en, theirs in _templates:
         m = rx.match(s)
         if m:
             try:
-                return en.format(*(tr(g, _depth + 1) for g in m.groups()))
+                return _fill(m, en, theirs, _depth)
             except (IndexError, KeyError, ValueError):
                 continue
     m = _TAG.match(s)
     if m and (m.group(1) in EN or m.group(3)):
-        return tr(m.group(1), _depth + 1) + m.group(2) + tr(m.group(3), _depth + 1)
+        return _tr(m.group(1), _depth + 1) + m.group(2) + _tr(m.group(3), _depth + 1)
     for sep in ("\n", " • ", "  •  ", " | ", " + "):
         if sep in s:
-            return sep.join(tr(p, _depth + 1) for p in s.split(sep))
+            return sep.join(_tr(p, _depth + 1) for p in s.split(sep))
     return s
 
 
@@ -1057,135 +1117,12 @@ def tr(s, _depth: int = 0):
 DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 
-def install(app):
-    """เรียกก่อนสร้างหน้าต่างแรก: ตัวเลขเป็น 0-9 ทั้งสองภาษา แล้วแปลหน้าจอทั้งหมดตอนแสดงผล (เฉพาะเมื่อเลือก English)."""
+def install(app=None):
+    """เรียกก่อนสร้างหน้าต่างแรก: ตัวเลขเป็น 0-9 ทั้งสองภาษา.
+
+    ตั้งใจให้ไม่มีอย่างอื่น: ห้ามดัก event, ห้ามแก้ method ของ Qt และห้ามไล่แก้ข้อความของหน้าต่างที่สร้างแล้ว (LESSONS กฎ 22).
+    แปลที่ต้นทางเท่านั้น: tr("ข้อความของโปรแกรม") ก่อนส่งให้ปุ่ม/ป้าย/หน้าต่าง. ลืมเรียก = เห็นคำไทย ไม่ใช่ปุ่มใช้ไม่ได้."""
     # Windows ที่ตั้ง Region เป็นไทย: Qt ใช้เลขไทย (LOCALE_SNATIVEDIGITS) ในช่องตัวเลขและแถบความคืบหน้าเสมอ
-    # ไม่ว่าโปรแกรมเลือกภาษาอะไร และแม้ Windows เองแสดง 0-9. หน้าต่างที่สร้างแล้วไม่เปลี่ยนตาม
+    # ไม่ว่าโปรแกรมเลือกภาษาอะไร และแม้ Windows เองแสดง 0-9. หน้าต่างที่สร้างแล้วไม่เปลี่ยนตาม จึงต้องตั้งก่อน
     from PySide6.QtCore import QLocale
     QLocale.setDefault(QLocale(QLocale.English, QLocale.UnitedStates))
-    if LANG != "en":
-        return
-    from PySide6.QtCore import QEvent, QObject
-    from PySide6.QtGui import QAction
-    from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFileDialog, QGroupBox, QInputDialog, QLabel,
-                                   QLineEdit, QListWidget, QMenu, QPlainTextEdit, QProgressDialog, QSpinBox,
-                                   QTabWidget, QToolButton, QWidget, QDoubleSpinBox)
-
-    def wrap(cls, name, idx=0):
-        orig = getattr(cls, name)
-
-        def f(self, *a, **k):
-            a = list(a)
-            if len(a) > idx:
-                a[idx] = tr(a[idx])
-            return orig(self, *a, **k)
-        setattr(cls, name, f)
-
-    for cls, name, idx in [(QLabel, "setText", 0), (QAbstractButton, "setText", 0), (QAction, "setText", 0),
-                           (QAction, "setToolTip", 0), (QAction, "setStatusTip", 0), (QWidget, "setToolTip", 0),
-                           (QWidget, "setWindowTitle", 0), (QTabWidget, "setTabText", 1), (QTabWidget, "addTab", 1),
-                           (QTabWidget, "insertTab", 2), (QPlainTextEdit, "appendPlainText", 0),
-                           (QProgressDialog, "setLabelText", 0), (QGroupBox, "setTitle", 0),
-                           (QLineEdit, "setPlaceholderText", 0), (QComboBox, "setItemText", 1), (QMenu, "setTitle", 0)]:
-        wrap(cls, name, idx)
-
-    _add_item = QComboBox.addItem
-
-    def add_item(self, *a, **k):
-        a = [tr(x) if isinstance(x, str) else x for x in a]
-        return _add_item(self, *a, **k)
-    QComboBox.addItem = add_item
-    _add_items = QComboBox.addItems
-    QComboBox.addItems = lambda self, items: _add_items(self, [tr(x) for x in items])
-
-    for name in ("getOpenFileName", "getOpenFileNames", "getSaveFileName"):
-        orig = getattr(QFileDialog, name)
-
-        def fd(*a, _o=orig, **k):
-            a = list(a)
-            for i in (1, 3):           # parent, caption, dir, filter
-                if len(a) > i:
-                    a[i] = tr(a[i])
-            for key in ("caption", "filter"):
-                if key in k:
-                    k[key] = tr(k[key])
-            return _o(*a, **k)
-        setattr(QFileDialog, name, staticmethod(fd))
-    _gdir = QFileDialog.getExistingDirectory
-    QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: _gdir(*[tr(x) if i == 1 else x for i, x in enumerate(a)], **k))
-
-    _get_item = QInputDialog.getItem
-
-    def get_item(parent, title, label, items, *a, **k):
-        items = list(items)
-        shown = [tr(x) for x in items]
-        val, ok = _get_item(parent, tr(title), tr(label), shown, *a, **k)
-        return (items[shown.index(val)] if val in shown else val), ok   # คืนค่าเดิม (ไทย) ให้โค้ดเทียบได้
-    QInputDialog.getItem = staticmethod(get_item)
-
-    def one(w):
-        if isinstance(w, QAction):
-            for g, s in (("text", "setText"), ("toolTip", "setToolTip"), ("statusTip", "setStatusTip"), ("iconText", "setIconText")):
-                v = getattr(w, g)()
-                t = tr(v)
-                if t != v:
-                    getattr(w, s)(t)
-            return
-        if not isinstance(w, QWidget):
-            return
-        t = w.windowTitle()
-        if t and _THAI.search(t):
-            w.setWindowTitle(t)
-        t = w.toolTip()
-        if t and _THAI.search(t):
-            w.setToolTip(t)
-        if isinstance(w, QMenu):
-            if _THAI.search(w.title()):
-                w.setTitle(w.title())
-            for a in w.actions():
-                one(a)
-        elif isinstance(w, QToolButton) and w.defaultAction() is not None:
-            one(w.defaultAction())
-        if isinstance(w, (QLabel, QAbstractButton)) and _THAI.search(w.text()):
-            w.setText(w.text())
-        elif isinstance(w, QGroupBox) and _THAI.search(w.title()):
-            w.setTitle(w.title())
-        elif isinstance(w, QLineEdit):
-            if _THAI.search(w.placeholderText()):
-                w.setPlaceholderText(w.placeholderText())
-            if w.text() in EN and not w.isModified():
-                w.setText(EN[w.text()])
-        elif isinstance(w, QComboBox):
-            for i in range(w.count()):
-                if _THAI.search(w.itemText(i)):
-                    w.setItemText(i, w.itemText(i))
-        elif isinstance(w, QTabWidget):
-            for i in range(w.count()):
-                if _THAI.search(w.tabText(i)):
-                    w.setTabText(i, w.tabText(i))
-        elif isinstance(w, (QSpinBox, QDoubleSpinBox)):
-            w.setSuffix(tr(w.suffix())); w.setPrefix(tr(w.prefix()))
-            if w.specialValueText(): w.setSpecialValueText(tr(w.specialValueText()))
-        elif isinstance(w, QListWidget):
-            for i in range(w.count()):
-                it = w.item(i)
-                if _THAI.search(it.text()):
-                    it.setText(tr(it.text()))
-
-    def tree(root):
-        one(root)
-        for c in root.findChildren(QObject):
-            one(c)
-
-    class Filter(QObject):
-        def eventFilter(self, obj, ev):
-            if ev.type() == QEvent.Show and isinstance(obj, QWidget):
-                try:
-                    tree(obj)
-                except RuntimeError:
-                    pass
-            return False
-
-    app._i18n_filter = Filter(app)
-    app.installEventFilter(app._i18n_filter)
-    app._i18n_tree = tree

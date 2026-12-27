@@ -85,6 +85,12 @@ jobs:
         shell: pwsh
         run: python tests\ci_keys_check.py
 
+      - name: Test every window check again on the English screen (the one the users have)
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\Tesseract-OCR;$env:PATH"
+          python tests\ci_english_check.py
+
       - name: Test printing through a real Windows printer driver (sharp text, same look)
         shell: pwsh
         run: python tests\ci_print_check.py

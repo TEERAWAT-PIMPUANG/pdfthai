@@ -41,6 +41,19 @@ class Box:
             self.pump(20)
         return bool(f())
 
+    def when(self, up, act, sec=30.0):
+        """ทำ act() เมื่อ up() เป็นจริง (หน้าต่างถาม/เมนูโผล่แล้ว). เรียกก่อนคำสั่งที่เปิดหน้าต่างค้างไว้.
+        ห้ามตั้งเวลาตายตัว: เครื่องที่ช้าหน้าต่างโผล่ทีหลัง ไม่มีใครกด แล้วเทสต์ค้างตลอดไป."""
+        from PySide6.QtCore import QTimer
+        end = time.monotonic() + sec
+
+        def look():
+            if up():
+                QTimer.singleShot(60, act)          # ให้วาดเสร็จก่อนกด
+            elif time.monotonic() < end:
+                QTimer.singleShot(30, look)
+        QTimer.singleShot(30, look)
+
     def steady(self, f, ms=400, sec=10.0):
         """รอจนค่านิ่งครบ ms (หลังเปิดไฟล์ แถบเลื่อนโผล่แล้วซูมปรับอีกครั้ง; เครื่องช้าอาจเกิน 250 ms)."""
         end = time.monotonic() + sec; last, t = f(), time.monotonic()
@@ -200,7 +213,7 @@ def _(b):
     from PySide6.QtCore import Qt
     w = b.win(pages_doc(3)); th = w.thumbs; sizes, wide = [], []
     for width in (180, 340):
-        w.resizeDocks([w.dock_thumbs], [width], Qt.Horizontal); b.pump(350); sizes.append(th.iconSize().width())
+        w.resizeDocks([w.dock_thumbs], [width], Qt.Horizontal); b.until(lambda: sizes and th.iconSize().width() > sizes[0] + 80, 3 if sizes else 0.35); sizes.append(th.iconSize().width())      # เครื่องช้า: รอจนเปลี่ยน ไม่ใช่รอเวลาตายตัว
     for h in range(620, 900, 40):          # ความสูงที่แถบเลื่อนโผล่/หายพอดี
         w.resize(1300, h); b.pump(60)
         a = th.iconSize().width(); b.pump(200)
@@ -211,11 +224,11 @@ def _(b):
 
 @check("delete / undo: view stays, panel keeps its width, result is told in words")
 def _(b):
-    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     w = b.win(pages_doc(8)); th = w.thumbs; w0 = w.dock_thumbs.width()
     w.viewer.goto(5); b.pump(100); th.clearSelection(); th.setFocus()
-    QTimer.singleShot(250, lambda: b.qa.activeModalWidget() and QTest.keyClick(b.qa.activeModalWidget(), Qt.Key_Delete))
+    b.when(b.qa.activeModalWidget, lambda: QTest.keyClick(b.qa.activeModalWidget(), Qt.Key_Delete))
     QTest.keyClick(th, Qt.Key_Delete); b.pump(250)
     a = (w.doc.page_count, w.viewer.current, w.viewer.verticalScrollBar().value() > 100, w.dock_thumbs.width() - w0, "[" in w.thumb_count.text())
     w.undo(); b.pump(250)
@@ -827,10 +840,11 @@ def _(b):
 @check("Save as is on the top bar: arrow joined to the Save button, its menu saves a new file and leaves the original alone, Save itself still takes one click")
 def _(b):
     from pathlib import Path
-    from PySide6.QtCore import QPoint, Qt, QTimer
+    from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QFileDialog
     from . import i18n
-    old, out, bad, dlg = i18n.LANG, [], [], b.main.QFileDialog.getSaveFileName
+    old, out, bad, dlg = i18n.LANG, [], [], QFileDialog.getSaveFileName
     text = lambda f: pymupdf.open("pdf", Path(f).read_bytes())[0].get_text()
     try:
         for lang, name in (("th", "บันทึกเป็น"), ("en", "Save as")):
@@ -843,15 +857,15 @@ def _(b):
             if not (more.isVisible() and more.isEnabled()) or (s.y0, s.y1) != (m.y0, m.y1) or not 0 <= m.x0 - s.x1 <= 2 or m.width < 24 or m.x1 > w.width():
                 bad.append(f"{lang}: arrow is not joined to the button: {s} {m}")
             new, seen = f.with_name(f"{lang} new.pdf"), []
-            b.main.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (str(new), ""))
+            QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (str(new), ""))
 
             def pick():                       # เมนูเปิดค้างอยู่ในคำสั่งคลิก: กดรายการจากในเมนู
                 n = w.save_menu; seen.append((n.isVisible(), [i18n.tr(x.text()) for x in n.actions()]))
                 QTest.mouseClick(n, Qt.LeftButton, Qt.NoModifier, n.actionGeometry(w.a_saveas).center()) if n.isVisible() else None
                 n.close()
             w.set_mode("edittext"); b.pump(60); w._start_inline(0, w.viewer.paras_on(0)[0]); w.viewer.inline.edit.insertPlainText("NEWWORDS "); b.pump(60)      # ยังไม่กดตกลง
-            QTimer.singleShot(150, pick); QTest.mouseClick(more, Qt.LeftButton); b.pump(400)
-            if not seen or not seen[0][0] or len(seen[0][1]) != 3 or name not in seen[0][1][1]:
+            b.when(w.save_menu.isVisible, pick); QTest.mouseClick(more, Qt.LeftButton); b.pump(400)
+            if not seen or not seen[0][0] or len(seen[0][1]) != 4 or name not in seen[0][1][1]:
                 bad.append(f"{lang}: menu {seen}")
             if not new.exists() or "NEWWORDS" not in text(new) or f.read_bytes() != was or Path(w.path) != new or w.dirty:
                 bad.append(f"{lang}: save as: new file {new.exists()}, original same {f.read_bytes() == was}, tab {w.path}, unsaved {w.dirty}")
@@ -862,7 +876,7 @@ def _(b):
                 bad.append(f"{lang}: one click on Save: saved {'SECOND' in text(new)}, original same {f.read_bytes() == was}")
             b.close()
     finally:
-        i18n.LANG, b.main.QFileDialog.getSaveFileName = old, dlg
+        i18n.LANG, QFileDialog.getSaveFileName = old, dlg
     return not bad, "; ".join(bad or out)
 
 
@@ -1313,8 +1327,9 @@ def _(b):
     Path(lock).write_bytes(d.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="pw"))
     broken = b.file(pages_doc(1), "part 4.pdf"); Path(broken).write_bytes(b"not a pdf")
     before = [Path(f).read_bytes() for f in (*fs, lock)]
-    main_open, ask, warn = b.main.QFileDialog.getOpenFileNames, QInputDialog.getText, QMessageBox.warning; seen = []
-    b.main.QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([*fs, lock, broken], ""))
+    from PySide6.QtWidgets import QFileDialog
+    main_open, ask, warn = QFileDialog.getOpenFileNames, QInputDialog.getText, QMessageBox.warning; seen = []
+    QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([*fs, lock, broken], ""))
     QInputDialog.getText = staticmethod(lambda *a, **k: ("pw", True)); QMessageBox.warning = staticmethod(lambda *a, **k: seen.append(a[2]))
     try:
         P.buttons[1].click(); b.pump(150)
@@ -1333,7 +1348,7 @@ def _(b):
         if w.doc.page_count != 14 or "part 3.pdf" not in seen[0]:
             bad.append("cancelled password")
     finally:
-        b.main.QFileDialog.getOpenFileNames, QInputDialog.getText, QMessageBox.warning = main_open, ask, warn
+        QFileDialog.getOpenFileNames, QInputDialog.getText, QMessageBox.warning = main_open, ask, warn
     w.cur.dirty = False; w.close_tab(0); b.pump(80)
     if any(c.isVisible() for c in w._doc_status) or not P.isVisible():
         bad.append("status bar keeps the closed file")
@@ -2471,7 +2486,7 @@ def _(b):
 
 
 def run_all() -> list[tuple[str, bool, str]]:
-    from . import selftest_basic, selftest_box, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
+    from . import selftest_basic, selftest_box, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
         return [("window checks", True, "skipped (not run from app.py)")]

@@ -26,6 +26,72 @@ def _bad_tree(n: int, name: str) -> bytes:
     return d.tobytes()
 
 
+# ชื่อคลาส/คำสั่งของ Qt ที่รับข้อความไปแสดง: ลำดับของช่องที่เป็นข้อความ
+_SHOWN = {"QLabel": (0,), "QPushButton": (0, 1), "QCheckBox": (0,), "QRadioButton": (0,), "QAction": (0, 1), "QMenu": (0,), "QGroupBox": (0,), "QDockWidget": (0,), "QToolBar": (0,), "QLineEdit": (0,),
+          "QProgressDialog": (0, 1), "QMessageBox": (1, 2), "QTableWidgetItem": (0,), "QListWidgetItem": (0, 1), "QTreeWidgetItem": (0, 1), "setText": (0,), "setToolTip": (0,), "setStatusTip": (0,),
+          "setWindowTitle": (0,), "setTitle": (0,), "setTabText": (1,), "setTabToolTip": (1,), "addTab": (1, 2), "insertTab": (2, 3), "setPlaceholderText": (0,), "setItemText": (1,), "addItem": (0, 1), "addItems": (0,),
+          "insertItem": (1, 2), "setSuffix": (0,), "setPrefix": (0,), "setSpecialValueText": (0,), "setLabelText": (0,), "setInformativeText": (0,), "setDetailedText": (0,), "addAction": (0, 1), "addMenu": (0, 1),
+          "addSection": (0,), "addRow": (0,), "insertRow": (1,), "addButton": (0,), "showMessage": (0,), "appendPlainText": (0,), "information": (1, 2), "warning": (1, 2), "critical": (1, 2), "question": (1, 2), "about": (1, 2),
+          "getText": (1, 2), "getInt": (1, 2), "getDouble": (1, 2), "getItem": (1, 2, 3), "getMultiLineText": (1, 2), "getColor": (2,), "showText": (1,), "setHorizontalHeaderLabels": (0,), "setIconText": (0,), "drawText": tuple(range(8))}
+
+
+def _text_rules(root) -> list[str]:
+    """LESSONS กฎ 22: ข้อความไทยทุกคำต้องผ่าน tr() ก่อนถึง Qt; ตัวแปลไม่แตะหน้าต่างที่เปิดอยู่; โค้ดไม่ตัดสินใจจากข้อความบนจอ."""
+    import ast
+    import re
+    thai, hits = re.compile("[\u0e01-\u0e5b]"), []
+    name = lambda c: getattr(c.func, "id", getattr(c.func, "attr", "")) if isinstance(c, ast.Call) else ""
+
+    def raw(x) -> bool:
+        """มีข้อความไทยที่ยังไม่ผ่าน tr()."""
+        if isinstance(x, ast.Lambda) or name(x) in ("tr", "trs"):
+            return False
+        return isinstance(x, ast.Constant) and isinstance(x.value, str) and bool(thai.search(x.value)) or any(raw(y) for y in ast.iter_child_nodes(x))
+    for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]:
+        if f.name.startswith("selftest"):
+            continue
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            at = f"{f.name}:{getattr(n, 'lineno', 0)}"
+            if isinstance(n, ast.Call):
+                k = name(n)
+                if any(raw(a) for i, a in enumerate(n.args) if i in _SHOWN.get(k, ())) or any(raw(a.value) for a in n.keywords if a.arg in ("text", "title", "placeholderText", "toolTip", "windowTitle")):
+                    hits.append(f"{at} {k}()")
+                if k == "__init__" and n.args and raw(n.args[0]):
+                    hits.append(f"{at} __init__()")
+                if k == "findChildren" and f.name not in ("app.py", "keys.py") or k == "setattr" and n.args and getattr(n.args[0], "id", "")[:1] == "Q" and getattr(n.args[0], "id", "")[1:2].isupper():
+                    hits.append(f"{at} {k}()")
+                if k.startswith(("getOpenFile", "getSaveFile", "getExistingDir")) and f.name != "dialogs.py":
+                    hits.append(f"{at} {k}(): use dialogs.pick_file / pick_save / pick_folder / ask_pdf_name")
+            elif isinstance(n, (ast.Assign, ast.AugAssign)):          # QLabel.setText = ...: แก้ Qt ทั้งโปรแกรม
+                hits += [f"{at} {ast.unparse(t)} =" for t in getattr(n, "targets", None) or [n.target] if isinstance(t, ast.Attribute) and re.fullmatch(r"Q[A-Z]\w+", getattr(t.value, "id", ""))]
+            elif isinstance(n, ast.Compare):                         # ถ้า text() == "ลบหน้า": หน้าอังกฤษไม่มีวันจริง
+                sides = [n.left, *n.comparators]
+                if any(raw(x) for x in sides) and any(name(c) in ("text", "currentText", "itemText", "tabText", "title", "windowTitle", "toolTip") for x in sides for c in ast.walk(x)):
+                    hits.append(f"{at} compares the text on the screen")
+    return hits
+
+
+def _lessons_rules(root) -> list[str]:
+    """ทุกบั๊กที่แก้ต้องถูกจด: รุ่นใน CHANGELOG ที่มี 'แก้:' ต้องมีแถวใน LESSONS และเทสต์ที่ LESSONS อ้างชื่อต้องมีจริง."""
+    import re
+    log, notes = root / "docs" / "CHANGELOG.md", root / "docs" / "LESSONS.md"
+    if not log.exists() or not notes.exists():
+        return []
+    text, rows = notes.read_text(encoding="utf-8"), {}
+    for cell in re.findall(r"^\| ([^|]*?) (?:\[|\|)", text, re.M):
+        for a, b in re.findall(r"0\.6\.(\d+)(?:\s*[–-]\s*(?:0\.6\.)?(\d+))?", cell):
+            for v in range(int(a), int(b or a) + 1):
+                rows[v] = rows.get(v, 0) + 1
+    out = []
+    for v, t in re.findall(r"^\| v0\.6\.(\d+)[^|]*\| (.*)$", log.read_text(encoding="utf-8"), re.M):
+        need = len(re.findall(r"แก้\s*:|แก้บั๊ก", t)); need = min(need, 1) if int(v) < 89 else need        # ตั้งแต่ 0.6.89: 'แก้:' หนึ่งข้อ = อย่างน้อยหนึ่งแถว
+        if rows.get(int(v), 0) < need:
+            out.append(f"v0.6.{v}: {need} fixes in docs/CHANGELOG.md, {rows.get(int(v), 0)} rows in docs/LESSONS.md")
+    code = "\n".join(f.read_text(encoding="utf-8") for d in ("core", "tests") for f in sorted((root / d).glob("*.py")) if f.name.startswith(("selftest", "ci_")))
+    names = [part.strip() for q in re.findall(r"เทสต์ [\"“]([^\"”]+)[\"”]", text) for part in q.split("…") if part.strip()]
+    return out + [f"docs/LESSONS.md names a test that does not exist: {n}" for n in dict.fromkeys(names) if n not in code]
+
+
 def _source_rules() -> tuple[bool, str]:
     """กฎใน docs/LESSONS.md: คำสั่ง PyMuPDF ที่เคยทำไฟล์เสีย ต้องเรียกผ่าน core/pagetree.py เท่านั้น."""
     import ast
@@ -57,6 +123,10 @@ def _source_rules() -> tuple[bool, str]:
     hits = [f.name for f in sorted((root / "core").glob("*.py")) if f.name not in ("paths.py", "selftest.py") and "__file__" in f.read_text(encoding="utf-8")]
     if hits:
         return False, "the packed program keeps fonts/tessdata next to the .exe, use paths.app_dir(), not __file__: " + ", ".join(hits)
+    hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name not in ("dialogs.py", "selftest.py")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if "getSaveFileName(" in line and ".pdf" in line]
+    if hits:
+        return False, "a name like 'BL 01.26' may come back without .pdf, use dialogs.ask_pdf_name(): " + ", ".join(hits)
     crash = re.compile(r"aa_level\(\s*(?:9|10)\s*\)")        # MuPDF 1.28 ล้มทั้งโปรแกรมเมื่อวาดแค่บางส่วนของหน้าที่ระดับ 9/10
     hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "selftest.py"
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if crash.search(line)]
@@ -91,6 +161,12 @@ def _source_rules() -> tuple[bool, str]:
     hits = [f.name for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if heavy.search(f.read_text(encoding="utf-8"))]
     if hits:
         return False, "numpy/pandas are not in the build: " + ", ".join(hits)
+    hits = _lessons_rules(root)
+    if hits:
+        return False, "; ".join(hits[:12])
+    hits = _text_rules(root)
+    if hits:
+        return False, "translate where the text is made, tr(\"…\"), and never touch Qt windows from the translator (LESSONS rule 22): " + "; ".join(hits[:12])
     from .selftest_lessons import untranslated
     left = untranslated(root)
     if left:
@@ -138,12 +214,13 @@ def _delete_pages_gui() -> tuple[bool, str]:
                 n1 = th.count()
                 th.scrollToItem(th.item(at))
                 QTest.mouseClick(th.viewport(), Qt.LeftButton, pos=th.visualItemRect(th.item(at)).center()); pump(100)
-                popup = []
+                popup, asked = [], []
 
-                def answer():
+                def answer(left=200):                # รอจนหน้าต่างโผล่จริง (เครื่องช้า): กดก่อน = ไม่มีใครตอบ ค้างตลอดไป
                     box = qa.activeModalWidget()
                     if box is None:
-                        return popup.append("no popup")
+                        return QTimer.singleShot(50, lambda: answer(left - 1)) if left else None
+                    asked.append(1)
                     if how == "key":
                         QTest.keyClick(box, Qt.Key_Delete)
                     else:
@@ -153,6 +230,7 @@ def _delete_pages_gui() -> tuple[bool, str]:
                 QTimer.singleShot(300, answer)
                 QTest.keyClick(th, Qt.Key_Delete); pump(200)
                 left = [w.doc[i].get_text().strip() for i in range(w.doc.page_count)]
+                popup += [] if len(asked) == 1 else ["no popup"]
                 got.append((how, at, n1, th.count(), left, popup))
                 if th.selectedItems() or w.focusWidget() is not th or "[" not in w.thumb_count.text():
                     popup.append(f"after delete: focus {type(w.focusWidget()).__name__}, label {w.thumb_count.text()!r}")

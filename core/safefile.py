@@ -31,6 +31,20 @@ def stamp(path) -> tuple | None:
         return None
 
 
+def same(a, b) -> bool:
+    """สองที่อยู่นี้คือไฟล์เดียวกันไหม. ไดรฟ์กลางเรียกได้สองชื่อ (Z:\\งาน = \\\\server\\งาน): ชื่อไฟล์ตรงกันจึงถามระบบ
+    (ไม่ถามทุกไฟล์: ไดรฟ์ที่หลุดอยู่ทำให้โปรแกรมค้างรอ)."""
+    x, y = (os.path.normcase(os.path.abspath(p)) for p in (a, b))
+    if x == y:
+        return True
+    if os.path.basename(x) != os.path.basename(y):
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:                     # ยังไม่มีไฟล์ / ติดต่อไม่ได้
+        return False
+
+
 def _forget(tmp: Path) -> None:
     try:
         tmp.unlink(missing_ok=True); _left.discard(tmp)
@@ -93,6 +107,8 @@ def why(e: BaseException) -> str:
         return "ไฟล์นี้เปิดอยู่ในโปรแกรมอื่น หรือมีคนอื่นเปิดใช้อยู่"
     if win in (39, 112, 1295) or no in (errno.ENOSPC, getattr(errno, "EDQUOT", -1), errno.EFBIG):
         return "ที่เก็บไฟล์เต็ม หรือใช้เกินโควตา"
+    if win == 206 or win in (2, 3) and any(len(os.path.abspath(str(f))) > 259 for f in (getattr(e, "filename", None), getattr(e, "filename2", None)) if f):      # Windows บอกว่า "ไม่พบโฟลเดอร์" ทั้งที่แค่ยาวไป
+        return "ที่อยู่กับชื่อไฟล์รวมกันยาวเกินที่ Windows รับได้ (259 ตัวอักษร) — ตั้งชื่อให้สั้นลง หรือบันทึกในโฟลเดอร์ที่ตื้นกว่านี้"
     if win in (3, 53, 54, 55, 59, 64, 65, 67, 121, 1231, 1232, 1236) or no in (errno.ENOENT, errno.EIO, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ETIMEDOUT, getattr(errno, "ESTALE", -1)):
         return "ติดต่อที่เก็บไฟล์ไม่ได้ — ไดรฟ์เครือข่ายหลุด หรือโฟลเดอร์ถูกย้าย"
     if win in (5, 19) or no in (errno.EACCES, errno.EPERM, errno.EROFS):

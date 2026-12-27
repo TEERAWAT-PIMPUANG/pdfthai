@@ -216,6 +216,7 @@ ICONS = {
     "ellipse": "M12 6c5 0 9 2.700 9 6s-4 6-9 6-9-2.700-9-6 4-6 9-6z", "pen": "M4 20l1.500-5L16 4.500l3.500 3.500L9 18.500zM14 6.500l3.500 3.500",
     "list": "M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01", "save": "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
     "caret": "M6 9l6 6 6-6", "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z",
+    "saveother": "M4 4h7l3 3v9H4zM17 8h3v12H10v-1M9 8v5M6.500 10.500h5",
     "saveall": "M8 3h9l3 3v11H8zM11 3v4h5V3M11 17v-5h6v5M16 20.500H4V7", "merge": "M9 9h11v11H9zM15 9V4H4v11h5",
     "compare": "M3 4h7v16H3zM14 4h7v16h-7M5.500 9h2M16.500 9h2M16.500 13h2", "img2pdf": "M7 3h7l5 5v13H7zM14 3v5h5M9 18l3-4 2 2 1-1 2 3",
     "props": "M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01", "folder": "M3 19V5h6l2 2h8v3M3 19l3-9h16l-3 9z",
@@ -391,12 +392,12 @@ class AllTools(QFrame):
         self.setAttribute(Qt.WA_StyledBackground, True)
         v = QVBoxLayout(self); v.setContentsMargins(self.PAD, 12, self.PAD, 10); v.setSpacing(10)
         head = QHBoxLayout(); head.setSpacing(12)
-        t = QLabel("เครื่องมือทั้งหมด"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.3); f.setBold(True); t.setFont(f)
+        t = QLabel(tr("เครื่องมือทั้งหมด")); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.3); f.setBold(True); t.setFont(f)
         head.addWidget(t)
-        self.hint = QLabel("Esc = ปิด • Alt = แถบเมนูแบบเดิม"); self.hint.setObjectName("sub"); head.addWidget(self.hint)
+        self.hint = QLabel(tr("Esc = ปิด • Alt = แถบเมนูแบบเดิม")); self.hint.setObjectName("sub"); head.addWidget(self.hint)
         head.addStretch(1)
         self.find = QLineEdit(); self.find.setObjectName("searchField"); self.find.setFixedWidth(250)
-        self.find.setPlaceholderText("ค้นหาเครื่องมือ… (Ctrl+K)"); self.find.setClearButtonEnabled(True)
+        self.find.setPlaceholderText(tr("ค้นหาเครื่องมือ… (Ctrl+K)")); self.find.setClearButtonEnabled(True)
         self.find.textChanged.connect(self._filter)
         self.find.returnPressed.connect(self._run_first)
         self.find.installEventFilter(self)
@@ -409,15 +410,15 @@ class AllTools(QFrame):
             card = QFrame(self.body); card.setObjectName("toolCard")      # ต้องมี parent: ไม่งั้นตอนสั่งแสดงจะเป็นหน้าต่างแยก แย่งโฟกัส แผงปิดเอง
             bl = QVBoxLayout(card); bl.setContentsMargins(6, 7, 6, 7); bl.setSpacing(0)
             for n, (title, acts) in enumerate(col):
-                lab = QLabel(title); lab.setObjectName("grpTitle"); lab.setFixedHeight(self.ROW_H if n else self.ROW_H - 3); lab.setContentsMargins(8, 0, 0, 2)
+                lab = QLabel(tr(title)); lab.setObjectName("grpTitle"); lab.setFixedHeight(self.ROW_H if n else self.ROW_H - 3); lab.setContentsMargins(8, 0, 0, 2)
                 bl.addWidget(lab); self.parts.append((lab, [self._item(a, bl) for a in acts]))
             bl.addStretch(1); self.cards.append((card, [b for _l, bs in self.parts[-len(col):] for b in bs]))
         self.more = []                                       # เหมือน cards แต่ขึ้นเฉพาะตอนค้นหา
         if more:
             card = QFrame(self.body); card.setObjectName("toolCard"); card.hide(); bl = QVBoxLayout(card); bl.setContentsMargins(6, 7, 6, 7); bl.setSpacing(0)
-            lab = QLabel(more[0]); lab.setObjectName("grpTitle"); lab.setFixedHeight(self.ROW_H - 3); lab.setContentsMargins(8, 0, 0, 2); bl.addWidget(lab)
+            lab = QLabel(tr(more[0])); lab.setObjectName("grpTitle"); lab.setFixedHeight(self.ROW_H - 3); lab.setContentsMargins(8, 0, 0, 2); bl.addWidget(lab)
             self.more = [(card, lab, [self._item(a, bl, keep=False) for a in more[1]])]; bl.addStretch(1)
-        self.none = QLabel("ไม่พบเครื่องมือที่ค้นหา", self); self.none.setObjectName("sub"); self.none.setAlignment(Qt.AlignCenter); self.none.hide()
+        self.none = QLabel(tr("ไม่พบเครื่องมือที่ค้นหา"), self); self.none.setObjectName("sub"); self.none.setAlignment(Qt.AlignCenter); self.none.hide()
         sc = QScrollArea(); sc.setObjectName("allScroll"); sc.setWidget(self.body); sc.setWidgetResizable(True)
         sc.setFrameShape(QFrame.NoFrame); sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.scroll = sc
         v.addWidget(sc, 1); v.addWidget(self.none)
@@ -427,7 +428,7 @@ class AllTools(QFrame):
             self.foot_groups.append([])
             for title, acts in row:
                 g = QWidget(self.foot); h = QHBoxLayout(g); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(5)
-                lab = QLabel(title); lab.setObjectName("grpTitle"); lab.setContentsMargins(8, 0, 6, 0); h.addWidget(lab)
+                lab = QLabel(tr(title)); lab.setObjectName("grpTitle"); lab.setContentsMargins(8, 0, 6, 0); h.addWidget(lab)
                 self.parts.append((lab, [self._item(a, h, chip=True) for a in acts])); self.foot_groups[-1].append((g, lab))
         self.line = QFrame(); self.line.setObjectName("toolSep"); self.line.setFixedHeight(1)
         v.addWidget(self.line); v.addWidget(self.foot)
@@ -647,7 +648,7 @@ class EdgeTab(QAbstractButton):
 
     def __init__(self, text: str):
         super().__init__()
-        self.setText(text); self.setCursor(Qt.PointingHandCursor)
+        self.setText(tr(text)); self.setCursor(Qt.PointingHandCursor)
         self.setFixedWidth(34)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
 
@@ -776,10 +777,10 @@ def build_inspector(frame: QWidget, title: str, subtitle: str, font_box, font_la
     frame.setObjectName("inspector")
     frame.setAttribute(Qt.WA_StyledBackground, True)
     v = QVBoxLayout(frame); v.setContentsMargins(16, 14, 16, 16); v.setSpacing(12)
-    t = QLabel(title); t.setObjectName("inspTitle")
+    t = QLabel(tr(title)); t.setObjectName("inspTitle")
     f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f)
     v.addWidget(t)
-    s = QLabel(subtitle); s.setObjectName("sub"); s.setWordWrap(True); v.addWidget(s)
+    s = QLabel(tr(subtitle)); s.setObjectName("sub"); s.setWordWrap(True); v.addWidget(s)
 
     def card(*ws):
         c = QFrame(); c.setObjectName("card")
@@ -882,7 +883,7 @@ class BusyOverlay(QWidget):
             self.setWindowFlags(Qt.Widget)
             self.setAttribute(Qt.WA_TranslucentBackground, False)
         self.setAttribute(Qt.WA_StyledBackground, modal)
-        self.title.setText(title); self.detail.setText(detail)
+        self.title.setText(tr(title)); self.detail.setText(tr(detail))
         self.set_progress(0)
         self._place(); self.show(); self.raise_(); self.spin.start()
 
@@ -892,7 +893,7 @@ class BusyOverlay(QWidget):
         self.pct.setToolTip(tr("ประมาณจากเวลาที่ใช้ครั้งก่อน (Tesseract ไม่รายงานความคืบหน้าภายในหน้า)") if estimated else "")
         self.bar.setValue(int(pct * 10))
         if detail is not None:
-            self.detail.setText(detail)
+            self.detail.setText(tr(detail))
 
     def stop(self):
         self.spin.stop(); self.hide(); self.on_cancel = None

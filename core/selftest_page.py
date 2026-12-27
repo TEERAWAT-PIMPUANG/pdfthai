@@ -8,7 +8,7 @@ import tempfile
 import pymupdf
 
 from . import textbox as TB
-from .selftest_gui import check, latin_font, sarabun
+from .selftest_gui import _drop, check, latin_font, sarabun
 
 W, H = 520, 740                # ขนาดหน้าที่ใช้เทียบ (ตามที่ตาเห็น)
 KINDS = ("highlight", "underline", "strike", "squiggly", "square", "circle", "line", "pen", "polygon", "note", "box", "own", "stamp", "file", "link",
@@ -747,11 +747,12 @@ def _(b):
         for page in (0, 1):
             see = lambda: (image_objects(w.doc[page])[0].rect * w.doc[page].rotation_matrix).normalize()
             w._place_images(page, pymupdf.Point(250, 300), "วางรูป", [("photo", lambda: data, None)]); r = see(); got = corners(w.doc[page].get_pixmap(alpha=False), r)
-            w._img_new = None; dlg = b.main.QFileDialog.getOpenFileName; b.main.QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (str(f), ""))
+            from PySide6.QtWidgets import QFileDialog
+            w._img_new = None; dlg = QFileDialog.getOpenFileName; QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (str(f), ""))
             try:
                 w._obj_action("objreplace", page, image_objects(w.doc[page])[0], None)
             finally:
-                b.main.QFileDialog.getOpenFileName = dlg
+                QFileDialog.getOpenFileName = dlg
             o = image_objects(w.doc[page])[0]; w._obj_action("objmove", page, o, o.rect + (15, 20, 15, 20)); q = see(); again = corners(w.doc[page].get_pixmap(alpha=False), q)
             if got != want or again != want or (r.height > r.width) != tall or (q.height > q.width) != tall:
                 bad.append(f"EXIF {turn} page {page + 1}: {got} / after replace and move {again}, should be {want}, size {r.width:.0f}x{r.height:.0f}")
@@ -768,3 +769,64 @@ def _(b):
     if len(w.doc[0].get_image_info()) != 1 or "เปิดไม่ได้ 1 รูป" not in w.state_label.text():
         bad.append(f"broken picture: {len(w.doc[0].get_image_info())} placed, told {w.state_label.text()!r}")
     return not bad, str(bad[:5] or "ok")
+
+
+@check("page list after every command that changes pages — rotate (top buttons, buttons on the picture twice, many pages), straighten, file dropped, copy and paste, from another window, blank, undo, redo: at once every picture has its page's shape, none overlap, a click hits the right page, the list does not jump")
+def _(b):
+    from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+    bad, tall, wide = [], (595, 842), (842, 595)
+
+    def doc(*sizes):
+        d = pymupdf.open()
+        for i, (w_, h) in enumerate(sizes):
+            d.new_page(width=w_, height=h).insert_text((72, 100), f"PAGE {i + 1} text", fontname="ar", fontfile=latin_font(), fontsize=24)
+        return d
+
+    def tidy(w, what):
+        """ไม่สลับหน้าต่าง ไม่ย่อขยาย: ผลต้องถูกทันที."""
+        th = w.thumbs; b.pump(30); n = th.count(); rs = [th.visualItemRect(th.item(i)) for i in range(n)]
+        gaps = {rs[i + 1].top() - rs[i].bottom() for i in range(n - 1)}; wrong = []
+        for i in range(n):
+            s, r = th.item(i).icon().availableSizes()[0], w.doc[i].rect
+            if abs(s.width() / s.height() - r.width / r.height) > 0.03 or not rs[i].contains(th._icon_rect(th.item(i))) or th.viewport().rect().contains(rs[i].center()) and th.itemAt(rs[i].center()) is not th.item(i):
+                wrong.append(i + 1)
+        if n != w.doc.page_count or len(gaps) != 1 or min(gaps) < 1 or wrong:
+            bad.append(f"{what}: {n} rows for {w.doc.page_count} pages, space between them {sorted(gaps)}, wrong picture {wrong[:5]}")
+    for sizes in ((wide,) * 3, (tall, wide, tall), (wide,) * 40):
+        w = b.win(doc(*sizes)); th = w.thumbs; name = f"{len(sizes)} pages: "; mid = len(sizes) // 2; tidy(w, name + "opened")
+        w.set_mode("select"); w.viewer.goto(mid); th.setCurrentRow(mid); b.pump(40)
+        spot = lambda i: th.visualItemRect(th.item(i)).top()
+        y = spot(mid); w._rotate_pages([mid], 90); tidy(w, name + "rotate one")
+        if len(sizes) > 5 and abs(spot(mid) - y) > 2:
+            bad.append(f"{name}the rotated page moved {spot(mid) - y} px in the list")
+        th.selectAll(); w.a_rot_r.trigger(); tidy(w, name + "rotate all"); w.undo(); tidy(w, name + "undo"); w.redo(); tidy(w, name + "redo")
+        th.clearSelection(); th.scrollToItem(th.item(mid)); b.pump(30); at = QPointF(th._icon_rect(th.item(mid)).center() - QPoint(30, 0))
+        b.qa.sendEvent(th.viewport(), QMouseEvent(QEvent.MouseMove, at, th.viewport().mapToGlobal(at), Qt.NoButton, Qt.NoButton, Qt.NoModifier)); b.pump(30)
+        turn = w.doc[mid].rotation; right = th.rot_bar.findChildren(b.main.QToolButton)[0]
+        for k in (1, 2):                      # กดปุ่มเดิมที่เดิมสองครั้งติดกัน ไม่ขยับเมาส์
+            if not th.rot_bar.isVisible() or th._hover_row != mid:
+                bad.append(f"{name}turn button gone before click {k}"); break
+            QTest.mouseClick(right, Qt.LeftButton); tidy(w, name + f"turn button, click {k}")
+            if not th.visualItemRect(th.item(mid)).contains(th.rot_bar.geometry()):
+                bad.append(f"{name}after click {k} the turn button lies on another page")
+        if (w.doc[mid].rotation - turn) % 360 != 180:
+            bad.append(f"{name}two clicks turned the page by {(w.doc[mid].rotation - turn) % 360}")
+        if len(sizes) > 5:
+            continue
+        md = QMimeData(); md.setUrls([QUrl.fromLocalFile(b.file(doc(tall, wide)))]); r = th.visualItemRect(th.item(0))
+        _drop(b, th.viewport(), md, QPoint(r.center().x(), r.bottom() - 4)); tidy(w, name + "file dropped")
+        th.clearSelection(); th.item(1).setSelected(True); th.item(2).setSelected(True); w.copy_pages(); w.paste_pages(0); tidy(w, name + "copy and paste")
+        w._rotate_pages([0, 1], -90); tidy(w, name + "rotate the pasted pages")
+        o = b.win(doc(wide, tall)); o.thumbs.selectAll(); w._pages_dropped(o.thumbs, 1); tidy(w, name + "dragged from another window"); w._rotate_pages([1], 90); tidy(w, name + "rotate a page from another window")
+        w.insert_blank(); tidy(w, name + "blank page"); w._rotate_pages([w.viewer.current], 90); tidy(w, name + "rotate the blank page")
+        for st in w._states() + o._states():
+            st.dirty = False
+        o.close()
+    d = doc(tall, tall, tall); d[1].insert_text((300, 500), "SIDEWAYS WORDS", fontname="ar", fontfile=latin_font(), fontsize=20, rotate=90); d[1].set_rotation(90)
+    w = b.win(d); w.set_mode("edittext"); w.viewer.goto(1); tidy(w, "turned page opened"); p = next((p for p in w.viewer.paras_on(1) if "SIDEWAYS" in p.text), None)
+    if p is None or w._straight("edittext", 1, pymupdf.Rect(p.bbox)) is None or w.doc[1].rotation:
+        bad.append(f"the turned page is not straightened for editing: {p and p.text}, turned {w.doc[1].rotation}")
+    tidy(w, "straighten to edit")
+    return not bad, "; ".join(bad)[:900] or "ok"

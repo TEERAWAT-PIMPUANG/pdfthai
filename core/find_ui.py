@@ -186,7 +186,7 @@ class FindPanel(QWidget):
                     if f.st is self.win.cur:
                         self._remark(f)
                         if f.late:
-                            f.late = False; self.win.state_label.setText(f"{f.status()} '{self.query}'")
+                            f.late = False; self.win.state_label.setText(tr(f"{f.status()} '{self.query}'"))
                     yield True
             f = self.file(self.win.cur)
             if f is not None and self.replacing and not f.located:
@@ -218,7 +218,7 @@ class FindPanel(QWidget):
         except Exception as e:                # ไฟล์ถูกแก้/ปิดระหว่างค้น: เริ่มใหม่อีกครั้งเมื่อนิ่ง
             self.timer.stop(); self.gen = None
             if self._sig() == self.sig:
-                self.info.setText(tr("[ผิดพลาด] ค้นหาไม่สำเร็จ") + f": {e}")
+                self.info.setText(tr(tr("[ผิดพลาด] ค้นหาไม่สำเร็จ") + f": {e}"))
             else:
                 self.late.start()
 
@@ -397,7 +397,7 @@ class FindPanel(QWidget):
                     w._rollback(st)
                 w.log("[ผิดพลาด]", f"แทนที่ไม่สำเร็จ: {e}")
                 self.search(self.query, fresh=False)
-                self.info.setText(tr("[แทนที่ไม่สำเร็จ] ไฟล์กลับเป็นเหมือนเดิม") + f": {e}")
+                self.info.setText(tr(tr("[แทนที่ไม่สำเร็จ] ไฟล์กลับเป็นเหมือนเดิม") + f": {e}"))
         t.timeout.connect(step); self.job = t
         w._busy_start(tr("กำลังแทนที่"), tr(f"{len(sel)} แห่ง ใน {f.name}"), modal=True, cancel=lambda: state.update(stop=True))
         self._buttons(len(sel)); t.start()

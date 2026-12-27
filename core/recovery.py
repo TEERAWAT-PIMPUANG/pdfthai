@@ -14,6 +14,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import keep
 from .safefile import stamp
 
 
@@ -92,7 +93,8 @@ class Orphan:
 
     @property
     def name(self) -> str:
-        return self.meta.get("name") or self.pdf.name
+        n = self.meta.get("name") or self.pdf.name; keep(self.meta.get("path"), n)
+        return n
 
     @property
     def when(self) -> float:

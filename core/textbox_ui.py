@@ -349,7 +349,7 @@ class FieldCombo(_FieldMixin, QComboBox):
         self._init_field(f, auto, turn)
         self.pw, self.rect_pt = pw, pymupdf_rect(f.rect)
         self.setEditable(f.editable)
-        self.addItems(list(f.choices))
+        self.addItems(list(f.choices))         # ตัวเลือกเป็นคำในไฟล์: ห้ามแปล (คำแปลจะถูกเขียนลงไฟล์)
         i = self.findText(f.value)
         self.setCurrentIndex(i)
         if i < 0 and f.editable:
@@ -421,13 +421,13 @@ class TextBoxPanel(QFrame):
         self._keep = False
         self.setObjectName("inspector"); self.setAttribute(Qt.WA_StyledBackground, True)
         v = QVBoxLayout(self); v.setContentsMargins(16, 14, 16, 16); v.setSpacing(12)
-        t = QLabel("กล่องข้อความ"); t.setObjectName("inspTitle"); self.title = t
+        t = QLabel(tr("กล่องข้อความ")); t.setObjectName("inspTitle"); self.title = t
         f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f); v.addWidget(t)
         self.sub = QLabel(""); self.sub.setObjectName("sub"); self.sub.setWordWrap(True); v.addWidget(self.sub)
 
         self.font_box = QComboBox(); self.font_box.setEditable(True); self.font_box.setInsertPolicy(QComboBox.NoInsert)
-        self.font_box.setToolTip("ฟอนต์ในเครื่อง (พิมพ์ชื่อเพื่อค้นหา)")
-        self.font_box.addItem("Sarabun (มากับโปรแกรม)", T.bundled_font())
+        self.font_box.setToolTip(tr("ฟอนต์ในเครื่อง (พิมพ์ชื่อเพื่อค้นหา)"))
+        self.font_box.addItem(tr("Sarabun (มากับโปรแกรม)"), T.bundled_font())
         try:
             from .fontdb import font_list
             for name, path in font_list():
@@ -452,19 +452,19 @@ class TextBoxPanel(QFrame):
             for w in ws:
                 cl.addWidget(w)
             return c
-        self.auto_box = QCheckBox("ขนาดอัตโนมัติ (ย่อให้พอดีช่อง)")
+        self.auto_box = QCheckBox(tr("ขนาดอัตโนมัติ (ย่อให้พอดีช่อง)"))
         self.auto_box.toggled.connect(lambda on: None if self._loading else self.auto_changed.emit(on))
         self.auto_box.hide()
         v.addWidget(card(self.font_box, self.size_box, self.auto_box, self.color_box, self.style_row))
-        self.b_all = QPushButton("ใช้รูปแบบนี้กับทุกช่องในไฟล์"); self.b_all.clicked.connect(self.all_clicked)
-        self.b_all.setToolTip("ตั้งฟอนต์/ขนาด/สีนี้ให้ช่องข้อความทุกช่อง รวมช่องที่ยังไม่ได้กรอก (Ctrl+Z ย้อนได้)")
+        self.b_all = QPushButton(tr("ใช้รูปแบบนี้กับทุกช่องในไฟล์")); self.b_all.clicked.connect(self.all_clicked)
+        self.b_all.setToolTip(tr("ตั้งฟอนต์/ขนาด/สีนี้ให้ช่องข้อความทุกช่อง รวมช่องที่ยังไม่ได้กรอก (Ctrl+Z ย้อนได้)"))
         self.b_all.hide(); v.addWidget(self.b_all)
         self.card2 = card(self.width_box, self.border_box, self.fill_box)
         v.addWidget(self.card2)
         self.status = QLabel(""); self.status.setWordWrap(True); self.status.setStyleSheet("font-weight:bold;")
         v.addWidget(self.status)
-        hint = QLabel("คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยายกล่อง • "
-                      "คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย")
+        hint = QLabel(tr("คลิกบนหน้า = กล่องใหม่ (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ลากจุดที่มุม/ขอบ = ย่อ-ขยายกล่อง • "
+                      "คลิกกล่อง = แก้ข้อความ • Delete = ลบกล่องที่เลือก • ค่าที่ตั้งไว้ใช้กับกล่องถัดไปด้วย"))
         hint.setObjectName("sub"); hint.setWordWrap(True); v.addWidget(hint)
         self.hint = hint
         self.kind = "comment"
@@ -475,7 +475,7 @@ class TextBoxPanel(QFrame):
             "พิมพ์ในช่องได้เลย แล้วปรับฟอนต์/ขนาด/สีที่นี่ เห็นผลทันที • Tab = ช่องถัดไป • Shift+Tab = ช่องก่อนหน้า • "
             "Enter หรือคลิกที่อื่น = เสร็จ • Esc = ยกเลิก • กลับมาแก้ทีหลัง: คลิกช่องนั้นอีกครั้ง")}
         v.addStretch(1)
-        self.b_del = QPushButton("ลบกล่องนี้"); self.b_del.clicked.connect(self.delete_clicked)
+        self.b_del = QPushButton(tr("ลบกล่องนี้")); self.b_del.clicked.connect(self.delete_clicked)
         v.addWidget(self.b_del)
         for w in (self.font_box, self.size_box, self.color_box, self.width_box, self.border_box, self.fill_box,
                   self.status, hint):
@@ -537,7 +537,7 @@ class TextBoxPanel(QFrame):
         self._loading = was
 
     def set_state(self, sub: str, status: str, can_delete: bool):
-        self.sub.setText(sub); self.status.setText(status); self.b_del.setEnabled(can_delete)
+        self.sub.setText(tr(sub)); self.status.setText(tr(status)); self.b_del.setEnabled(can_delete)
 
     def current(self) -> T.TBStyle:
         return T.TBStyle(font_name=self.font_box.currentText().replace(" (มากับโปรแกรม)", "").replace(" (bundled)", ""),

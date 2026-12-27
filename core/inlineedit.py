@@ -607,18 +607,18 @@ class InlineTextEditor(LiveText):
         # แถบควบคุม — MainWindow นำไปใส่แถบเครื่องมือ "แก้ข้อความ" (ไม่บังเนื้อหาบนหน้า)
         # แผงด้านขวา "ข้อความ" — MainWindow นำไปใส่แผงแก้ข้อความ (ไม่บังเนื้อหาบนหน้า)
         self.bar = QFrame()
-        b_ok = QPushButton("✓ ตกลง"); b_ok.setToolTip("Ctrl+Enter หรือคลิกที่อื่นบนหน้า"); b_ok.clicked.connect(self.commit)
-        b_no = QPushButton("✕ ยกเลิก"); b_no.setToolTip("Esc"); b_no.clicked.connect(self.cancel)
-        b_del = QPushButton("ลบย่อหน้า"); b_del.clicked.connect(self._delete)
-        self.ck_push = QCheckBox("ดันเนื้อหาด้านล่างลง"); self.ck_push.setChecked(self.opts.push)
-        self.ck_fit = QCheckBox("ย่อให้พอดีที่เดิม"); self.ck_fit.setChecked(self.opts.fit)
+        b_ok = QPushButton(tr("✓ ตกลง")); b_ok.setToolTip(tr("Ctrl+Enter หรือคลิกที่อื่นบนหน้า")); b_ok.clicked.connect(self.commit)
+        b_no = QPushButton(tr("✕ ยกเลิก")); b_no.setToolTip("Esc"); b_no.clicked.connect(self.cancel)
+        b_del = QPushButton(tr("ลบย่อหน้า")); b_del.clicked.connect(self._delete)
+        self.ck_push = QCheckBox(tr("ดันเนื้อหาด้านล่างลง")); self.ck_push.setChecked(self.opts.push)
+        self.ck_fit = QCheckBox(tr("ย่อให้พอดีที่เดิม")); self.ck_fit.setChecked(self.opts.fit)
         self.ck_push.toggled.connect(self._on_opts); self.ck_fit.toggled.connect(self._on_opts)
         self.font_box = QComboBox()
         self.font_box.setEditable(True)
         self.font_box.setInsertPolicy(QComboBox.NoInsert)
         self.font_box.setMinimumWidth(170)
-        self.font_box.setToolTip("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun")
-        self.font_box.addItem("ฟอนต์: อัตโนมัติ (แนะนำ)", None)
+        self.font_box.setToolTip(tr("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun"))
+        self.font_box.addItem(tr("ฟอนต์: อัตโนมัติ (แนะนำ)"), None)
         try:
             from .fontdb import font_list
             for name, path in font_list():
@@ -633,9 +633,9 @@ class InlineTextEditor(LiveText):
         self.edit.cursorPositionChanged.connect(self._sync_style)
         self.size_box = NumBox()
         self.size_box.setDecimals(1); self.size_box.setRange(4.0, 96.0); self.size_box.setSingleStep(0.5)
-        self.size_box.setPrefix("ขนาด "); self.size_box.setSuffix(" pt")
+        self.size_box.setPrefix(tr("ขนาด ")); self.size_box.setSuffix(" pt")
         self.size_box.setValue(round(self.size, 1))
-        self.size_box.setToolTip("ขนาดตัวอักษร (ทั้งย่อหน้า) — Ctrl+] ขยาย, Ctrl+[ ย่อ")
+        self.size_box.setToolTip(tr("ขนาดตัวอักษร (ทั้งย่อหน้า) — Ctrl+] ขยาย, Ctrl+[ ย่อ"))
         self.size_box.setMinimumWidth(120)
         self.size_box.valueChanged.connect(self._on_size)
         self.status = QLabel("")
@@ -643,11 +643,11 @@ class InlineTextEditor(LiveText):
         self.status.setMaximumWidth(380)   # ข้อความยาว (เช่นภาษาอังกฤษ) ไม่ดันแถบทั้งแถบไปซ่อน
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # จอแคบ: ตัดข้อความแทน (ดูเต็มที่ tooltip)
         self.status.setMinimumWidth(0)
-        self.font_label = QLabel(f"ฟอนต์: {_label(editor.fonts_for(self.original).label)}")
+        self.font_label = QLabel(tr(f"ฟอนต์: {_label(editor.fonts_for(self.original).label)}"))
         self.font_label.setMaximumWidth(320)
         self.font_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.font_label.setMinimumWidth(0)
-        hint = QLabel("หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากลูกศรกึ่งกลางขอบกรอบ = ปรับขนาดกรอบ • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร")
+        hint = QLabel(tr("หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากลูกศรกึ่งกลางขอบกรอบ = ปรับขนาดกรอบ • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร"))
         scan = any(getattr(ln, "ocr", False) for ln in para.lines)
         build_inspector(self.bar, "ข้อความ", f"{'ข้อความจากภาพสแกน' if scan else 'ย่อหน้า'} หน้า {para.page_no + 1}",
                         self.font_box, self.font_label, self.size_box, self.style_row, self.ck_push, self.ck_fit, self.status, hint,
@@ -736,7 +736,7 @@ class InlineTextEditor(LiveText):
 
     def _set_status(self, text: str):
         if hasattr(self, "status"):
-            self.status.setText(text)
+            self.status.setText(tr(text))
             self.status.setToolTip(self.status.text())  # ข้อความเต็มเมื่อถูกตัด
 
     # ---------------------------------------------------------------- events
@@ -790,9 +790,9 @@ class InlineTextEditor(LiveText):
         else:
             self._set_status(f"[พอดี] {res.lines} บรรทัด")
         warn = "[ฟอนต์แทน] " if res.font_kind in ("fallback", "substitute") else ""
-        self.font_label.setText(f"{warn}ฟอนต์: {_label(res.font_label)}")
+        self.font_label.setText(tr(f"{warn}ฟอนต์: {_label(res.font_label)}"))
         if res.scale < 0.999:   # ย่อให้พอดี: บอกขนาดจริงที่ได้
-            self.font_label.setText(f"{warn}ฟอนต์: {_label(res.font_label)} • ย่อเหลือ {self.size * self.uk * res.scale:.1f} pt")
+            self.font_label.setText(tr(f"{warn}ฟอนต์: {_label(res.font_label)} • ย่อเหลือ {self.size * self.uk * res.scale:.1f} pt"))
         self.font_label.setToolTip(self.font_label.text())
 
     def _delete(self):

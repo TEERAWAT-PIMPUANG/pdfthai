@@ -9,6 +9,7 @@ import re
 import pymupdf
 
 from . import textedit as T
+from .i18n import tr
 from .selftest_gui import check, latin_font, sarabun, scan_doc
 from .selftest_text import _bold, _kind, _lines, _norm, _para, _sheet, _zoom
 
@@ -401,10 +402,14 @@ def _(b):
         if said or w.dirty or words(f) != "ORIG MINE":
             bad.append(f"only the time changed: asked {len(said)}, {words(f)}")
         for label, want, dirty in (("ยกเลิก", "COLLEAGUE", True), ("บันทึกเป็นไฟล์ใหม่", "COLLEAGUE", False), ("บันทึกทับ", "ORIG MINE NEXT", False)):
-            f = Path(_page_with(b, "share.pdf", "ORIG MINE", "TWO")); w = b.win(); w.load(str(f)); _edit(w, "NEXT"); f.write_bytes(other); new = b.dir / "mine_new.pdf"; pick(new)
+            f = Path(_page_with(b, "share.pdf", "ORIG MINE", "TWO")); b.close(); w = b.win(); w.load(str(f)); _edit(w, "NEXT"); f.write_bytes(other); new = b.dir / "mine_new.pdf"; pick(new)
             said.clear(); _answers(w, said, label); w.save()
             if len(said) != 1 or "[" not in said[0] or words(f) != want or w.dirty != dirty or (label == "บันทึกเป็นไฟล์ใหม่" and words(new) != "ORIG MINE NEXT"):
                 bad.append(f"changed by someone else, {label}: asked {len(said)}, {words(f)}, dirty {w.dirty}")
+        for win, name, long in ((206, "a", True), (3, "a" * 300, True), (3, "a", False)):       # ชื่อยาวเกิน Windows ไม่ใช่ไดรฟ์หลุด
+            e = OSError(errno.ENOENT, "x", "tmp", None, "/" + name); e.winerror = win
+            if ("259" in SF.why(e)) != long:
+                bad.append(f"name of {len(name)} letters, error {win}: {SF.why(e)}")
         # เขียนไม่สำเร็จแต่ละแบบ
         before = f.read_bytes(); own = f.with_name(f.name + ".tmp"); own.write_bytes(b"own"); _edit(w, "LATER")
         def boom(no, win=None):
@@ -414,13 +419,14 @@ def _(b):
                     e.winerror = win
                 raise e
             return go
-        for what, name, no, win, say in (("drive full", "fsync", errno.ENOSPC, None, "เต็ม"), ("drive gone", "replace", errno.EIO, 64, "ไดรฟ์เครือข่ายหลุด"), ("open elsewhere", "replace", errno.EACCES, 32, "โปรแกรมอื่น"), ("may not write", "replace", errno.EACCES, 5, "ไม่มีสิทธิ์")):
+        for what, name, no, win, say in (("drive full", "fsync", errno.ENOSPC, None, "ที่เก็บไฟล์เต็ม หรือใช้เกินโควตา"), ("drive gone", "replace", errno.EIO, 64, "ติดต่อที่เก็บไฟล์ไม่ได้ — ไดรฟ์เครือข่ายหลุด หรือโฟลเดอร์ถูกย้าย"),
+                                         ("open elsewhere", "replace", errno.EACCES, 32, "ไฟล์นี้เปิดอยู่ในโปรแกรมอื่น หรือมีคนอื่นเปิดใช้อยู่"), ("may not write", "replace", errno.EACCES, 5, "ไม่มีสิทธิ์เขียนที่นี่ ไฟล์เป็นแบบอ่านอย่างเดียว หรือเปิดอยู่ในโปรแกรมอื่น")):
             said.clear(); setattr(SF.os, name, boom(no, win))
             try:
                 w.save()
             finally:
                 SF.os.replace, SF.os.fsync = keep[3], keep[4]
-            if len(said) != 1 or say not in said[0] or f.read_bytes() != before or not w.dirty or list(f.parent.glob("~*.tmp")) or "[บันทึกไม่สำเร็จ]" not in w.state_label.text():
+            if len(said) != 1 or tr(say) not in said[0] or f.read_bytes() != before or not w.dirty or list(f.parent.glob("~*.tmp")) or "[บันทึกไม่สำเร็จ]" not in w.state_label.text():
                 bad.append(f"{what}: {said}, file {'same' if f.read_bytes() == before else 'CHANGED'}, dirty {w.dirty}")
         old = Path(_page_with(b, "export.pdf", "OLD EXPORT")); pick(old); said.clear(); SF.os.fsync = boom(errno.ENOSPC)      # ส่งออกทับไฟล์เดิมแล้วไดรฟ์หลุด: ไฟล์เดิมต้องยังอยู่
         try:
@@ -595,3 +601,48 @@ def _(b):
         i18n.LANG = old
     left = [x for x in got if re.search("[\u0e00-\u0e7f]", x)]
     return not left and len(got) >= 3, f"{left or got}"
+
+
+@check("older fixes that had no test: status bar after the last file is closed, white covers between two lines, letters of lines that touch, OCR of a file with nothing to read")
+def _(b):
+    from PySide6.QtCore import QPointF
+    bad = []
+    w = b.win(_three()); high = w.statusBar().height()       # v0.6.73 เลขหน้า/ซูมของไฟล์ที่ปิดไปแล้วค้างอยู่
+    if not all(x.isVisible() for x in w._doc_status):
+        bad.append("page number and zoom are not on the status bar")
+    w.close_tab(0); b.pump(60)
+    if any(x.isVisible() for x in w._doc_status) or w.statusBar().height() != high:
+        bad.append(f"status bar still shows the closed file, height {high} -> {w.statusBar().height()}")
+    for fill, want in ((None, 1), ((1, 1, 1), 1), ((0.2, 0.2, 0.2), 2)):       # v0.6.27 พื้นขาวที่ทาลบตัวอักษร ถูกนับเป็นเส้นตาราง
+        d = pymupdf.open(); p = d.new_page()
+        for y, t in ((100, "The quick brown fox jumps over the lazy dog and runs"), (114, "far away over the hills where nobody can find it")):
+            p.insert_text((60, y), t, fontname="ar", fontfile=latin_font(), fontsize=11)
+        if fill:
+            p.draw_rect((60, 102, 330, 106.5), color=None, fill=fill)
+        n = len(T.paragraphs_on_page(p))
+        if n != want:
+            bad.append(f"two lines with a cover {fill} between them: {n} paragraphs ({want})")
+    d = pymupdf.open(); p = d.new_page()                                          # v0.6.52 คลิกบนตัวอักษร ได้ขอบกรอบของบรรทัดข้างๆ
+    for y, t, size in ((200, "HEADING gjpqy", 20), (212, "small words right below it", 10), (223, "OTHER HEAD", 14)):
+        p.insert_text((60, y), t, fontname="ar", fontfile=latin_font(), fontsize=size)
+    w = b.win(d, mode="edittext"); pw = w.viewer.pages[0]; ps = w.viewer.paras_on(0); near = 0
+    for pa in ps:
+        r = pymupdf.Rect(pa.bbox); steps = [r.y0 + 0.5 + k * (r.height - 1) / 8 for k in range(9)]
+        for y in steps:
+            pt = pymupdf.Point(r.x0 + 12, y); q = pw.disp_rect(pymupdf.Rect(pt, pt + (0.1, 0.1))).topLeft(); mine = w.viewer.para_at(0, pw.to_pdf(q.toPoint())); hit = pw.para_edge(QPointF(q))
+            near += any(o is not mine and pw.para_frame(o).adjusted(-4, -4, 4, 4).contains(QPointF(q)) for o in ps)
+            if mine is not None and hit is not None and hit is not mine:
+                bad.append(f"on the letters of {mine.text[:12]!r} the frame of {hit.text[:12]!r} is taken"); break
+    if len(ps) < 2 or not near:
+        bad.append(f"the lines do not touch: {len(ps)} paragraphs, {near} points near another frame")
+    w = b.win(_three()); w.load(b.file(_three())); w.run_ocr_all(); b.until(lambda: not w.busy_active(), 30); b.pump(60)       # v0.6.56 ไม่มีอะไรต้องอ่าน แต่ขึ้นว่าแก้ไขแล้ว
+    if any(st.dirty or st.history for st in w._states()):
+        bad.append(f"OCR with nothing to read marks the files as changed: {[(st.dirty, len(st.history)) for st in w._states()]}")
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+def _three():
+    d = pymupdf.open()
+    for t in ("ONE page of words", "TWO page of words", "THREE page of words"):
+        d.new_page().insert_text((72, 100), t + " that needs no reading at all", fontname="ar", fontfile=latin_font(), fontsize=12)
+    return d

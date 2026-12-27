@@ -21,7 +21,7 @@ def columns(w) -> list:
     two = lambda name, a, b: (name, [keys_of(a), keys_of(b)])
     last = lambda name, a, b: (name, [keys_of(a), keys_of(b)[-1:]])                 # Ctrl = / - : ปุ่มนำหน้าเหมือนกัน เขียนครั้งเดียว
     return [
-        [("ไฟล์", [one(a) for a in (w.a_open, w.a_recent, w.a_save, w.a_saveas, w.a_print, w.a_compare, w.a_txt, w.a_props, w.a_close, w.a_close_all, w.a_reopen, w.a_next_tab, w.a_prev_tab, w.a_exit)]),
+        [("ไฟล์", [one(a) for a in (w.a_open, w.a_recent, w.a_save, w.a_saveas, w.a_saveother, w.a_print, w.a_compare, w.a_txt, w.a_props, w.a_close, w.a_close_all, w.a_reopen, w.a_next_tab, w.a_prev_tab, w.a_exit)]),
          ("หน้าต่างเปรียบเทียบ", [("จุดต่างถัดไป / ก่อนหน้า", [("F8",), ("Shift", "F8")])])],
         [("เครื่องมือ (กดตัวเดียว)", [one(m["edittext"]), one(m["textbox"]), one(m["highlight"], "ไฮไลต์")]
           + [one(m[k]) for k in ("underline", "strike", "comment", "note")] + [one(w.a_stamp)]
@@ -63,7 +63,7 @@ class KeySheet(QFrame):
         self.scroll.setFrameShape(QFrame.NoFrame); v.addWidget(self.scroll, 1); self.head = head
 
     def _row(self, name, keys):
-        name = tr(name).rstrip("…"); h = QHBoxLayout(); h.setSpacing(3); lab = QLabel(name); lab.setFixedHeight(self.ROW_H); h.addWidget(lab); h.addSpacing(14); h.addStretch(1)
+        name = tr(name).rstrip("…"); h = QHBoxLayout(); h.setSpacing(3); lab = QLabel(tr(name)); lab.setFixedHeight(self.ROW_H); h.addWidget(lab); h.addSpacing(14); h.addStretch(1)
         for i, combo in enumerate(keys):
             if i:
                 s = QLabel("/"); s.setObjectName("sub"); h.addWidget(s)

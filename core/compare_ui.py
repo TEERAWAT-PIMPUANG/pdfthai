@@ -12,12 +12,13 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
-from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from . import chrome
 from . import compare as C, onscreen, safefile
-from .i18n import tr
+from .dialogs import ask_pdf_name, pick_file
+from .i18n import keep, tr
 from .upright import upright
 from .ocr import OcrJob, _group_lines, read_words, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
 
@@ -263,7 +264,7 @@ class Pane(QAbstractScrollArea):
     def dropEvent(self, e):
         f = next((u.toLocalFile() for u in e.mimeData().urls() if u.toLocalFile().lower().endswith(".pdf")), None)
         if f:
-            e.acceptProposedAction(); QTimer.singleShot(0, lambda: self.dropped.emit(f))
+            keep(f); e.acceptProposedAction(); QTimer.singleShot(0, lambda: self.dropped.emit(f))
 
 
 class CompareWindow(QMainWindow):
@@ -289,7 +290,7 @@ class CompareWindow(QMainWindow):
             cb.activated.connect(lambda i, s=s: self._picked(s, i)); top.addWidget(cb, 1); self.combos.append(cb)
         self.go_btn = QPushButton(tr("เปรียบเทียบ")); self.go_btn.setObjectName("okBtn"); self.go_btn.clicked.connect(self.start); top.addWidget(self.go_btn)
         for t, tip, fn in (("−", "ย่อ", lambda: self.set_zoom(self.panes[0].zoom / 1.2)), ("+", "ขยาย", lambda: self.set_zoom(self.panes[0].zoom * 1.2)), (tr("พอดี"), "กว้างพอดี", self.fit)):
-            b = QPushButton(t); b.setToolTip(tr(tip)); b.clicked.connect(lambda _=False, f=fn: f()); top.addWidget(b)
+            b = QPushButton(tr(t)); b.setToolTip(tr(tip)); b.clicked.connect(lambda _=False, f=fn: f()); top.addWidget(b)
         self.split = QSplitter(Qt.Horizontal); v.addWidget(self.split, 1)
         self.panes = [Pane(0), Pane(1)]
         for s, p in enumerate(self.panes):
@@ -356,7 +357,7 @@ class CompareWindow(QMainWindow):
     def _picked(self, s, i):
         o = self.combos[s].itemData(i)
         if o == "browse":
-            f, _ = QFileDialog.getOpenFileName(self, tr("เลือกไฟล์ PDF"), "", "PDF (*.pdf)")
+            f = pick_file(self, "เลือกไฟล์ PDF")
             if f:
                 self.set_file(s, f)
             else:
@@ -402,7 +403,7 @@ class CompareWindow(QMainWindow):
         if doc is None or not doc.page_count:
             raise ValueError(tr(res.why or "เปิดไฟล์ไม่ได้"))
         if res.lost or res.unsure:
-            QMessageBox.warning(self, tr("เปรียบเทียบไฟล์"), f"{name}\n\n" + lost_note(res))
+            QMessageBox.warning(self, tr("เปรียบเทียบไฟล์"), tr(f"{name}\n\n" + lost_note(res)))
         doc = pymupdf.open("pdf", doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE))
         try:
             if any(fix_document(doc)):
@@ -422,7 +423,7 @@ class CompareWindow(QMainWindow):
             try:
                 d = self._load(s)
             except Exception as e:
-                QMessageBox.warning(self, tr("เปรียบเทียบไฟล์"), f"{self.picks[s][2]}\n{e}"); return
+                QMessageBox.warning(self, tr("เปรียบเทียบไฟล์"), tr(f"{self.picks[s][2]}\n{e}")); return
             if d is None:
                 return
             docs.append(d)
@@ -468,7 +469,7 @@ class CompareWindow(QMainWindow):
             self._stop(); self._done(e.value); return
         except Exception as e:
             self._stop(); self._buttons()
-            self.summary.setText(tr("[ผิดพลาด] เปรียบเทียบไม่สำเร็จ") + f": {e}"); return
+            self.summary.setText(tr(tr("[ผิดพลาด] เปรียบเทียบไม่สำเร็จ") + f": {e}")); return
         self.timer.setInterval(40 if text == "" else 0)        # รอ OCR: ไม่กินซีพียู
         if text:
             self.busy.set_progress(100 * f, tr(text))
@@ -654,7 +655,7 @@ class CompareWindow(QMainWindow):
     def save_report(self):
         base = Path(self.picks[1][1]).parent if self.picks[1][0] == "file" else getattr(self.picks[1][1], "path", None) and Path(self.picks[1][1].path).parent
         name = f"compare_{Path(self.names[1]).stem}.pdf"
-        f, _ = QFileDialog.getSaveFileName(self, tr("บันทึกรายงาน PDF"), str(Path(base) / name) if base else name, "PDF (*.pdf)")
+        f = ask_pdf_name(self, tr("บันทึกรายงาน PDF"), str(Path(base) / name) if base else name)
         if not f:
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)

@@ -1,11 +1,12 @@
 """หน้าต่างตั้งค่า: ลายเซ็น/ตรายาง, รหัสผ่าน, ลายน้ำ, หัว-ท้ายกระดาษ, รูปภาพ -> PDF."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pymupdf
 
-from .i18n import tr
+from .i18n import keep, tr, trs
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -21,8 +22,8 @@ from .printjob import parse_range
 
 def _buttons(dlg, ok_text="ตกลง"):
     bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-    bb.button(QDialogButtonBox.Ok).setText(ok_text)
-    bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
+    bb.button(QDialogButtonBox.Ok).setText(tr(ok_text))
+    bb.button(QDialogButtonBox.Cancel).setText(tr("ยกเลิก"))
     bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject)
     return bb
 
@@ -31,11 +32,11 @@ class PageRangeBox(QGroupBox):
     """เลือกหน้า: ทุกหน้า / กำหนดเอง."""
 
     def __init__(self, page_count: int, title="ใช้กับหน้า"):
-        super().__init__(title)
+        super().__init__(tr(title))
         self.n = page_count
         h = QHBoxLayout(self)
-        self.cb = QComboBox(); self.cb.addItems(["ทุกหน้า", "กำหนดเอง"])
-        self.ed = QLineEdit(placeholderText="เช่น 1-3, 5")
+        self.cb = QComboBox(); self.cb.addItems(trs(["ทุกหน้า", "กำหนดเอง"]))
+        self.ed = QLineEdit(placeholderText=tr("เช่น 1-3, 5"))
         self.ed.setEnabled(False)
         self.cb.currentIndexChanged.connect(lambda i: self.ed.setEnabled(i == 1))
         h.addWidget(self.cb); h.addWidget(self.ed, 1)
@@ -59,7 +60,7 @@ class ColorButton(QPushButton):
         pm = QPixmap(18, 18); pm.fill(QColor(r, g, b)); self.setIcon(QIcon(pm))
 
     def _pick(self):
-        c = QColorDialog.getColor(QColor(*(int(v * 255) for v in self.color)), self, "เลือกสี")
+        c = QColorDialog.getColor(QColor(*(int(v * 255) for v in self.color)), self, tr("เลือกสี"))
         if c.isValid():
             self.color = (c.redF(), c.greenF(), c.blueF()); self._paint()
 
@@ -115,11 +116,11 @@ class StampDialog(QDialog):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle("ลายเซ็น / ตรายาง")
+        self.setWindowTitle(tr("ลายเซ็น / ตรายาง"))
         self.resize(620, 460)
         self.chosen: Path | None = None
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(f"คลังของคุณ (เก็บไว้ที่ {pt.stamp_dir()})"))
+        v.addWidget(QLabel(tr(f"คลังของคุณ (เก็บไว้ที่ {pt.stamp_dir()})")))
         self.lst = QListWidget(); self.lst.setViewMode(QListWidget.IconMode)
         self.lst.setIconSize(QSize(160, 80)); self.lst.setResizeMode(QListWidget.Adjust)
         self.lst.setSpacing(8); self.lst.itemDoubleClicked.connect(lambda _: self._use())
@@ -127,13 +128,13 @@ class StampDialog(QDialog):
         h = QHBoxLayout(); v.addLayout(h)
         for text, fn in (("วาดลายเซ็นใหม่…", self._draw), ("เพิ่มจากไฟล์รูป…", self._import),
                          ("ลบ", self._delete)):
-            b = QPushButton(text); b.clicked.connect(fn); h.addWidget(b)
+            b = QPushButton(tr(text)); b.clicked.connect(fn); h.addWidget(b)
         h.addStretch(1)
-        self.btn_use = QPushButton("ใช้รายการนี้ → คลิกบนหน้าเพื่อวาง")
+        self.btn_use = QPushButton(tr("ใช้รายการนี้ → คลิกบนหน้าเพื่อวาง"))
         self.btn_use.setDefault(True); self.btn_use.clicked.connect(self._use)
         h.addWidget(self.btn_use)
-        v.addWidget(QLabel("วิธีวาง: คลิกตรงจุดที่ต้องการ (กว้าง 120 pt) หรือลากกรอบเพื่อกำหนดขนาดเอง • "
-                           "วางได้หลายจุด กด Esc หรือปุ่ม 'เลือก' เพื่อหยุด"))
+        v.addWidget(QLabel(tr("วิธีวาง: คลิกตรงจุดที่ต้องการ (กว้าง 120 pt) หรือลากกรอบเพื่อกำหนดขนาดเอง • "
+                           "วางได้หลายจุด กด Esc หรือปุ่ม 'เลือก' เพื่อหยุด")))
         self._reload()
 
     def _reload(self):
@@ -146,37 +147,36 @@ class StampDialog(QDialog):
         self.btn_use.setEnabled(self.lst.count() > 0)
 
     def _draw(self):
-        d = QDialog(self); d.setWindowTitle("วาดลายเซ็น")
+        d = QDialog(self); d.setWindowTitle(tr("วาดลายเซ็น"))
         v = QVBoxLayout(d); pad = SignaturePad(); v.addWidget(pad)
         h = QHBoxLayout(); v.addLayout(h)
-        name = QLineEdit(placeholderText="ชื่อ เช่น ลายเซ็น ธีรวัฒน์"); h.addWidget(QLabel("ชื่อ:")); h.addWidget(name, 1)
-        clr = QPushButton("ล้าง"); clr.clicked.connect(lambda: (pad.paths.clear(), pad.update())); h.addWidget(clr)
+        name = QLineEdit(placeholderText=tr("ชื่อ เช่น ลายเซ็นผู้จัดการ")); h.addWidget(QLabel(tr("ชื่อ:"))); h.addWidget(name, 1)
+        clr = QPushButton(tr("ล้าง")); clr.clicked.connect(lambda: (pad.paths.clear(), pad.update())); h.addWidget(clr)
         v.addWidget(_buttons(d, "บันทึกลงคลัง"))
         if d.exec() == QDialog.Accepted:
             data = pad.png_bytes()
             if not data:
-                QMessageBox.information(self, "วาดลายเซ็น", "ยังไม่ได้วาด"); return
-            pt.save_stamp_png(data, name.text() or "ลายเซ็น")
+                QMessageBox.information(self, tr("วาดลายเซ็น"), tr("ยังไม่ได้วาด")); return
+            pt.save_stamp_png(data, name.text() or tr("ลายเซ็น"))
             self._reload()
 
     def _import(self):
-        f, _ = QFileDialog.getOpenFileName(self, "เลือกรูปลายเซ็น/ตรายาง", "",
-                                           "รูปภาพ (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
+        f = pick_file(self, "เลือกรูปลายเซ็น/ตรายาง", "รูปภาพ (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
         if not f:
             return
-        name, ok = QInputDialog.getText(self, "ชื่อ", "ตั้งชื่อ:", text=Path(f).stem)
+        name, ok = QInputDialog.getText(self, tr("ชื่อ"), tr("ตั้งชื่อ:"), text=Path(f).stem)
         if not ok:
             return
-        rm = QMessageBox.question(self, "พื้นหลัง", "ทำพื้นหลังสีขาวให้โปร่งใส?\n(แนะนำสำหรับลายเซ็น/ตรายางที่สแกนมา)")
+        rm = QMessageBox.question(self, tr("พื้นหลัง"), tr("ทำพื้นหลังสีขาวให้โปร่งใส?\n(แนะนำสำหรับลายเซ็น/ตรายางที่สแกนมา)"))
         try:
             pt.add_stamp_from_image(f, name or Path(f).stem, remove_white=rm == QMessageBox.Yes)
         except Exception as e:
-            QMessageBox.warning(self, "เพิ่มรูป", f"เปิดรูปไม่ได้:\n{e}"); return
+            QMessageBox.warning(self, tr("เพิ่มรูป"), tr(f"เปิดรูปไม่ได้:\n{e}")); return
         self._reload()
 
     def _delete(self):
         it = self.lst.currentItem()
-        if it and QMessageBox.question(self, "ลบ", f"ลบ '{it.text()}' ออกจากคลัง?") == QMessageBox.Yes:
+        if it and QMessageBox.question(self, tr("ลบ"), tr(f"ลบ '{it.text()}' ออกจากคลัง?")) == QMessageBox.Yes:
             Path(it.data(Qt.UserRole)).unlink(missing_ok=True); self._reload()
 
     def _use(self):
@@ -189,24 +189,24 @@ class StampDialog(QDialog):
 class SecurityDialog(QDialog):
     def __init__(self, parent, current: dict | None):
         super().__init__(parent)
-        self.setWindowTitle("รหัสผ่านและสิทธิ์")
+        self.setWindowTitle(tr("รหัสผ่านและสิทธิ์"))
         v = QVBoxLayout(self)
-        self.ck_open = QCheckBox("ต้องใส่รหัสผ่านเพื่อเปิดไฟล์")
-        self.ed_open = QLineEdit(echoMode=QLineEdit.Password, placeholderText="รหัสเปิดไฟล์")
-        self.ck_perm = QCheckBox("จำกัดสิทธิ์ (ต้องใช้รหัสเจ้าของเพื่อปลดล็อก)")
-        self.ed_owner = QLineEdit(echoMode=QLineEdit.Password, placeholderText="รหัสเจ้าของ (ห้ามซ้ำกับรหัสเปิดไฟล์)")
-        self.ck_print = QCheckBox("อนุญาตให้พิมพ์"); self.ck_print.setChecked(True)
-        self.ck_copy = QCheckBox("อนุญาตให้คัดลอกข้อความ/รูป")
-        self.ck_edit = QCheckBox("อนุญาตให้แก้ไขเอกสาร")
-        self.ck_annot = QCheckBox("อนุญาตให้คอมเมนต์และกรอกฟอร์ม"); self.ck_annot.setChecked(True)
-        self.ck_none = QCheckBox("ไม่ใช้รหัสผ่าน (ลบการป้องกันออกตอนบันทึก)")
-        g = QGroupBox("รหัสเปิดไฟล์"); gl = QVBoxLayout(g); gl.addWidget(self.ck_open); gl.addWidget(self.ed_open); v.addWidget(g)
-        g = QGroupBox("สิทธิ์การใช้งาน"); gl = QVBoxLayout(g)
+        self.ck_open = QCheckBox(tr("ต้องใส่รหัสผ่านเพื่อเปิดไฟล์"))
+        self.ed_open = QLineEdit(echoMode=QLineEdit.Password, placeholderText=tr("รหัสเปิดไฟล์"))
+        self.ck_perm = QCheckBox(tr("จำกัดสิทธิ์ (ต้องใช้รหัสเจ้าของเพื่อปลดล็อก)"))
+        self.ed_owner = QLineEdit(echoMode=QLineEdit.Password, placeholderText=tr("รหัสเจ้าของ (ห้ามซ้ำกับรหัสเปิดไฟล์)"))
+        self.ck_print = QCheckBox(tr("อนุญาตให้พิมพ์")); self.ck_print.setChecked(True)
+        self.ck_copy = QCheckBox(tr("อนุญาตให้คัดลอกข้อความ/รูป"))
+        self.ck_edit = QCheckBox(tr("อนุญาตให้แก้ไขเอกสาร"))
+        self.ck_annot = QCheckBox(tr("อนุญาตให้คอมเมนต์และกรอกฟอร์ม")); self.ck_annot.setChecked(True)
+        self.ck_none = QCheckBox(tr("ไม่ใช้รหัสผ่าน (ลบการป้องกันออกตอนบันทึก)"))
+        g = QGroupBox(tr("รหัสเปิดไฟล์")); gl = QVBoxLayout(g); gl.addWidget(self.ck_open); gl.addWidget(self.ed_open); v.addWidget(g)
+        g = QGroupBox(tr("สิทธิ์การใช้งาน")); gl = QVBoxLayout(g)
         for w in (self.ck_perm, self.ed_owner, self.ck_print, self.ck_copy, self.ck_edit, self.ck_annot):
             gl.addWidget(w)
         v.addWidget(g)
         v.addWidget(self.ck_none)
-        v.addWidget(QLabel("ใช้การเข้ารหัส AES-256 • มีผลเมื่อกดบันทึก • ถ้าลืมรหัส จะเปิดไฟล์ไม่ได้อีก"))
+        v.addWidget(QLabel(tr("ใช้การเข้ารหัส AES-256 • มีผลเมื่อกดบันทึก • ถ้าลืมรหัส จะเปิดไฟล์ไม่ได้อีก")))
         v.addWidget(_buttons(self))
         for ck in (self.ck_open, self.ck_perm, self.ck_none):
             ck.toggled.connect(self._sync)
@@ -254,16 +254,16 @@ class SecurityDialog(QDialog):
     def accept(self):
         if not self.ck_none.isChecked():
             if self.ck_open.isChecked() and len(self.ed_open.text()) < 4:
-                QMessageBox.warning(self, "รหัสผ่าน", "รหัสเปิดไฟล์ต้องยาวอย่างน้อย 4 ตัว"); return
+                QMessageBox.warning(self, tr("รหัสผ่าน"), tr("รหัสเปิดไฟล์ต้องยาวอย่างน้อย 4 ตัว")); return
             if self.ck_perm.isChecked():
                 if len(self.ed_owner.text()) < 4:
-                    QMessageBox.warning(self, "รหัสผ่าน", "รหัสเจ้าของต้องยาวอย่างน้อย 4 ตัว"); return
+                    QMessageBox.warning(self, tr("รหัสผ่าน"), tr("รหัสเจ้าของต้องยาวอย่างน้อย 4 ตัว")); return
                 if self.ck_open.isChecked() and self.ed_owner.text() == self.ed_open.text():
-                    QMessageBox.warning(self, "รหัสผ่าน", "รหัสเจ้าของต้องไม่ซ้ำกับรหัสเปิดไฟล์"); return
+                    QMessageBox.warning(self, tr("รหัสผ่าน"), tr("รหัสเจ้าของต้องไม่ซ้ำกับรหัสเปิดไฟล์")); return
             if self.ck_open.isChecked():
-                again, ok = QInputDialog.getText(self, "ยืนยัน", "พิมพ์รหัสเปิดไฟล์อีกครั้ง:", QLineEdit.Password)
+                again, ok = QInputDialog.getText(self, tr("ยืนยัน"), tr("พิมพ์รหัสเปิดไฟล์อีกครั้ง:"), QLineEdit.Password)
                 if not ok or again != self.ed_open.text():
-                    QMessageBox.warning(self, "รหัสผ่าน", "รหัสเปิดไฟล์ไม่ตรงกัน"); return
+                    QMessageBox.warning(self, tr("รหัสผ่าน"), tr("รหัสเปิดไฟล์ไม่ตรงกัน")); return
         super().accept()
 
 
@@ -271,22 +271,22 @@ class SecurityDialog(QDialog):
 class WatermarkDialog(QDialog):
     def __init__(self, parent, page_count: int):
         super().__init__(parent)
-        self.setWindowTitle("ใส่ลายน้ำ")
+        self.setWindowTitle(tr("ใส่ลายน้ำ"))
         f = QFormLayout(self)
-        self.ed = QLineEdit("สำเนา"); f.addRow("ข้อความ:", self.ed)
-        f.addRow("", QLabel("ขึ้นบรรทัดใหม่ด้วย \\n เช่น สำเนา\\nห้ามเผยแพร่"))
-        self.sp_size = IntBox(); self.sp_size.setRange(10, 200); self.sp_size.setValue(72); f.addRow("ขนาดตัวอักษร:", self.sp_size)
-        self.color = ColorButton((0.75, 0.0, 0.0)); f.addRow("สี:", self.color)
+        self.ed = QLineEdit(tr("สำเนา")); f.addRow(tr("ข้อความ:"), self.ed)
+        f.addRow("", QLabel(tr("ขึ้นบรรทัดใหม่ด้วย \\n เช่น สำเนา\\nห้ามเผยแพร่")))
+        self.sp_size = IntBox(); self.sp_size.setRange(10, 200); self.sp_size.setValue(72); f.addRow(tr("ขนาดตัวอักษร:"), self.sp_size)
+        self.color = ColorButton((0.75, 0.0, 0.0)); f.addRow(tr("สี:"), self.color)
         self.sl = QSlider(Qt.Horizontal); self.sl.setRange(5, 100); self.sl.setValue(25)
         self.lb = QLabel("25%"); self.sl.valueChanged.connect(lambda v: self.lb.setText(f"{v}%"))
-        h = QHBoxLayout(); h.addWidget(self.sl); h.addWidget(self.lb); f.addRow("ความทึบ:", h)
-        self.cb_angle = QComboBox(); self.cb_angle.addItems(["เฉียง 45°", "แนวนอน 0°", "เฉียง -45°", "แนวตั้ง 90°"])
-        f.addRow("มุม:", self.cb_angle)
-        self.ck_bold = QCheckBox("ตัวหนา"); self.ck_bold.setChecked(True); f.addRow("", self.ck_bold)
-        self.cb_layer = QComboBox(); self.cb_layer.addItems(["ทับบนเนื้อหา (เห็นแน่นอน แม้เป็นไฟล์สแกน)", "อยู่ใต้เนื้อหา"])
-        f.addRow("ตำแหน่ง:", self.cb_layer)
+        h = QHBoxLayout(); h.addWidget(self.sl); h.addWidget(self.lb); f.addRow(tr("ความทึบ:"), h)
+        self.cb_angle = QComboBox(); self.cb_angle.addItems(trs(["เฉียง 45°", "แนวนอน 0°", "เฉียง -45°", "แนวตั้ง 90°"]))
+        f.addRow(tr("มุม:"), self.cb_angle)
+        self.ck_bold = QCheckBox(tr("ตัวหนา")); self.ck_bold.setChecked(True); f.addRow("", self.ck_bold)
+        self.cb_layer = QComboBox(); self.cb_layer.addItems(trs(["ทับบนเนื้อหา (เห็นแน่นอน แม้เป็นไฟล์สแกน)", "อยู่ใต้เนื้อหา"]))
+        f.addRow(tr("ตำแหน่ง:"), self.cb_layer)
         self.rng = PageRangeBox(page_count); f.addRow(self.rng)
-        f.addRow(_buttons(self, "ใส่ลายน้ำ"))
+        ok = _buttons(self, "ใส่ลายน้ำ"); f.addRow(ok)
 
     def value(self) -> tuple[pt.Watermark, list[int]]:
         angle = {0: 45, 1: 0, 2: -45, 3: 90}[self.cb_angle.currentIndex()]
@@ -299,36 +299,36 @@ class WatermarkDialog(QDialog):
 class HeaderFooterDialog(QDialog):
     def __init__(self, parent, page_count: int, file_name: str):
         super().__init__(parent)
-        self.setWindowTitle("หัว-ท้ายกระดาษ / เลขหน้า / Bates")
+        self.setWindowTitle(tr("หัว-ท้ายกระดาษ / เลขหน้า / Bates"))
         self.file_name = file_name
         v = QVBoxLayout(self)
-        g = QGroupBox("ข้อความ (เว้นว่างได้)"); grid = QGridLayout(g); v.addWidget(g)
+        g = QGroupBox(tr("ข้อความ (เว้นว่างได้)")); grid = QGridLayout(g); v.addWidget(g)
         for c, t in enumerate(("ซ้าย", "กลาง", "ขวา")):
-            grid.addWidget(QLabel(t), 0, c + 1, alignment=Qt.AlignCenter)
+            grid.addWidget(QLabel(tr(t)), 0, c + 1, alignment=Qt.AlignCenter)
         self.eds = {}
         for r, (row, label) in enumerate((("h", "หัวกระดาษ"), ("f", "ท้ายกระดาษ"))):
-            grid.addWidget(QLabel(label), r + 1, 0)
+            grid.addWidget(QLabel(tr(label)), r + 1, 0)
             for c, col in enumerate("lcr"):
                 ed = QLineEdit(); self.eds[row + col] = ed; grid.addWidget(ed, r + 1, c + 1)
-        self.eds["fc"].setText("หน้า {page} / {total}")
-        v.addWidget(QLabel("รหัสพิเศษ: {page} เลขหน้า • {total} จำนวนหน้า • {date} วันที่ (พ.ศ.) • "
-                           "{date_en} วันที่ (ค.ศ.) • {file} ชื่อไฟล์ • {bates} เลข Bates"))
+        self.eds["fc"].setText(tr("หน้า {page} / {total}"))
+        v.addWidget(QLabel(tr("รหัสพิเศษ: {page} เลขหน้า • {total} จำนวนหน้า • {date} วันที่ (พ.ศ.) • "
+                           "{date_en} วันที่ (ค.ศ.) • {file} ชื่อไฟล์ • {bates} เลข Bates")))
         quick = QHBoxLayout(); v.addLayout(quick)
         for text, slot, val in (("เลขหน้า กลางล่าง", "fc", "หน้า {page} / {total}"),
                                 ("Bates ขวาล่าง", "fr", "{bates}"), ("วันที่ ขวาบน", "hr", "{date}")):
-            b = QPushButton("+ " + tr(text)); b.clicked.connect(lambda _=False, s=slot, x=val: self.eds[s].setText(x))
+            b = QPushButton("+ " + tr(text)); b.clicked.connect(lambda _=False, s=slot, x=tr(val): self.eds[s].setText(tr(x)))
             quick.addWidget(b)
         f = QFormLayout(); v.addLayout(f)
-        self.sp_size = IntBox(); self.sp_size.setRange(6, 36); self.sp_size.setValue(10); f.addRow("ขนาดตัวอักษร:", self.sp_size)
-        self.color = ColorButton((0, 0, 0)); f.addRow("สี:", self.color)
-        self.sp_mx = NumBox(); self.sp_mx.setRange(0, 50); self.sp_mx.setValue(12.7); self.sp_mx.setSuffix(" มม.")
-        self.sp_my = NumBox(); self.sp_my.setRange(0, 50); self.sp_my.setValue(8.5); self.sp_my.setSuffix(" มม.")
-        f.addRow("ระยะขอบซ้าย-ขวา:", self.sp_mx); f.addRow("ระยะขอบบน-ล่าง:", self.sp_my)
-        self.sp_start = IntBox(); self.sp_start.setRange(0, 99999); self.sp_start.setValue(1); f.addRow("เลขหน้าเริ่มที่:", self.sp_start)
-        g = QGroupBox("เลข Bates"); bf = QFormLayout(g); v.addWidget(g)
-        self.ed_prefix = QLineEdit(placeholderText="เช่น RCL-"); bf.addRow("คำนำหน้า:", self.ed_prefix)
-        self.sp_bstart = IntBox(); self.sp_bstart.setRange(0, 99999999); self.sp_bstart.setValue(1); bf.addRow("เริ่มที่:", self.sp_bstart)
-        self.sp_digits = IntBox(); self.sp_digits.setRange(1, 12); self.sp_digits.setValue(6); bf.addRow("จำนวนหลัก:", self.sp_digits)
+        self.sp_size = IntBox(); self.sp_size.setRange(6, 36); self.sp_size.setValue(10); f.addRow(tr("ขนาดตัวอักษร:"), self.sp_size)
+        self.color = ColorButton((0, 0, 0)); f.addRow(tr("สี:"), self.color)
+        self.sp_mx = NumBox(); self.sp_mx.setRange(0, 50); self.sp_mx.setValue(12.7); self.sp_mx.setSuffix(tr(" มม."))
+        self.sp_my = NumBox(); self.sp_my.setRange(0, 50); self.sp_my.setValue(8.5); self.sp_my.setSuffix(tr(" มม."))
+        f.addRow(tr("ระยะขอบซ้าย-ขวา:"), self.sp_mx); f.addRow(tr("ระยะขอบบน-ล่าง:"), self.sp_my)
+        self.sp_start = IntBox(); self.sp_start.setRange(0, 99999); self.sp_start.setValue(1); f.addRow(tr("เลขหน้าเริ่มที่:"), self.sp_start)
+        g = QGroupBox(tr("เลข Bates")); bf = QFormLayout(g); v.addWidget(g)
+        self.ed_prefix = QLineEdit(placeholderText=tr("เช่น RCL-")); bf.addRow(tr("คำนำหน้า:"), self.ed_prefix)
+        self.sp_bstart = IntBox(); self.sp_bstart.setRange(0, 99999999); self.sp_bstart.setValue(1); bf.addRow(tr("เริ่มที่:"), self.sp_bstart)
+        self.sp_digits = IntBox(); self.sp_digits.setRange(1, 12); self.sp_digits.setValue(6); bf.addRow(tr("จำนวนหลัก:"), self.sp_digits)
         self.rng = PageRangeBox(page_count); v.addWidget(self.rng)
         self.preview = StatusLabel(); v.addWidget(self.preview)      # ข้อความยาว = "…" + เต็มใน tooltip (หน้าต่างไม่ยืดจนเลยจอ)
         for w in list(self.eds.values()) + [self.ed_prefix]:
@@ -354,15 +354,56 @@ class HeaderFooterDialog(QDialog):
             parts = [f"{tr(names[k])} = '{pt.expand(t, hf, 0, n)}'" for k, t in hf.slots.items()]
             self.preview.setText(tr("ตัวอย่างหน้าแรก: ") + (" • ".join(parts) or tr("(ยังไม่มีข้อความ)")))
         except ValueError as e:
-            self.preview.setText(f"[ผิดพลาด] {e}")
+            self.preview.setText(tr(f"[ผิดพลาด] {e}"))
+
+
+# ------------------------------------------------------------------ ถามไฟล์/ตัวเลือก (ที่เดียวของโปรแกรม)
+# ชื่อหน้าต่างและชนิดไฟล์แปลที่นี่ และชื่อไฟล์ที่ผู้ใช้เลือกถูกจำด้วย keep() เสมอ จึงไม่ถูกแปลเมื่อไปอยู่ในประโยค
+def pick_files(parent, title: str, kinds: str = "PDF (*.pdf)") -> list[str]:
+    fs, _ = QFileDialog.getOpenFileNames(parent, tr(title), "", tr(kinds)); keep(*fs)
+    return list(fs)
+
+
+def pick_file(parent, title: str, kinds: str = "PDF (*.pdf)") -> str:
+    f, _ = QFileDialog.getOpenFileName(parent, tr(title), "", tr(kinds)); keep(f)
+    return f
+
+
+def pick_save(parent, title: str, default: str, kinds: str) -> str:
+    """ไฟล์ที่ไม่ใช่ PDF (รูป ข้อความ). PDF ใช้ ask_pdf_name()."""
+    f, _ = QFileDialog.getSaveFileName(parent, tr(title), default, tr(kinds)); keep(f)
+    return f
+
+
+def pick_folder(parent, title: str) -> str:
+    d = QFileDialog.getExistingDirectory(parent, tr(title)); keep(d)
+    return d
+
+
+def pick_item(parent, title: str, label: str, items: list[str]) -> int | None:
+    """เลือก 1 อย่างจากรายการ. คืนลำดับ (ไม่ใช่ข้อความ: ข้อความเปลี่ยนตามภาษา). None = ยกเลิก."""
+    shown = trs(items); got, ok = QInputDialog.getItem(parent, tr(title), tr(label), shown, 0, False)
+    return shown.index(got) if ok and got in shown else None
 
 
 # ------------------------------------------------------------------ รูปภาพ -> PDF
+def ask_pdf_name(parent, title: str, default: str) -> str:
+    """ถามชื่อไฟล์ PDF ที่จะเขียน. '' = ยกเลิก. ชื่อที่มีจุด ("BL 01.26") หน้าต่างของ Windows อาจนับว่ามีนามสกุลแล้ว ไม่เติม .pdf ให้."""
+    f, _ = QFileDialog.getSaveFileName(parent, tr(title), default, "PDF (*.pdf)")
+    if f and not f.lower().endswith(".pdf"):
+        f += ".pdf"                       # หน้าต่างถามเรื่องทับไฟล์จากชื่อที่ยังไม่มี .pdf: ต้องถามเอง
+        if os.path.exists(f) and QMessageBox.question(parent, tr("บันทึกทับ"), tr(f"มีไฟล์ชื่อ {os.path.basename(f)} อยู่แล้ว — บันทึกทับไหม?"),
+                                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return ""
+    keep(f)
+    return f
+
+
 def ask_password(parent, doc, name: str) -> str | None:
     """ถามรหัสผ่านของไฟล์จนกว่าจะถูก (ไม่เกิน 5 ครั้ง). คืนรหัส หรือ None = ยกเลิก/ผิดครบ. ใส่ผิดต้องบอกว่าผิด ไม่ใช่ปิดไปเงียบๆ."""
     note = ""
     for _ in range(5):
-        pw, ok = QInputDialog.getText(parent, tr("รหัสผ่าน"), f"{name}\n" + note + tr("ไฟล์นี้มีรหัสผ่าน:"), QLineEdit.Password)
+        pw, ok = QInputDialog.getText(parent, tr("รหัสผ่าน"), tr(f"{name}\n" + note + tr("ไฟล์นี้มีรหัสผ่าน:")), QLineEdit.Password)
         if not ok:
             return None
         if doc.authenticate(pw):
@@ -382,27 +423,26 @@ def lost_note(res) -> str:
 class ImagesDialog(QDialog):
     def __init__(self, parent, files: list[str]):
         super().__init__(parent)
-        self.setWindowTitle("สร้าง PDF จากรูปภาพ")
+        self.setWindowTitle(tr("สร้าง PDF จากรูปภาพ"))
         self.resize(520, 420)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("ลากเพื่อเรียงลำดับหน้า:"))
+        v.addWidget(QLabel(tr("ลากเพื่อเรียงลำดับหน้า:")))
         self.lst = QListWidget(); self.lst.setDragDropMode(QListWidget.InternalMove)
         for f in files:
             it = QListWidgetItem(Path(f).name); it.setData(Qt.UserRole, f); self.lst.addItem(it)
         v.addWidget(self.lst, 1)
         h = QHBoxLayout(); v.addLayout(h)
-        b = QPushButton("+ เพิ่มรูป"); b.clicked.connect(self._add); h.addWidget(b)
-        b = QPushButton("ลบที่เลือก"); b.clicked.connect(lambda: [self.lst.takeItem(self.lst.row(i)) for i in self.lst.selectedItems()]); h.addWidget(b)
+        b = QPushButton(tr("+ เพิ่มรูป")); b.clicked.connect(self._add); h.addWidget(b)
+        b = QPushButton(tr("ลบที่เลือก")); b.clicked.connect(lambda: [self.lst.takeItem(self.lst.row(i)) for i in self.lst.selectedItems()]); h.addWidget(b)
         h.addStretch(1)
         f = QFormLayout(); v.addLayout(f)
-        self.cb = QComboBox(); self.cb.addItems(["A4 (วางรูปพอดีกระดาษ)", "Letter", "ขนาดเท่ารูป"]); f.addRow("ขนาดหน้า:", self.cb)
-        self.sp_m = NumBox(); self.sp_m.setRange(0, 30); self.sp_m.setValue(5); self.sp_m.setSuffix(" มม."); f.addRow("ขอบ:", self.sp_m)
-        self.ck_ocr = QCheckBox("ทำ OCR ภาษาไทยต่อเลย (ให้ค้นหาข้อความได้)"); f.addRow("", self.ck_ocr)
+        self.cb = QComboBox(); self.cb.addItems(trs(["A4 (วางรูปพอดีกระดาษ)", "Letter", "ขนาดเท่ารูป"])); f.addRow(tr("ขนาดหน้า:"), self.cb)
+        self.sp_m = NumBox(); self.sp_m.setRange(0, 30); self.sp_m.setValue(5); self.sp_m.setSuffix(tr(" มม.")); f.addRow(tr("ขอบ:"), self.sp_m)
+        self.ck_ocr = QCheckBox(tr("ทำ OCR ภาษาไทยต่อเลย (ให้ค้นหาข้อความได้)")); f.addRow("", self.ck_ocr)
         v.addWidget(_buttons(self, "สร้าง PDF"))
 
     def _add(self):
-        fs, _ = QFileDialog.getOpenFileNames(self, "เลือกรูป", "", IMAGE_FILTER)
-        for f in fs:
+        for f in pick_files(self, "เลือกรูป", IMAGE_FILTER):
             it = QListWidgetItem(Path(f).name); it.setData(Qt.UserRole, f); self.lst.addItem(it)
 
     def value(self):

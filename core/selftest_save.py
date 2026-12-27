@@ -1,0 +1,661 @@
+"""เทสต์ 'บันทึกเป็นอีกไฟล์' (F12): งานที่แก้อยู่ในไฟล์ใหม่ ต้นฉบับกลับมาเปิดคู่กันโดยไม่ถูกแก้ และชื่อไฟล์ที่ถามผู้ใช้.
+ลงทะเบียนกับชุดเดียวกับ core/selftest_gui.py. ข้อมูลสมมติเท่านั้น."""
+from __future__ import annotations
+
+import errno
+from pathlib import Path
+
+import pymupdf
+
+from .selftest_gui import check, field, form_doc, pages_doc, start_typing, texts, typed_doc, without
+from .selftest_lessons import _edit, _page_with, _signed
+
+
+class _Desk:
+    """แทนหน้าต่างของ Windows: ชื่อไฟล์ที่ผู้ใช้จะตั้ง (None = ยกเลิก), กล่องเตือนที่ขึ้น, รหัสผ่านที่จะพิมพ์."""
+
+    def __init__(self, b):
+        self.b, self.name, self.said, self.offered, self.yes, self.pw, self.asked = b, None, [], [], True, None, 0
+
+    def __enter__(self):
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        Q = QMessageBox; self.keep = [(QFileDialog, "getSaveFileName", QFileDialog.getSaveFileName), (self.b.main, "ask_password", self.b.main.ask_password)] \
+            + [(Q, n, getattr(Q, n)) for n in ("critical", "warning", "question", "about")]
+
+        def pick(_w, _title, default, *_a, **_k):
+            self.offered.append(default); return str(self.name or ""), ""
+
+        def password(_w, doc, _name):
+            self.asked += 1; return self.pw if self.pw is not None and doc.authenticate(self.pw) else None
+        QFileDialog.getSaveFileName = staticmethod(pick); self.b.main.ask_password = password
+        for n in ("critical", "warning", "about"):
+            setattr(Q, n, staticmethod(lambda *a, **k: self.said.append(a[2])))
+        Q.question = staticmethod(lambda *a, **k: (self.said.append(a[2]), Q.Yes if self.yes else Q.No)[1])
+        return self
+
+    def __exit__(self, *_e):
+        for o, n, f in self.keep:
+            setattr(o, n, f)
+
+
+def _words(f, pw="") -> str:
+    d = pymupdf.open("pdf", Path(f).read_bytes())
+    if pw:
+        d.authenticate(pw)
+    return " ".join(" ".join(p.get_text().split()) for p in d)
+
+
+def _names(w) -> list:
+    return [st.path.name if st.path else None for st in w._states()]
+
+
+def _f12(b, w):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    w.activateWindow(); QTest.keyClick(w, Qt.Key_F12); b.pump(200)
+
+
+@check("save as another file (F12): the edits go to the new file, the original comes back unedited in its place at the same page, zoom and spot; both stay apart, undo works in the new one")
+def _(b):
+    from .i18n import tr
+    bad = []; w = b.win(); d = form_doc()
+    for n in range(4):
+        d.new_page().insert_text((72, 100), f"LINE {n}")
+    left, src, right = (Path(b.file(x, f"{n}.pdf")) for x, n in ((pages_doc(1), "left"), (d, "blank form"), (pages_doc(1), "right"))); was = src.read_bytes()
+    out = b.dir / "done"; out.mkdir()
+    with _Desk(b) as k:
+        for f in (left, src, right):
+            w.load(str(f))
+        w.tabs.setCurrentIndex(1); w.viewer.set_zoom(1.7); v = w.viewer; b.pump(80)
+        for page, x in ((0, "FILLED"), (3, "TYPED")):
+            w._snapshot(); w.doc[page].insert_text((72, 400), x); w._changed("t", rebuild=False, pages=[page])
+        w._snapshot(); p0 = w.doc[0]; f = next(x for x in p0.widgets() if x.field_name == "f2"); f.field_value = "CARGO"; f.update(); w._changed("t", rebuild=False, pages=[0])
+        v.goto(3); bar = v.verticalScrollBar(); bar.setValue(bar.value() + 137); b.pump(80); spot, page = bar.value(), v.current
+        k.name = out / "first.pdf"; _f12(b, w)
+        mine, new = w.tabs.widget(1).state, w.tabs.widget(2).state
+        if _names(w) != ["left.pdf", "blank form.pdf", "first.pdf", "right.pdf"] or w.tabs.currentIndex() != 1 or [w.seg_tabs.tabText(i) for i in range(4)] != _names(w) or w.seg_tabs.currentIndex() != 1:
+            bad.append(f"tabs {_names(w)}, on top {[w.seg_tabs.tabText(i) for i in range(4)]}, here {w.tabs.currentIndex()}")
+        if src.read_bytes() != was or k.said:
+            bad.append(f"the original file was written, or a box came up: {k.said}")
+        if "FILLED" in "".join(texts(mine.doc)) or "TYPED" in "".join(texts(mine.doc)) or field(mine.doc, "f2")[0] or mine.dirty or mine.history or mine.redo:
+            bad.append(f"the original is not clean: {texts(mine.doc)}, {field(mine.doc, 'f2')[0]!r}, dirty {mine.dirty}, {len(mine.history)} steps")
+        saved = pymupdf.open("pdf", (out / "first.pdf").read_bytes())
+        if "FILLED" not in saved[0].get_text() or "TYPED" not in saved[3].get_text() or field(saved, "f2")[0] != "CARGO" or new.dirty or len(new.history) != 3 or field(new.doc, "f2")[0] != "CARGO":
+            bad.append(f"new file: {texts(saved)}, {field(saved, 'f2')[0]!r}, dirty {new.dirty}, {len(new.history)} steps")
+        v = w.viewer; b.pump(80)
+        if (v.current, v.zoom, w.page_spin.value()) != (page, 1.7, page + 1) or abs(v.verticalScrollBar().value() - spot) > 2:
+            bad.append(f"looks at page {v.current + 1} ({page + 1}), zoom {v.zoom}, {v.verticalScrollBar().value()} ({spot})")
+        told = w.state_label.text()
+        if not told.startswith(tr("[บันทึกแล้ว]")) or "first.pdf" not in told or "blank form.pdf" not in told or tr("แท็บนี้คือ blank form.pdf ที่ยังไม่ถูกแก้") not in told:
+            bad.append(f"told {told!r}")
+        # ใบต่อไป: แก้ต้นฉบับอีกครั้ง ไฟล์แรกต้องไม่เปลี่ยน, เสนอโฟลเดอร์เดิมและชื่อที่ยังว่าง
+        (out / "blank form_2.pdf").write_bytes(b"x"); _edit(w, "SECOND"); first = (out / "first.pdf").read_bytes(); k.name = out / "second.pdf"; _f12(b, w)
+        if [Path(p).parts[-2:] for p in k.offered] != [(src.parent.name, "blank form_2.pdf"), ("done", "blank form_3.pdf")]:
+            bad.append(f"offered {k.offered}")
+        if _names(w) != ["left.pdf", "blank form.pdf", "second.pdf", "first.pdf", "right.pdf"] or (out / "first.pdf").read_bytes() != first or "SECOND" not in _words(out / "second.pdf") \
+                or "FILLED" in _words(out / "second.pdf") or "SECOND" in "".join(texts(w.doc)) or w.dirty or src.read_bytes() != was:
+            bad.append(f"second time: {_names(w)}, {_words(out / 'second.pdf')[:60]}")
+        w.tabs.setCurrentWidget(new.viewer); b.pump(60)
+        for _n in range(3):
+            w.undo(); b.pump(60)
+        if "FILLED" in "".join(texts(w.doc)) or field(w.doc, "f2")[0] or not w.dirty or w.path.name != "first.pdf":
+            bad.append("undo in the new file")
+        w.redo(); w.redo(); w.redo(); w.save()
+        if _words(out / "first.pdf") != " ".join(" ".join(t.split()) for t in texts(saved)) or src.read_bytes() != was:
+            bad.append("redo and save in the new file")
+        w.tabs.setCurrentWidget(mine.viewer) if w.tabs.indexOf(mine.viewer) >= 0 else None
+        for st in w._states():
+            st.dirty = False
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+@check("save as another file: cancel, the original's own name (also by its second address), a file open elsewhere or a failed save change nothing; text still being typed goes along")
+def _(b):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from . import safefile as SF
+    bad = []; src = Path(_page_with(b, "org.pdf", "ORIG")); was = src.read_bytes(); other = Path(_page_with(b, "other.pdf", "OTHER")); keep = SF.os.replace, SF.os.path.samefile
+    with _Desk(b) as k:
+        w = b.win(); w.load(str(src)); w2 = b.win(); w2.load(str(other)); _edit(w, "MINE"); new = b.dir / "new.pdf"
+
+        def same(what, boxes):
+            if src.read_bytes() != was or not w.dirty or _names(w) != ["org.pdf"] or "MINE" not in texts(w.doc)[0] or len(w.history) != 1 or len(k.said) != boxes or new.exists():
+                bad.append(f"{what}: {_names(w)}, dirty {w.dirty}, {len(w.history)} steps, boxes {k.said}")
+            k.said.clear()
+        _f12(b, w); same("cancel", 0)
+        k.name = src; _f12(b, w); same("own name", 1)
+        k.name = b.dir / "drive" / "org.pdf"; k.name.parent.mkdir()
+        try:
+            SF.os.path.samefile = lambda x, y: {Path(x), Path(y)} == {k.name, src}
+            _f12(b, w); same("own name, mapped drive", 1); w.save_as()
+            if w.path != src or w.dirty or k.name.exists() or "MINE" not in _words(src):
+                bad.append(f"save as, mapped drive: {w.path}, dirty {w.dirty}")
+        finally:
+            SF.os.path.samefile = keep[1]
+        src.write_bytes(was); w.close_tab(0); w.load(str(src)); _edit(w, "MINE"); k.said.clear()
+        k.name = other; _f12(b, w); same("open in another window", 1)
+        if _words(other) != "OTHER":
+            bad.append("the other file was written")
+        k.name = new
+
+        def full(*_a, **_k):
+            raise OSError(errno.ENOSPC, "x")
+        SF.os.replace = full
+        try:
+            _f12(b, w)
+        finally:
+            SF.os.replace = keep[0]
+        if "[" not in w.state_label.text() or "ไม่สำเร็จ" not in w.state_label.text():
+            bad.append(f"drive full: {w.state_label.text()}")
+        same("drive full", 1)
+        w.set_mode("edittext"); b.pump(80); w._start_inline(0, w.viewer.paras_on(0)[0]); w.viewer.inline.edit.insertPlainText("TYPING "); b.pump(60)
+        QTest.keyClick(w.viewer.inline.edit, Qt.Key_F12); b.pump(200)
+        if "TYPING" not in _words(new) or "MINE" not in _words(new) or texts(w.doc) != ["ORIG"] or w.dirty or w.viewer.inline_active() or src.read_bytes() != was or k.said:
+            bad.append(f"typing: {_words(new)!r}, here {texts(w.doc)}")
+        e = b.win()
+        if e.a_saveother.isEnabled():
+            bad.append("on without a file")
+        e.save_another()
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+class _Cases:
+    """กด 'บันทึกเป็นอีกไฟล์' แล้วเทียบ: แท็บที่ต้องเหลือ, ข้อความในไฟล์ใหม่, ข้อความในแท็บที่อยู่, คำที่บอกผู้ใช้."""
+
+    def __init__(self, b, k):
+        self.b, self.k, self.bad, self.n = b, k, [], 0
+
+    def go(self, w, what, tabs, here, new="MINE", told=(), boxes=0, pw="", dirty=False):
+        from .i18n import tr
+        b, k = self.b, self.k; self.n += 1; k.name = b.dir / f"copy {self.n}.pdf"; k.said.clear(); k.asked = 0; w.save_another(); b.pump(60); text = w.state_label.text()
+        want = [k.name.name if x == "new" else x for x in tabs]
+        if _names(w) != want or new not in _words(k.name, pw) or " ".join(" ".join(texts(w.doc)).split()) != here or w.dirty != dirty or len(k.said) != boxes:
+            self.bad.append(f"{what}: {_names(w)}, file {_words(k.name, pw)!r}, here {texts(w.doc)}, dirty {w.dirty}, boxes {k.said}")
+        if not text.startswith(tr("[บันทึกแล้ว]")) or text.count(tr("[บันทึกแล้ว]")) != 1 or k.name.name not in text or any(tr(t) not in text for t in told):
+            self.bad.append(f"{what} told: {text!r}")
+        return k.name
+
+    def fresh(self, name="a.pdf", data=None, edit=True):
+        b = self.b; b.close(); f = b.dir / name; f.write_bytes(data or Path(_page_with(b, "x.pdf", "ORIG")).read_bytes()); w = b.win(); w.load(str(f)); _edit(w, "MINE") if edit else None
+        return f, w
+
+    def done(self):
+        for x in self.b.wins:
+            for st in x._states():
+                st.dirty = False
+        return not self.bad, "; ".join(self.bad)[:1200] or "ok"
+
+
+@check("save as another file, unusual originals: no file yet, gone, unreadable, changed by someone else, already saved over, damaged, a picture named .pdf: the work is always in the new file and the state is told in words")
+def _(b):
+    with _Desk(b) as k:
+        c = _Cases(b, k); w = b.win(pages_doc(1)); w.path = None; _edit(w, "MINE"); c.go(w, "no file", ["new"], "Page1 MINE", told=["งานนี้ยังไม่เคยเป็นไฟล์ จึงไม่มีต้นฉบับให้เปิดคู่"])
+        if k.offered[-1]:
+            c.bad.append(f"no file: offered {k.offered[-1]}")
+        f, w = c.fresh(); f.unlink(); c.go(w, "gone", ["new"], "ORIG MINE", told=["เปิดต้นฉบับ a.pdf คู่กันไม่ได้: ไฟล์ถูกย้าย ลบ หรือไดรฟ์ไม่ได้เชื่อมต่อ"])
+        f, w = c.fresh(); theirs = Path(_page_with(b, "y.pdf", "COLLEAGUE")).read_bytes(); f.write_bytes(theirs)
+        c.go(w, "changed", ["a.pdf", "new"], "COLLEAGUE", told=["แท็บนี้คือ a.pdf ฉบับล่าสุดที่คนอื่นบันทึกไว้"])
+        if f.read_bytes() != theirs:
+            c.bad.append("changed: their file was written")
+        f, w = c.fresh(); f.write_bytes(b"not a pdf at all"); c.go(w, "unreadable", ["new"], "ORIG MINE", told=["เปิดต้นฉบับ a.pdf คู่กันไม่ได้"], boxes=1)
+        f, w = c.fresh(); w.save(); c.go(w, "saved over first", ["a.pdf", "new"], "ORIG MINE", told=["แท็บนี้คือ a.pdf ตามที่บันทึกไว้ล่าสุด"])
+        # ไฟล์เสียที่ซ่อมตอนเปิด: เปิดคู่กันได้ ไม่ขึ้นกล่องเตือนเรื่องเดิมซ้ำ แต่ยังเห็นคำเตือน
+        t = pymupdf.open("pdf", typed_doc(6).tobytes()); f = b.dir / "hurt.pdf"; f.write_bytes(without(t.tobytes(), t[3].xref, t[4].xref)); k.said.clear(); w = b.win(); w.load(str(f)); first = len(k.said)
+        four = " ".join(" ".join(texts(w.doc)).split()); _edit(w, "MINE"); c.go(w, "damaged", ["hurt.pdf", "new"], four, dirty=True, told=["[ไฟล์เสีย] กู้ได้ 4 จาก 6 หน้า — ยังไม่ได้บันทึก"])
+        if first != 1:
+            c.bad.append(f"damaged: told {first} times when opened")
+        pic = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 600, 800)); pic.clear_with(200); f = b.dir / "photo.pdf"; f.write_bytes(pic.tobytes("png")); w = b.win(); w.load(str(f)); _edit(w, "MINE")
+        c.go(w, "a picture named .pdf", ["photo.pdf", "new"], "", dirty=True, told=["แท็บนี้คือ photo.pdf ที่ยังไม่ถูกแก้"])
+        return c.done()
+
+
+@check("save as another file, locked and signed originals: a password already typed is not asked again (also after a new one was set), a refused one leaves the work in the new file; the original keeps its signature")
+def _(b):
+    AES = pymupdf.PDF_ENCRYPT_AES_256
+    with _Desk(b) as k:
+        c = _Cases(b, k); plain = pymupdf.open("pdf", Path(_page_with(b, "x.pdf", "ORIG")).read_bytes()); lock = lambda pw: plain.tobytes(encryption=AES, user_pw=pw, owner_pw="own")
+        k.pw = "one"; f, w = c.fresh("lock.pdf", lock("one")); data = f.read_bytes(); c.go(w, "password", ["lock.pdf", "new"], "ORIG", pw="one")
+        if k.asked or f.read_bytes() != data or not w.security or w.security["user_pw"] != "one" or not pymupdf.open(str(k.name)).needs_pass:
+            c.bad.append(f"password: asked {k.asked}, {w.security}")
+        new = lambda pw: {"user_pw": pw, "owner_pw": pw, "permissions": -1}
+        w.security = new("two"); _edit(w, "AGAIN"); c.go(w, "new password", ["lock.pdf", "new", "copy 1.pdf"], "ORIG", new="AGAIN", pw="two")
+        if k.asked or w.security["user_pw"] != "one":
+            c.bad.append(f"new password: asked {k.asked}, {w.security}")
+        w.security = None; _edit(w, "OPEN"); c.go(w, "password taken off", ["lock.pdf", "new", "copy 2.pdf", "copy 1.pdf"], "ORIG", new="OPEN")
+        w.security = new("three"); _edit(w, "OVER"); w.save(); _edit(w, "LAST"); c.go(w, "saved over with a new password", ["lock.pdf", "new", "copy 3.pdf", "copy 2.pdf", "copy 1.pdf"], "ORIG OVER", new="LAST", pw="three")
+        if k.asked:
+            c.bad.append(f"saved over with a new password: asked {k.asked}")
+        f.write_bytes(lock("four")); k.pw = None; _edit(w, "MORE")
+        c.go(w, "someone set another password, not given", ["new", "copy 4.pdf", "copy 3.pdf", "copy 2.pdf", "copy 1.pdf"], "ORIG OVER MORE", new="MORE", pw="three", told=["เปิดต้นฉบับ lock.pdf คู่กันไม่ได้"])
+        if k.asked != 1:
+            c.bad.append(f"someone set another password: asked {k.asked}")
+        # แท็บที่แยกหน้าต่างไป ยังจำรหัสและโฟลเดอร์ได้
+        k.pw = "one"; f, w = c.fresh("far.pdf", lock("one")); (b.dir / "sub").mkdir(); w.cur.copies_to = b.dir / "sub"; w.load(str(_page_with(b, "z.pdf", "Z"))); nw = w.detach_tab(0); b.wins.append(nw)
+        c.go(nw, "in its own window", ["far.pdf", "new"], "ORIG", pw="one")
+        if k.asked or Path(k.offered[-1]).parent.name != "sub":
+            c.bad.append(f"in its own window: asked {k.asked}, offered {k.offered[-1]}")
+        # ลายเซ็นดิจิทัล: ไม่ได้แก้ = สำเนาตรงทุกไบต์; แก้แล้ว (รวมที่ยังพิมพ์ค้าง) = ต้นฉบับยังมีลายเซ็น และบอกว่าไฟล์ใหม่ใช้ไม่ได้
+        data = _signed(plain.tobytes()); f, w = c.fresh("signed.pdf", data, edit=False); copy = c.go(w, "signed", ["signed.pdf", "new"], "ORIG", new="ORIG")
+        if copy.read_bytes() != data or not w.cur.signed or not w.tabs.widget(1).state.signed:
+            c.bad.append("signed, not edited: not the same bytes")
+        w.set_mode("edittext"); b.pump(60); w._start_inline(0, w.viewer.paras_on(0)[0]); w.viewer.inline.edit.insertPlainText("TYPING "); b.pump(40)
+        c.go(w, "signed, edited", ["signed.pdf", "new", copy.name], "ORIG", new="TYPING", told=["ลายเซ็นดิจิทัลในไฟล์ใหม่ใช้ไม่ได้ เพราะเอกสารถูกแก้", "แท็บนี้คือ signed.pdf ที่ยังไม่ถูกแก้"])
+        if f.read_bytes() != data or not w.cur.signed or w.tabs.widget(1).state.signed:
+            c.bad.append(f"signed, edited: original kept {f.read_bytes() == data}")
+        return c.done()
+
+
+@check("save as another file while the page is still being read (automatic OCR): the words go to the new file's tab, the original stays as it was; the unsaved copy kept for a crash goes away")
+def _(b):
+    import time
+    from . import recovery as R
+    bad, main = [], b.main; d = pymupdf.open(); p = d.new_page(); p.insert_image(p.rect, pixmap=pages_doc(1)[0].get_pixmap(dpi=40)); src = Path(b.file(d, "scan.pdf")); was = src.read_bytes()
+    w = b.win(); w.load(str(src)); st = w.cur; keep = main.OcrEta.learn, w._busy_stop, w._auto_ocr; kept = lambda: [p for p in R.root().rglob("*.pdf")] if R.root().exists() else []
+
+    class Job:
+        index, cancelled, mp, t0, held = 0, False, 8.7, time.monotonic(), False
+
+        def wait(self, *_a):
+            return True
+
+        def deleteLater(self):
+            pass
+    main.OcrEta.learn = staticmethod(lambda *a: None); w._busy_stop = w._auto_ocr = lambda: None
+    try:
+        with _Desk(b) as k:
+            _edit(w, "MINE"); st.backup(force=True).result(20); before = len(kept())
+            w._auto_ocr_worker = st.ocr_worker = Job(); k.name = b.dir / "scan done.pdf"; _f12(b, w); R.STORE.pool.submit(int).result(10)
+            if before != 1 or kept():
+                bad.append(f"copies kept for a crash: {before}, after saving {len(kept())}")
+            w._auto_ocr_done(st, 0, [{"text": "READ BY OCR", "bbox": (250, 330, 900, 400)}], ""); b.pump(100)
+            if _names(w) != ["scan.pdf", "scan done.pdf"] or w.cur is st or texts(w.doc) != [""] or w.dirty or src.read_bytes() != was:
+                bad.append(f"original: {_names(w)}, {texts(w.doc)}, dirty {w.dirty}")
+            if "READ BY OCR" not in texts(st.doc)[0] or "MINE" not in texts(st.doc)[0] or not st.dirty or [w.seg_tabs.tabText(i) for i in range(2)] != ["scan.pdf", "* scan done.pdf"]:
+                bad.append(f"new file: {texts(st.doc)}, dirty {st.dirty}, {[w.seg_tabs.tabText(i) for i in range(2)]}")
+            st.dirty = False
+    finally:
+        main.OcrEta.learn, w._busy_stop, w._auto_ocr = keep; w._auto_ocr_worker = st.ocr_worker = None
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+class _Explorer:
+    """ดับเบิลคลิก PDF ใน Explorer ขณะโปรแกรมเปิดอยู่ (ช่องรับไฟล์จำลอง)."""
+
+    def __init__(self, w, *files):
+        self.w, self.queue = w, [("\n".join(str(f) for f in files) or "<show>").encode("utf-8")]
+        w.ipc = self; w._ipc_receive(); w.ipc = None
+
+    def hasPendingConnections(self):
+        return bool(self.queue)
+
+    def nextPendingConnection(self):
+        data = [self.queue.pop()]
+
+        class Link:
+            waitForReadyRead = lambda *_a: bool(data)
+            readAll = lambda *_a: data.pop()
+            close = lambda *_a: None
+        return Link()
+
+
+def _ask_while(b, w, happens, seen, answer=None):
+    """หน้าต่างถามของจริง (ล็อกโปรแกรม) ที่มีเรื่องอื่นเข้ามาระหว่างเปิดค้างอยู่ แล้วผู้ใช้ค่อยตอบ."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialog
+    d = QDialog(w); d.resize(200, 80); QTimer.singleShot(60, d, happens)
+    QTimer.singleShot(500, d, lambda: (seen.append((_names(w), w.path and w.path.name, w.state_label.text())), d.accept())); d.exec(); d.deleteLater()
+    return answer
+
+
+@check("a PDF double-clicked in Explorer while the program is asking something (save as, another file, take pages out, close a tab, a menu) waits and says so; the command works on the file it was asked for, then the PDF opens")
+def _(b):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
+    from .i18n import tr
+    bad, Q = [], QMessageBox; late = [Path(b.file(pages_doc(1, f"LATE{n} "), f"late{n}.pdf")) for n in range(5)]
+    for n, (what, run, want) in enumerate((("save as", lambda w: w.save_as(), ["new0.pdf"]), ("another file", lambda w: w.save_another(), ["mine1.pdf", "new1.pdf"]), ("take pages out", lambda w: w.extract_pages(), ["mine2.pdf"]),
+                                           ("close, save", lambda w: w.close_tab(0), []), ("menu", lambda w: menu(w), ["mine4.pdf"]))):
+        def menu(w):
+            m = QMenu(w); m.addAction("x"); QTimer.singleShot(60, m, lambda: _Explorer(w, late[4])); QTimer.singleShot(400, m, lambda: (seen.append((_names(w), w.path.name, w.state_label.text())), m.close())); m.exec(w.mapToGlobal(w.rect().center())); m.deleteLater()
+        src, out, seen = Path(b.file(pages_doc(2, "MINE "), f"mine{n}.pdf")), b.dir / f"new{n}.pdf", []; w = b.win(); w.load(str(src)); st = w.cur
+        with _Desk(b):
+            _edit(w, "EDITED"); come = lambda: _Explorer(w, late[n])
+            QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: _ask_while(b, w, come, seen, (str(out), "")))
+            Q.question = staticmethod(lambda *a, **k: _ask_while(b, w, come, seen, Q.Save))
+            run(w)
+            during = seen[0] if seen else ([], "", "")
+            if not seen or during[0] != [src.name] or during[1] != src.name or late[n].name not in during[2] or tr("[รอเปิด]") not in during[2]:
+                bad.append(f"{what}: while asking {seen}")
+            b.until(lambda: late[n].name in _names(w), 3); b.pump(60)
+        if _names(w) != want + [late[n].name] or w.path != late[n] or w.dirty or "LATE" not in texts(w.doc)[0]:
+            bad.append(f"{what}: tabs {_names(w)}, here {w.path}")
+        got = _words(out) if out.exists() else ""; mine = _words(src)
+        if {"save as": "EDITED" not in got or "EDITED" in mine, "another file": "EDITED" not in got or "EDITED" in mine, "take pages out": "MINE" not in got or "LATE" in got, "close, save": "EDITED" not in mine, "menu": not st.dirty}[what]:
+            bad.append(f"{what}: written {got[:40]!r}, original {mine[:40]!r}")
+        for x in w._states():
+            x.dirty = False
+        w.close()
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+@check("while a question is open: automatic OCR and a finished update wait for the answer; a PDF that arrives while the program is closing opens in a new program; a file that is open already (other window, other address) is shown, not opened twice; Windows shutting down keeps unsaved work")
+def _(b):
+    import json
+    import time
+    from types import SimpleNamespace
+    from PySide6.QtCore import QProcess
+    from PySide6.QtWidgets import QMessageBox
+    from . import recovery as R, updater
+    from .i18n import tr
+    bad, main, seen = [], b.main, []; late = Path(b.file(pages_doc(1, "LATE "), "late.pdf"))
+    # OCR อัตโนมัติอ่านเสร็จตอนหน้าต่างถามเปิดอยู่
+    d = pymupdf.open(); p = d.new_page(); p.insert_image(p.rect, pixmap=pages_doc(1)[0].get_pixmap(dpi=40)); w = b.win(); w.load(b.file(d, "scan.pdf")); st = w.cur; keep = main.OcrEta.learn, w._busy_stop, w._auto_ocr
+
+    class Job:
+        index, cancelled, mp, t0, held = 0, False, 8.7, time.monotonic(), False
+        wait = lambda *_a: True
+        deleteLater = lambda *_a: None
+    main.OcrEta.learn = staticmethod(lambda *a: None); w._busy_stop = w._auto_ocr = lambda: None
+    try:
+        w._auto_ocr_worker = st.ocr_worker = Job(); wrote = []
+        _ask_while(b, w, lambda: (w._auto_ocr_done(st, 0, [{"text": "READ BY OCR", "bbox": (250, 330, 900, 400)}], ""), wrote.append("READ" in texts(st.doc)[0])), seen); b.until(lambda: w._auto_ocr_worker is None, 4)
+        if wrote != [False] or "READ BY OCR" not in texts(st.doc)[0]:
+            bad.append(f"OCR: written while asking {wrote}, afterwards {texts(st.doc)}")
+    finally:
+        main.OcrEta.learn, w._busy_stop, w._auto_ocr = keep; w._auto_ocr_worker = st.ocr_worker = None
+    # อัปเดตโหลดเสร็จ
+    asked = []; w.upd_prog = SimpleNamespace(close=lambda: None, deleteLater=lambda: None); w._ask_install = lambda *a: asked.append(a)
+    _ask_while(b, w, lambda: (w._update_downloaded(3, 100), asked.append("still asking")), seen); b.until(lambda: len(asked) > 1, 3)
+    if asked != ["still asking", (3, 100)]:
+        bad.append(f"update: {asked}")
+    # ไฟล์ที่เปิดอยู่แล้ว: อีกหน้าต่าง และอีกที่อยู่
+    mine = Path(b.file(pages_doc(1, "MINE "), "mine.pdf")); w.load(str(mine)); other = w.detach_tab(w.tabs.currentIndex()); b.pump(60); n = w.tabs.count(); w.load(str(mine))
+    if w.tabs.count() != n or other.path != mine or "mine.pdf" not in w.state_label.text() or tr("[เปิดอยู่แล้ว]") not in w.state_label.text():
+        bad.append(f"open in the other window: {_names(w)}, {w.state_label.text()!r}")
+    share = b.dir / "drive z"
+    try:
+        share.symlink_to(mine.parent, target_is_directory=True)
+    except OSError:                     # Windows ไม่ให้สร้างลิงก์: ของจริงอยู่ใน tests/ci_save_check.py
+        share = None
+    if share is not None:
+        other.load(str(share / "mine.pdf"))
+        if _names(other) != ["mine.pdf"]:
+            bad.append(f"second address: {_names(other)}")
+    # Windows ปิดเครื่อง: งานที่ยังไม่บันทึกของทุกหน้าต่างลงดิสก์ทันที
+    kept = lambda: len([p for p in R.root().rglob("*.pdf")]) if R.root().exists() else 0
+    for x in w._states():
+        x.dirty = False; x.drop_backup()
+    R.STORE.pool.submit(int).result(10); was = kept(); _edit(other, "UNSAVED"); _edit(w, "UNSAVED"); main._last_backup()
+    if kept() != was + 2:
+        bad.append(f"shutting down: {kept() - was} of 2 kept")
+    # ปิดโปรแกรมแล้วมีไฟล์เข้ามาตอนถาม 'บันทึกก่อนไหม'
+    for x in w._states():
+        x.dirty = False
+    w.close(); ran, upd = [], []; start, apply_, ask, home = QProcess.startDetached, updater.apply_and_restart, QMessageBox.question, main.app_dir; [x.close() for x in main._live_windows() if x is not other]
+    QProcess.startDetached = staticmethod(lambda exe, args: ran.append(args)); updater.apply_and_restart = lambda restart=True: upd.append(restart); main.app_dir = lambda: b.dir
+    QMessageBox.question = staticmethod(lambda *a, **k: _ask_while(b, z, lambda: _Explorer(z, late), seen, QMessageBox.Discard))
+    try:
+        z = other; z.close(); z = b.win(); z.load(str(mine)); _edit(z, "MORE"); z._install_on_exit = True; z.close()
+        back = json.loads((b.dir / main.REOPEN_FILE).read_text(encoding="utf-8")) if (b.dir / main.REOPEN_FILE).exists() else None
+        if len(ran) != 1 or ran[0][-1:] != [str(late)] or str(mine) in ran[0] or upd != [True] or back != [str(late)] or main._WAITING or "MINE 1" != _words(mine):
+            bad.append(f"closing: started {ran}, update {upd}, reopen {back}, waiting {main._WAITING}")
+    finally:
+        QProcess.startDetached, updater.apply_and_restart, QMessageBox.question, main.app_dir = start, apply_, ask, home; main._WAITING.clear()
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+class _English:
+    """หน้าอังกฤษ: ทุกข้อความแปลที่ต้นทางด้วย tr() ตั้ง LANG ก่อนสร้างหน้าต่างจึงเหมือนโปรแกรมจริงทุกอย่าง."""
+
+    def __enter__(self):
+        from . import i18n
+        self.i18n = i18n; self.lang, self.i18n.LANG = self.i18n.LANG, "en"; return self
+
+    def __exit__(self, *_e):
+        self.i18n.LANG = self.lang
+
+
+@check("English window: what the user wrote is never translated — file names, choices and values of form fields, words read from a picture, search words, comments, history; the program's own words still are")
+def _(b):
+    from types import SimpleNamespace as NS
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from . import i18n
+    from .dialogs import WatermarkDialog
+    from .scandialog import ScanTextDialog
+    bad = []; T = pymupdf; b.close()
+    with _English(), _Desk(b) as k:
+        d = pymupdf.open(); p = d.new_page()
+        for n, (kind, name, val, opts) in enumerate(((T.PDF_WIDGET_TYPE_COMBOBOX, "combo", "ขาว", ["ขาว", "แดง", "ไม่มี", "หน้า 1"]), (T.PDF_WIDGET_TYPE_LISTBOX, "list", "ใช่", ["ใช่", "ลบ & ปิด", "ไม่มี"]), (T.PDF_WIDGET_TYPE_TEXT, "text", "ชื่อ", None))):
+            x = T.Widget(); x.field_type, x.field_name, x.rect, x.field_value = kind, name, T.Rect(72, 72 + 60 * n, 300, 112 + 60 * n), val
+            if opts:
+                x.choice_values = opts
+            p.add_widget(x)
+        a = p.add_freetext_annot((72, 400, 300, 440), "ลบ"); a.set_info(title="ผู้ขาย", content="ลบ"); a.update(); p.insert_text((72, 500), "LINE")
+        folder = b.dir / "งาน หน้า 2"; folder.mkdir(); src = folder / "หน้า 3.pdf"; src.write_bytes(d.tobytes()); w = b.win(); w.load(str(src)); w.show(); b.pump(60)
+        val = lambda n: next(x.field_value for x in w.doc[0].widgets() if x.field_name == n); ref = lambda n: next(x.xref for x in w.doc[0].widgets() if x.field_name == n)
+        shown = {"tab": w.seg_tabs.tabText(0), "window": w.windowTitle(), "history": w.hist_list.item(0).text() if w.hist_list.count() else ""}
+        if any("หน้า 3.pdf" not in t for t in shown.values()) or not shown["history"].startswith(("▶ Opened", "Opened")):
+            bad.append(f"file name shown as {shown}")
+        ed = w._ff_open(0, ref("combo")); b.pump(40); got = [ed.itemText(i) for i in range(ed.count())], ed.text(); w.viewer.finish_inline(); b.pump(30)
+        if got != (["ขาว", "แดง", "ไม่มี", "หน้า 1"], "ขาว") or val("combo") != "ขาว" or w.dirty:
+            bad.append(f"combo box: {got}, looking at it wrote {val('combo')!r}, dirty {w.dirty}")
+        ed = w._ff_open(0, ref("combo")); b.pump(40); ed.setCurrentIndex(1); w.viewer.finish_inline(); b.pump(30)
+        if val("combo") != "แดง" or "= แดง" not in w.hist_list.item(1).text() or "Filled" not in w.hist_list.item(1).text():
+            bad.append(f"combo box: chose แดง, file has {val('combo')!r}, history {w.hist_list.item(1).text()!r}")
+        menu = []
+
+        def choose():
+            m = QApplication.activePopupWidget(); menu.extend(x.text() for x in m.actions()); QTest.mouseClick(m, Qt.LeftButton, Qt.NoModifier, m.actionGeometry(m.actions()[1]).center())
+        b.when(QApplication.activePopupWidget, choose); w._fill_field(0, T.Point(150, 150))
+        if menu != ["ใช่", "ลบ && ปิด", "ไม่มี"] or val("list") != "ลบ & ปิด":
+            bad.append(f"list box: menu {menu}, file has {val('list')!r}")
+        ed = w._ff_open(0, ref("text")); b.pump(40); t = ed.text(); w.viewer.finish_inline(); b.pump(30)
+        if t != "ชื่อ" or val("text") != "ชื่อ":
+            bad.append(f"text field: {t!r}, {val('text')!r}")
+        w._show_comments(); b.pump(40); rows = [w.cm_list.item(i).text() for i in range(w.cm_list.count())]
+        if len(rows) != 1 or not rows[0].startswith("Page 1") or 'ผู้ขาย: "ลบ"' not in rows[0]:
+            bad.append(f"comments {rows}")
+        w.search.setText("ลบ"); w.search_pop.setText(w.search.text()); w.search_pop.show(); b.pump(40); t = w.search_pop.text(); w.search_pop.hide(); w.search.clear()
+        dlg = ScanTextDialog(w, [NS(crop=p.get_pixmap(clip=(0, 0, 90, 20)), segments=[NS(text="ชื่อ", band=(0, 0, 90, 20), conf=95.0, bold=False)])]); dlg.show(); b.pump(40); read = [x.text() for x in dlg.edits]; dlg.close(); dlg.deleteLater()
+        mark = WatermarkDialog(w, 1); mark.show(); b.pump(20); own = mark.ed.text(); mark.close(); mark.deleteLater()
+        if t != "ลบ" or read != ["ชื่อ"] or own != "COPY":
+            bad.append(f"search {t!r}, read from a picture {read}, watermark {own!r}")
+        k.name = folder / "ลบ หน้า 4.pdf"; w.save_another(); b.pump(60); told = w.state_label.text()
+        if _names(w) != ["หน้า 3.pdf", "ลบ หน้า 4.pdf"] or [w.seg_tabs.tabText(i) for i in range(2)] != _names(w) or not told.startswith("[Saved] ลบ หน้า 4.pdf is in the next tab") or "หน้า 3.pdf, without the edits" not in told:
+            bad.append(f"saved: {[w.seg_tabs.tabText(i) for i in range(w.seg_tabs.count())]}, told {told!r}")
+        w.log("[OK]", f"บันทึกแล้ว: {src} (1 KB)"); line = w.logbox.toPlainText().splitlines()[-1]
+        if str(src) not in line or "Saved" not in line:
+            bad.append(f"log {line!r}")
+        for s, want in (("แก้ข้อความ หน้า 1: 'ขาว' → 'แดง' (ลบ)", "Edited text, page 1: 'ขาว' → 'แดง' (Delete)"), ("หน้า 3", "Page 3"), (f"ผู้สร้าง: {i18n.own('ลบ')}", "ลบ")):
+            if want not in i18n.tr(s) or "\u2060" in i18n.tr(s):
+                bad.append(f"{s!r} became {i18n.tr(s)!r}")
+        for st in w._states():
+            st.dirty = False
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+@check("English window: every command, tool, menu, panel and window — no Thai word of the program is left, and every question can be answered")
+def _(b):
+    import re
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QAction, QContextMenuEvent
+    from shiboken6 import isValid
+    from . import i18n, recent
+    from PySide6.QtWidgets import (QAbstractButton, QComboBox, QDialog, QFileDialog, QGroupBox, QLabel, QLineEdit, QListWidget, QMenu, QPlainTextEdit, QSpinBox, QDoubleSpinBox,
+                                   QTableWidget, QTabWidget, QWidget)
+    thai, left, wins, qa = re.compile("[\u0e01-\u0e5b]"), {}, set(), b.qa; b.close(); where = ["start"]; old = b.main._live_windows()
+
+    def note(s):
+        t = str(s or "")
+        for own in (*i18n._own, "ภาษา / Language", "ภาษาไทย"):          # ชื่อไฟล์ของผู้ใช้ และเมนูภาษาที่ตั้งใจให้มีสองภาษา
+            t = t.replace(own, "")
+        if thai.search(t):
+            left.setdefault(t, where[0])
+
+    def look(top):
+        """อ่านทุกข้อความของหน้าต่างนี้ (ดูอย่างเดียว)."""
+        wins.add(type(top).__name__ + ":" + top.windowTitle())
+        for x in [top, *top.findChildren(QWidget)]:
+            note(x.windowTitle()); note(x.toolTip()); acts = x.actions()
+            for a in acts:
+                note(a.text()); note(a.toolTip())
+            if isinstance(x, (QLabel, QAbstractButton)):
+                note(x.text())
+            elif isinstance(x, (QGroupBox, QMenu)):
+                note(x.title())
+            elif isinstance(x, QLineEdit):
+                note(x.placeholderText()); note(x.text())
+            elif isinstance(x, QPlainTextEdit):
+                [note(t) for t in x.toPlainText().split("\n")]; note(x.placeholderText())
+            elif isinstance(x, QComboBox):
+                [note(x.itemText(i)) for i in range(x.count())]
+            elif isinstance(x, QTabWidget):
+                [note(x.tabText(i)) for i in range(x.count())]
+            elif isinstance(x, QListWidget):
+                [note(x.item(i).text()) for i in range(x.count())]
+            elif isinstance(x, QTableWidget):
+                [note(x.item(r, c).text()) for r in range(x.rowCount()) for c in range(x.columnCount()) if x.item(r, c)]
+            elif isinstance(x, (QSpinBox, QDoubleSpinBox)):
+                note(x.prefix() + x.suffix() + x.specialValueText())
+
+    def modal():
+        """หน้าต่างถาม/เมนูที่โผล่: อ่านแล้วปิด (Esc)."""
+        m = qa.activePopupWidget() or qa.activeModalWidget()
+        if m is not None:
+            look(m); m.reject() if isinstance(m, QDialog) else m.close()
+    done, tick = set(), QTimer(); tick.timeout.connect(modal); keep = {n: getattr(QFileDialog, n) for n in ("getOpenFileName", "getOpenFileNames", "getSaveFileName", "getExistingDirectory")}
+
+    def native(back):
+        def f(_p, title, at="", kinds="", *_a, **_k):
+            note(title); note(kinds); return back
+        return staticmethod(f)
+    try:
+        for n in keep:
+            setattr(QFileDialog, n, native("" if n == "getExistingDirectory" else ([], "") if n == "getOpenFileNames" else ("", "")))
+        with _English():
+            d = pages_doc(3, "PAGE "); p = d[0]; f = pymupdf.Widget(); f.field_name, f.field_type, f.field_value = "f", pymupdf.PDF_WIDGET_TYPE_TEXT, "val"; f.rect = pymupdf.Rect(300, 200, 450, 225); p.add_widget(f)
+            p.insert_image(pymupdf.Rect(300, 300, 400, 380), pixmap=pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 40), 0)); p.add_highlight_annot(pymupdf.Rect(72, 90, 200, 110)); p.add_text_annot((400, 100), "NOTE")
+            qa.clipboard().clear(); recent.clear(); recent.add(b.file(pages_doc(1), "sample.pdf"))      # ข้อความที่คัดลอกไว้และชื่อโฟลเดอร์ไทยของเทสต์ก่อนหน้า ไม่ใช่คำของโปรแกรม
+            w = b.win(d); ask = b.main.MainWindow._ask; w._ask = lambda x: ask(w, x); tick.start(20); look(w); stop = {w.a_exit, w.a_default_pdf, w.a_ocr_all, w.a_check_upd, *w.lang_actions, *w.theme_actions}
+            for mode in b.main.MODES:
+                where[0] = "tool " + mode; w.set_mode(mode); b.pump(30); look(w)
+            w.set_mode("select")
+            for a in w.findChildren(QAction):
+                if not isValid(a) or a in stop or not a.text() or a.menu() is not None or "OCR" in a.text() or a.text() in ("Edge", "Restart"):
+                    continue
+                if w.tabs.count() < 1 or w.doc is None or w.doc.page_count < 2:
+                    w.load(b.file(pages_doc(3, "PAGE "))); b.pump(20)
+                where[0] = a.text(); done.add(where[0]); a.trigger(); b.pump(30); look(w)
+                for o in b.main._live_windows():
+                    if o is not w and o not in old:
+                        look(o)
+            where[0] = "right-click in the page list"; w._thumb_menu(w.thumbs.visualItemRect(w.thumbs.item(0)).center()); b.pump(40)
+            where[0] = "right-click on the tab"; w._tab_menu(w.seg_tabs.tabRect(0).center()); b.pump(40)
+            for st in w._states():
+                st.dirty = False
+            d = typed_doc(2); d[0].insert_image(pymupdf.Rect(300, 300, 400, 380), pixmap=pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 40), 0)); d[0].add_highlight_annot(pymupdf.Rect(60, 70, 200, 84))
+            d[0].add_freetext_annot(pymupdf.Rect(300, 420, 420, 450), "BOX", fontsize=11)
+            for mode in ("select", "edittext", "comment"):             # เมนูคลิกขวา: ข้อความ รูป ไฮไลต์ กล่อง ช่องฟอร์ม ที่ว่าง
+                x = b.win(d if mode == "select" else pymupdf.open("pdf", d.tobytes())); x.set_mode(mode); b.pump(40); pw = x.viewer.pages[0]
+                for spot in ((80, 138), (350, 340), (100, 78), (360, 435), (360, 212), (60, 600)):
+                    where[0] = f"{mode}: right-click at {spot}"; at = pw.disp_rect(pymupdf.Rect(spot, (spot[0] + 1, spot[1] + 1))).center().toPoint()
+                    qa.sendEvent(pw, QContextMenuEvent(QContextMenuEvent.Mouse, at, pw.mapToGlobal(at))); b.pump(30); look(x)
+                x.cur.dirty = False
+            for kind in ("text", "field", "note", "box", "add"):        # กล่องพิมพ์ทุกแบบ และแผงขวาของมัน
+                where[0] = "typing: " + kind; x = b.win(typed_doc(2)); start_typing(b, x, kind, 0); look(x); x.viewer.finish_inline(); b.pump(30); look(x); x.cur.dirty = False
+            where[0] = "All tools"; w.a_all.trigger(); b.pump(60); look(w)
+            where[0] = "working"; w._busy_start("อ่าน OCR", "หน้า 1/3"); b.pump(20); look(w); w._busy_stop()
+    finally:
+        tick.stop()
+        for n, fn in keep.items():
+            setattr(QFileDialog, n, staticmethod(fn))
+    return not left, f"{len(done)} commands, {len(wins)} windows and menus" + ("; still Thai: " + "; ".join(f"{k[:70]!r} ({v})" for k, v in list(left.items())[:40]) if left else "")
+
+
+@check("English window, real clicks in every question with named buttons: Delete pages (mouse, Delete key, Cancel, Enter), Overwrite / Save as a new file, Remove from list, any other button does what it says")
+def _(b):
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox, QPushButton
+    from . import i18n, recent
+    bad, qa = [], b.qa; ask = b.main.MainWindow._ask; b.close()
+
+    def answer(what):
+        """กดปุ่มที่มีชื่อนี้ด้วยเมาส์ หรือกดคีย์ เมื่อหน้าต่างถามโผล่."""
+        said = []
+
+        def go(left=400):
+            m = qa.activeModalWidget(); hit = [x for x in m.findChildren(QPushButton) if x.isVisible()] if m is not None else []
+            if not hit:
+                return QTimer.singleShot(50, lambda: go(left - 1)) if left else None
+            said.extend(x.text() for x in hit); one = next((x for x in hit if x.text() == what), None)
+            if one is not None:
+                QTest.mouseClick(one, Qt.LeftButton)
+            elif isinstance(what, str):
+                m.reject()
+            else:
+                QTest.keyClick(m, what)
+        QTimer.singleShot(60, go); return said
+    with _English():
+        src = Path(b.file(pages_doc(3, "PAGE "), "หน้า 3.pdf")); w = b.win(); w._ask = lambda d: ask(w, d); w.load(str(src)); w.show(); b.pump(60)
+        for what, left in (("Cancel", 3), (Qt.Key_Return, 3), (Qt.Key_Escape, 3), ("Delete pages", 2), (Qt.Key_Delete, 1)):
+            said = answer(what); w.delete_pages(); b.pump(40)
+            if w.doc.page_count != left or said != ["Delete pages", "Cancel"]:
+                bad.append(f"delete a page, {what}: {w.doc.page_count} pages left ({left}), buttons {said}")
+        for what in ("Overwrite", "Cancel", "Save as a new file"):
+            w.undo(); _edit(w, what); other = pages_doc(1, "COLLEAGUE ").tobytes(); src.write_bytes(other); new = b.dir / f"new {what}.pdf"
+            with _Desk(b) as k:
+                k.name = new; said = answer(what); w.save(); b.pump(40)
+            got = _words(src); ok = {"Overwrite": "Overwrite" in got and not w.dirty, "Cancel": "COLLEAGUE" in got and w.dirty and not new.exists(), "Save as a new file": "COLLEAGUE" in got and new.exists() and w.path == new}[what]
+            if not ok or said != ["Save as a new file", "Overwrite", "Cancel"]:
+                bad.append(f"file changed by someone else, {what}: {got!r}, unsaved {w.dirty}, buttons {said}")
+        gone = str(b.dir / "งาน หน้า 9.pdf"); recent.add(gone); said = answer("Remove from list"); w.open_recent(gone)
+        if any(p == gone for p, _t in recent.items()) or said != ["Remove from list", "Keep"]:
+            bad.append(f"file gone, remove from the list: still there {any(p == gone for p, _t in recent.items())}, buttons {said}")
+        for role in (QMessageBox.AcceptRole, QMessageBox.ActionRole, QMessageBox.DestructiveRole):
+            m = QMessageBox(QMessageBox.Information, "PDFThai", "x"); m.addButton(i18n.tr("ปิด"), QMessageBox.RejectRole); mine = m.addButton(i18n.tr("เปิดโฟลเดอร์"), role); said = answer(i18n.tr("เปิดโฟลเดอร์")); ask(w, m)
+            if m.clickedButton() is not mine:
+                bad.append(f"{role}: the button that was pressed is not recognised, buttons {said}")
+        for st in w._states():
+            st.dirty = False
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+@check("the name typed for a new PDF always ends in .pdf (BL 01.26), and a file that has that name is not replaced without asking: save as, another file, take pages out")
+def _(b):
+    bad = []; src = Path(_page_with(b, "org.pdf", "ORIG", "TWO"))
+    with _Desk(b) as k:
+        for n, run in enumerate(("save_as", "save_another", "extract_pages")):
+            b.close(); w = b.win(); w.load(str(src)); _edit(w, "MINE"); k.name = b.dir / f"BL {n}.26"; real = b.dir / f"BL {n}.26.pdf"; real.write_bytes(b"old"); k.yes = False; k.said.clear(); getattr(w, run)(); b.pump(80)
+            if real.read_bytes() != b"old" or len(k.said) != 1 or real.name not in k.said[0] or _names(w) != ["org.pdf"] or k.name.exists():
+                bad.append(f"{run}, answer no: asked {k.said}, {_names(w)}")
+            k.yes = True; k.said.clear(); getattr(w, run)(); b.pump(80)
+            if real.read_bytes() == b"old" or "ORIG" not in _words(real) or len(k.said) != 1 or k.name.exists():
+                bad.append(f"{run}, answer yes: asked {k.said}")
+            k.name = b.dir / f"NEW {n}.PDF"; k.said.clear(); w.tabs.setCurrentIndex(0); getattr(w, run)(); b.pump(80)
+            if not k.name.exists() or k.said:
+                bad.append(f"{run}, .PDF: asked {k.said}")
+            for st in w._states():
+                st.dirty = False
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
+@check("About shows who made the program; the menu of the Save button has all four ways to save, in both languages")
+def _(b):
+    from . import i18n
+    bad, old = [], i18n.LANG
+    try:
+        with _Desk(b) as k:
+            for lang in ("th", "en"):
+                i18n.LANG = lang; w = b.win(pages_doc(1)); k.said.clear(); w.a_about.trigger(); shown = i18n.tr(k.said[0]) if k.said else ""
+                if "Created by Teerawat P." not in shown.split("\n") or b.main.VERSION not in shown or lang == "en" and i18n._THAI.search(shown):
+                    bad.append(f"{lang} about: {shown!r}")
+                if [a for a in w.save_menu.actions()] != [w.a_save, w.a_saveas, w.a_saveother, w.a_saveall] or not all(a.isEnabled() for a in w.save_menu.actions()):
+                    bad.append(f"{lang} menu: {[a.text() for a in w.save_menu.actions()]}")
+                if lang == "en" and (i18n.tr(w.a_saveother.text()), i18n._THAI.search(w.a_saveother.toolTip())) != ("Save as another file…", None):
+                    bad.append(f"name: {w.a_saveother.text()!r}, {w.a_saveother.toolTip()!r}")
+    finally:
+        i18n.LANG = old
+    return not bad, "; ".join(bad)[:600] or "ok"
