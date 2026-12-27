@@ -133,7 +133,8 @@ def _colour_rules(root) -> list[str]:
     from . import chrome
     from .selftest_theme import ratio
     light, dark = chrome.THEMES["light"], chrome.THEMES["dark"]
-    hits += [f"{k!r} is missing in one theme" for k in sorted(set(light) ^ set(dark))]
+    if one := sorted(set(light) ^ set(dark)):
+        return hits + [f"{k!r} is missing in one theme" for k in one]
     num = lambda c: int(c[-6:], 16)
     for theme, t in chrome.THEMES.items():
         hits += [f"{theme} theme: {a} on {b} is only {c:.1f}, needs {want}" for a, backs, want in _PAIRS for b in backs if (c := ratio(num(t[a]), num(t[b]))) < want]
