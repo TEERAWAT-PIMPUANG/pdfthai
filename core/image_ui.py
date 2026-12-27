@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout)
 
-from .chrome import NumBox
+from .chrome import NumBox, WrapLabel
 from .i18n import tr
 
 MM = 25.4 / 72          # pt -> มม.
@@ -51,7 +51,7 @@ class ImagePanel(QFrame):
         pos_t = QLabel(tr("ตำแหน่ง/ขนาด เป็นมิลลิเมตร (วัดจากมุมซ้ายบนของหน้า)")); pos_t.setObjectName("sub"); pos_t.setWordWrap(True)
         v.addWidget(card(pos_t, g, self.lock))
 
-        self.dpi_info = QLabel(""); self.dpi_info.setWordWrap(True)
+        self.dpi_info = WrapLabel()
         self.dpi_box = QComboBox()
         for d, name in DPI_CHOICES:
             self.dpi_box.addItem(tr(name), d)

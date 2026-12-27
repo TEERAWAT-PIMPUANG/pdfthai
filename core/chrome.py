@@ -771,6 +771,25 @@ class StyleRow(QWidget):
         return True
 
 
+class WrapLabel(QLabel):
+    """ข้อความหลายบรรทัดในการ์ดของแผงขวา: จองความสูงครบทุกบรรทัดเอง
+    (Qt คิดความสูงการ์ดจากความกว้างของทั้งแผง ข้อความที่ขึ้นบรรทัดใหม่จึงแย่งที่ ช่องอื่นในการ์ดถูกบีบจนตัวหนังสือขาด)."""
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.setWordWrap(True)
+
+    def setText(self, t):
+        super().setText(t); self._fit()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e); self._fit()
+
+    def _fit(self):
+        self.setMinimumHeight(0)            # ค่าเก่าค้างอยู่ = ข้อความสั้นลงแล้วยังเหลือช่องว่าง
+        self.setMinimumHeight(max(0, self.heightForWidth(self.width())))
+
+
 def build_inspector(frame: QWidget, title: str, subtitle: str, font_box, font_label, size_box, style_row,
                     ck_push, ck_fit, status, hint, b_del, b_no, b_ok) -> None:
     """จัดวางตัวควบคุมการแก้ข้อความเป็นแผงแนวตั้งแบบ iOS (การ์ดเป็นกลุ่ม)."""

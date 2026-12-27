@@ -72,6 +72,24 @@ def _(b):
     return not bad and len(_files()) == ALL, f"{n} files, {len(_files())} fonts; " + ("; ".join(bad[:6]) or "all the same")
 
 
+@check("edit panel: a font name that takes two lines squashes nothing, and a shorter message leaves no gap")
+def _(b):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QWidget
+    d = _written(fontdb.bundled_dir() / "THKrub-Regular.ttf", "กรมศุลกากร เลขที่ นำเข้า 2569"); w = b.win(d, mode="edittext", size=(1280, 720)); w._start_inline(0, w.viewer.paras_on(0)[0]); ie = w.viewer.inline; bad, lines = [], []
+    for name in ("ฟอนต์: THKrub-Regular.ttf (ฟอนต์ในโปรแกรม) + Sarabun เฉพาะคำไทย (ไทย 95%)", "ฟอนต์: a.ttf"):
+        ie.font_label.setText(name); ie.status.setText(name); b.pump(60)
+        for x in ie.bar.findChildren(QWidget):
+            if x.isVisible() and isinstance(x, (QAbstractButton, QAbstractSpinBox, QComboBox)) and x.height() < x.minimumSizeHint().height() - 1:
+                bad.append(f"{type(x).__name__} {x.height()} px high, needs {x.minimumSizeHint().height()}")
+        for x in (ie.font_label, ie.status):
+            line = x.fontMetrics().height(); need = x.fontMetrics().boundingRect(0, 0, x.width(), 9999, Qt.TextWordWrap, x.text()).height(); lines.append(round(x.height() / line, 1))
+            if not need - 2 <= x.height() <= need + line * 0.8:
+                bad.append(f"label {x.height()} px high for {need} px of text")
+    ie.cancel()
+    return not bad and lines[0] >= 1.8 > lines[2], "; ".join(bad) or f"lines {lines}"
+
+
 @check("text box and form field on the screen: two fonts that Windows calls by one name (TH SarabunPSK and IT๙) never swap while both are used")
 def _(b):
     from PySide6.QtGui import QFontMetricsF, QImage, QPainter
