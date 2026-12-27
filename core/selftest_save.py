@@ -626,7 +626,9 @@ def _(b):
     thai, left, where = re.compile("[\u0e01-\u0e5b]"), {}, ["start"]
 
     def note(s):
-        t = str(s or "")
+        t = str(s or ""); a, cut, z = t.partition("…")
+        if cut and any(n.startswith(a) and n.endswith(z) for n in i18n._own if len(n) > len(t)):       # ชื่อ/โฟลเดอร์ของผู้ใช้ที่ย่อตรงกลางให้พอดีช่อง
+            return
         for own in (*i18n._own, "ภาษา / Language", "ภาษาไทย", "IT๙"):   # ชื่อไฟล์ของผู้ใช้ เมนูภาษาที่ตั้งใจให้มีสองภาษา และชื่อฟอนต์ (TH SarabunIT๙)
             t = t.replace(own, "")
         if thai.search(t):

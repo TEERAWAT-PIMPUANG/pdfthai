@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import statistics
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -103,8 +102,7 @@ def render_pix(page: pymupdf.Page, obj: ImgObj) -> pymupdf.Pixmap:
 
 def recognize_pix(white: pymupdf.Pixmap, obj: ImgObj, exe: str, tessdata: str, lang: str = "tha+eng") -> ObjText | None:
     """ส่วน OCR ที่ไม่แตะเอกสาร — รันในเธรดแยกได้ (หน้าจอไม่ค้าง แสดงความคืบหน้าได้)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        words = _run_tesseract_tsv(white, exe, tessdata, lang, tmp, page_mode=False)
+    words = _run_tesseract_tsv(white, exe, tessdata, lang, page_mode=False)
     words = [w for w in words if w["conf"] >= 10 and w["text"].strip()]
     if not words:
         return None

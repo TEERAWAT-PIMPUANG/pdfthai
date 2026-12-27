@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import tempfile
 from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -492,8 +491,7 @@ class CompareWindow(QMainWindow):
 
             def read(png):
                 job.begin()
-                with tempfile.TemporaryDirectory() as tmp:
-                    return _group_lines(read_words(png, self.exe, self.tessdata, "tha+eng", tmp, threads=threads if workers > 1 else 0), 30.0)
+                return _group_lines(read_words(png, self.exe, self.tessdata, "tha+eng", threads=threads if workers > 1 else 0), 30.0)
             wait, seen = deque(), {}
             for n, (s, i) in enumerate(need):
                 yield share * n / len(need), f"อ่าน OCR ไฟล์{'ใหม่' if s else 'เดิม'} หน้า {i + 1} ({n + 1}/{len(need)})"

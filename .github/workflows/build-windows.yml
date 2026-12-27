@@ -64,9 +64,13 @@ jobs:
       - name: Self-test the built exe (repair + Thai OCR)
         shell: pwsh
         run: |
-          $p = Start-Process dist\PDFThai\PDFThai.exe -ArgumentList "--selftest" -Wait -PassThru
-          Get-Content dist\PDFThai\selftest.txt -Encoding utf8
-          Remove-Item dist\PDFThai\selftest.txt
+          # เหมือนเครื่องผู้ใช้: โฟลเดอร์โปรแกรมและชื่อผู้ใช้เป็นภาษาไทย (Windows ของ CI ตั้งภาษาระบบเป็นอังกฤษ)
+          $user = "$env:RUNNER_TEMP\ผู้ใช้ ไทย"; $app = "$user\โปรแกรม ไทย\PDFThai"
+          New-Item -ItemType Directory -Force "$user\โปรแกรม ไทย", "$user\Temp", "$user\Roaming", "$user\Local" | Out-Null
+          Copy-Item -Recurse dist\PDFThai $app
+          $env:TEMP = $env:TMP = "$user\Temp"; $env:APPDATA = "$user\Roaming"; $env:LOCALAPPDATA = "$user\Local"
+          $p = Start-Process "$app\PDFThai.exe" -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$app\selftest.txt" -Encoding utf8
           if ($p.ExitCode -ne 0) { throw "self-test failed" }
 
       - name: Test updater (range download + apply script)

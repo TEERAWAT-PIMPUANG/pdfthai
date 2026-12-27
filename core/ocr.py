@@ -11,12 +11,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import tempfile
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable
 
 import pymupdf
@@ -62,13 +61,12 @@ class OcrJob:
                 p.kill()
 
 
-def _run_tesseract_tsv(pix, exe, tessdata, language, workdir, page_mode: bool = True, threads: int = 0) -> list[dict]:
+def _run_tesseract_tsv(pix, exe, tessdata, language, page_mode: bool = True, threads: int = 0) -> list[dict]:
     """คืนรายการคำ: text, conf, bbox (พิกัดพิกเซล), key บรรทัด. pix = Pixmap หรือ bytes ของ PNG.
     threads > 0 = รันหลายตัวพร้อมกัน: จำกัดคอร์ต่อตัว (ไม่งั้นแย่งกันจนช้าลงหลายเท่า) และลดความสำคัญ เครื่องไม่หน่วง."""
-    img = Path(workdir) / "p.png"
-    base = Path(workdir) / "out"
-    img.write_bytes(pix) if isinstance(pix, bytes) else pix.save(str(img))
-    env = dict(os.environ, TESSDATA_PREFIX=tessdata)
+    # ห้ามส่งที่อยู่ไฟล์ให้ Tesseract: มันอ่านได้เฉพาะตัวอักษรของภาษาระบบ Windows โฟลเดอร์/ชื่อผู้ใช้ภาษาไทยบน Windows อังกฤษกลายเป็น '?'
+    # -> ให้มันเริ่มทำงานในโฟลเดอร์ tessdata เอง (Windows รับชื่อไทยได้) ภาพส่งเข้าและผลรับออกทางท่อ ไม่ผ่านไฟล์
+    env = dict(os.environ, TESSDATA_PREFIX=".")
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     if threads:
         env["OMP_THREAD_LIMIT"] = str(threads)
@@ -81,20 +79,20 @@ def _run_tesseract_tsv(pix, exe, tessdata, language, workdir, page_mode: bool = 
     if job is not None and job.stopped:
         raise RuntimeError("หยุดอ่านแล้ว")
     args = (
-        [exe, str(img), str(base), "-l", language,
+        [exe, "stdin", "stdout", "-l", language,
          *(["--psm", "4", "-c", "thresholding_method=2"] if page_mode else ["--psm", "3"]), "tsv"])
-    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags) as p:
+    with subprocess.Popen(args, env=env, cwd=tessdata, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags) as p:
         if job is not None:
             job.procs.add(p)
             if job.stopped:
                 p.kill()
-        so, se = p.communicate()
+        so, se = p.communicate(pix if isinstance(pix, bytes) else pix.tobytes("png"))
         if job is not None:
             job.procs.discard(p)
     if p.returncode:
         raise subprocess.CalledProcessError(p.returncode, args, so, se)
     words = []
-    for row in base.with_suffix(".tsv").read_text("utf-8").splitlines()[1:]:
+    for row in so.decode("utf-8").splitlines()[1:]:
         c = row.split("\t")
         if len(c) < 12 or c[0] != "5" or not c[11].strip():
             continue
@@ -283,9 +281,9 @@ def _second_look(pix, words: list[dict], read: Callable) -> list[dict]:
     return [w for w in words if id(w) not in gone] + out
 
 
-def read_words(pix, exe, tessdata, language, workdir, threads: int = 0) -> list[dict]:
+def read_words(pix, exe, tessdata, language, threads: int = 0) -> list[dict]:
     """อ่านทั้งภาพ แล้วอ่านส่วนที่ไม่มั่นใจซ้ำ (รอบสองล้ม = ใช้ผลรอบแรก)."""
-    read = lambda p: _run_tesseract_tsv(p, exe, tessdata, language, workdir, threads=threads)
+    read = lambda p: _run_tesseract_tsv(p, exe, tessdata, language, threads=threads)
     words = read(pix)
     try:
         return _second_look(pix, words, read)
@@ -365,9 +363,7 @@ def ocr_png_lines(png: bytes, tessdata: str, exe: str, language: str = "tha+eng"
                   min_conf: float = 30.0) -> list[dict]:
     """OCR ภาพหน้าเดียว -> บรรทัด (พิกัดพิกเซล) — ทำในเธรดแยกได้."""
     pix = pymupdf.Pixmap(png)
-    with tempfile.TemporaryDirectory() as tmp:
-        words = read_words(pix, exe, tessdata, language, tmp)
-    return _group_lines(words, min_conf)
+    return _group_lines(read_words(pix, exe, tessdata, language), min_conf)
 
 
 def add_ocr_layer(page: pymupdf.Page, lines: list[dict], dpi: int = 300) -> int:
@@ -443,9 +439,7 @@ def readable_image(words: list[dict]) -> bool:
 def ocr_image_lines(pix: pymupdf.Pixmap, rect: pymupdf.Rect, tessdata: str, exe: str, language: str = "tha+eng",
                     min_conf: float = 30.0, dpi: int = 300) -> list[dict]:
     """OCR รูปเดียวในหน้าผสม -> บรรทัดในพิกัดของหน้า (พิกเซลที่ dpi) เหมือน ocr_png_lines. ไม่แตะเอกสาร — ใช้ในเธรดแยกได้."""
-    with tempfile.TemporaryDirectory() as tmp:
-        words = read_words(pix, exe, tessdata, language, tmp)
-    return _image_lines(words, rect, min_conf, dpi)
+    return _image_lines(read_words(pix, exe, tessdata, language), rect, min_conf, dpi)
 
 
 def _image_lines(words: list[dict], rect: pymupdf.Rect, min_conf: float, dpi: int) -> list[dict]:
@@ -519,7 +513,15 @@ def _swap_content(page: pymupdf.Page, new: pymupdf.Document) -> None:
 
 
 def _ocr_page_builtin(pix, tessdata, language) -> tuple[bytes, str]:
-    data = pix.pdfocr_tobytes(language=language, tessdata=tessdata)
+    here = None
+    if not str(tessdata).isascii():       # Tesseract ข้างใน MuPDF ก็อ่านที่อยู่ชื่อไทยไม่ได้บน Windows อังกฤษ: เข้าไปอยู่ในโฟลเดอร์นั้นระหว่างอ่านแทน
+        here = os.getcwd(); os.chdir(tessdata); tessdata = "."
+    try:
+        data = pix.pdfocr_tobytes(language=language, tessdata=tessdata)
+    finally:
+        if here is not None:
+            with suppress(OSError):       # โฟลเดอร์เดิมอยู่บนไดรฟ์ที่เพิ่งหลุด
+                os.chdir(here)
     return data, pymupdf.open("pdf", data)[0].get_text("text")
 
 
@@ -556,8 +558,7 @@ def read_pages(docs: list, tessdata: str, exe: str, language: str = "tha+eng", d
 
     def read(png):
         job.begin()
-        with tempfile.TemporaryDirectory() as tmp:
-            return read_words(png, exe, tessdata, language, tmp, threads=threads if workers > 1 else 0)
+        return read_words(png, exe, tessdata, language, threads=threads if workers > 1 else 0)
 
     def prepare(d, p, scan):
         page = docs[d][p]

@@ -3,7 +3,6 @@
 """
 from __future__ import annotations
 
-import tempfile
 
 import pymupdf
 
@@ -365,8 +364,7 @@ def _(b):
 
     def read(img, change=lambda t: t):
         calls.append(1)
-        with tempfile.TemporaryDirectory() as tmp:
-            return [{**x, "text": change(x["text"])} for x in ocr._run_tesseract_tsv(img, exe, td, "tha+eng", tmp)]
+        return [{**x, "text": change(x["text"])} for x in ocr._run_tesseract_tsv(img, exe, td, "tha+eng")]
     first = [at("EXAMPLE CITY", (5, 1, 1), 95, "SURE BUT DIFFERENT"), at("B/L", (5, 1, 1), 93, "B/X"), at("NO. :", (5, 1, 1), 92), at("EXMPL20301234A", (5, 1, 1), 16, "EKMPL2030123"),
              at("Description of Goods", (6, 1, 1), 70, "escription of Goods"), at("ption", (6, 1, 2), 62, "inti"), at("31,350.00", (6, 1, 3), 50)]
     ws = ocr._second_look(png, first, read); got = [ln for ln in ocr._group_lines(ws, 30.0)]; txt = [ln["text"] for ln in got]
@@ -390,15 +388,14 @@ def _(b):
     job = ocr.OcrJob(); job.begin()
     try:
         ocr._run_tesseract_tsv = lambda img, *a, **kw: first if img is png else real(img, *a, **kw)
-        with tempfile.TemporaryDirectory() as tmp:
-            if "EXMPL20301234A" not in [x["text"] for x in ocr.read_words(png, exe, td, "eng", tmp)]:
-                bad.append("doubtful words were not read again")
+        if "EXMPL20301234A" not in [x["text"] for x in ocr.read_words(png, exe, td, "eng")]:
+            bad.append("doubtful words were not read again")
         ocr._run_tesseract_tsv = broken
-        if ocr.read_words(png, exe, td, "eng", ".") != first:
+        if ocr.read_words(png, exe, td, "eng") != first:
             bad.append("second reading failed: the first one was lost")
         job.stopped = True
         try:
-            ocr.read_words(png, exe, td, "eng", "."); bad.append("cancel was ignored")
+            ocr.read_words(png, exe, td, "eng"); bad.append("cancel was ignored")
         except RuntimeError:
             pass
     finally:

@@ -239,7 +239,6 @@ def _(b):
 
 @check("stopping OCR stops the reader at once, not when the page is done")
 def _(b):
-    import tempfile
     import threading
     import time
     from .ocr import OcrJob, _run_tesseract_tsv
@@ -254,12 +253,52 @@ def _(b):
     def read():
         job.begin()
         try:
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-                out.append(len(_run_tesseract_tsv(pix, w.tess_exe, w.tessdata, "tha+eng", td)))
+            out.append(len(_run_tesseract_tsv(pix, w.tess_exe, w.tessdata, "tha+eng")))
         except Exception as e:
             out.append(type(e).__name__)
     t = threading.Thread(target=read); t.start(); began = b.until(lambda: job.procs, 20); b.pump(150); t0 = time.monotonic(); job.stop(); t.join(90); took = time.monotonic() - t0
     return began and len(out) == 1 and isinstance(out[0], str) and took < 5, f"stopped after {took:.1f}s, result {out} (a number = the whole page was read)"
+
+
+@check("OCR works when the program folder and the Windows user name are Thai: no path is ever given to Tesseract, on every way a picture is read")
+def _(b):
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from . import ocr, scan2text
+    w = b.win()
+    if not (w.tessdata and w.tess_exe):
+        return False, "no tesseract"
+    d = pymupdf.open(); p = d.new_page(); p.insert_text((60, 100), "INVOICE TOTAL 9999", fontsize=22); pix = p.get_pixmap(dpi=200); given, real, temp = [], subprocess.Popen, tempfile.tempdir
+    s = pymupdf.open(); s.new_page().insert_image(s[0].rect, pixmap=p.get_pixmap(dpi=200))
+
+    def popen(args, **kw):
+        if args[0] == w.tess_exe:             # ตัว exe เอง Windows เป็นคนเปิด (ชื่อไทยได้); ที่เหลือ Tesseract อ่านเอง
+            given.append([*args[1:], (kw.get("env") or os.environ).get("TESSDATA_PREFIX", "")])
+        return real(args, **kw)
+    inside, here = pymupdf.Pixmap.pdfocr_tobytes, os.getcwd()
+
+    def builtin(self, *a, **kw):              # ตัวสำรองใน MuPDF ก็ส่งที่อยู่ต่อให้ Tesseract
+        given.append([str(kw.get("tessdata"))]); return inside(self, *a, **kw)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        thai = Path(td) / "โปรแกรม ไทย"; shutil.copytree(w.tessdata, thai / "tessdata"); (thai / "Temp").mkdir(); data = str(thai / "tessdata"); obj = type("O", (), {"rect": s[0].rect})()
+        try:
+            tempfile.tempdir, subprocess.Popen, pymupdf.Pixmap.pdfocr_tobytes = str(thai / "Temp"), popen, builtin
+            read = {"page": lambda: [x["text"] for x in ocr.ocr_png_lines(pix.tobytes("png"), data, w.tess_exe)], "words": lambda: [x["text"] for x in ocr.read_words(pix, w.tess_exe, data, "tha+eng")],
+                    "picture": lambda: [g.text for g in scan2text.recognize_pix(pix, obj, w.tess_exe, data).segments], "file": lambda: [ocr.ocr_document(s, data, w.tess_exe)[0][0].get_text()],
+                    "file without tesseract.exe": lambda: [ocr.ocr_document(s, data, None)[0][0].get_text()]}
+            got = {}
+            for k, f in read.items():
+                try:
+                    got[k] = " ".join(f()).split()
+                except Exception as e:
+                    got[k] = [f"{type(e).__name__}: {e}"[:200]]
+        finally:
+            tempfile.tempdir, subprocess.Popen, pymupdf.Pixmap.pdfocr_tobytes = temp, real, inside
+    bad = {k: v for k, v in got.items() if "9999" not in " ".join(v)}; paths = [a for g in given for a in g if not a.isascii() or "/" in a or "\\" in a]
+    return len(given) >= 5 and not bad and not paths and os.getcwd() == here, f"{len(given)} reads, not read {bad}, paths given {paths[:3]}, working folder {'kept' if os.getcwd() == here else os.getcwd()}"
 
 
 @check("form field inside a group: size and colour are kept in the field itself, the others in the group do not change")
