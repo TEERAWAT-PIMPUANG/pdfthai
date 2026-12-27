@@ -53,7 +53,7 @@ from core import onscreen, recent, recovery, safefile, start_ui
 from core import dialogs
 from core.i18n import tr, trs
 from core.keys import real_key, run_shortcut
-from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
+from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text, normalize_thai
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
 from core.blackout import LEFT, black_out
@@ -7363,7 +7363,7 @@ class MainWindow(QMainWindow):
 
     def export_text(self):
         self.viewer.finish_inline()
-        text = "\n\n".join(p.get_text(flags=FLAGS_TEXT) for p in self.doc)      # อ่านจากไฟล์ตอนนี้เสมอ (รวมชั้นข้อความ OCR และที่แก้หลัง OCR)
+        text = "\n\n".join(normalize_thai(p.get_text(flags=FLAGS_TEXT)) for p in self.doc)      # อ่านจากไฟล์ตอนนี้เสมอ (รวมชั้นข้อความ OCR และที่แก้หลัง OCR)
         if not text.strip():
             QMessageBox.information(self, APP_NAME, tr("ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน")); return
         default = str(self.path.with_suffix(".txt")) if self.path else ""

@@ -110,3 +110,9 @@ jobs:
           name: PDFThai v${{ env.APP_VERSION }}
           files: PDFThai-windows.zip
           body_path: notes.txt
+          make_latest: "true"
+
+      # ลิงก์ใน README ไม่เปลี่ยนตามรุ่น (ห้ามเปลี่ยนชื่อไฟล์ zip): โหลดจากลิงก์จริงแล้วต้องได้ไฟล์ที่เพิ่งสร้าง
+      - name: Check that the fixed download link gives this version
+        shell: pwsh
+        run: python tests\ci_link_check.py $env:APP_VERSION PDFThai-windows.zip

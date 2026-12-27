@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QByteArray, QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPen, QPixmap, QTextBlockFormat, QTextCursor,
                            QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QLabel, QPushButton, QSizePolicy, QTextEdit,
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QLabel, QPushButton
 
 import pymupdf
 
-from . import fontstyle
+from . import fontdb, fontstyle
 from . import formfield as FF
 from . import textbox as T
 from .chrome import NumBox, StyleRow
@@ -23,7 +23,8 @@ _WEIGHT: dict[str, tuple] = {}
 
 def qt_family(path: str) -> str:
     if path not in _FAM:
-        fid = QFontDatabase.addApplicationFont(path)
+        data = fontdb.renamed(path)
+        fid = QFontDatabase.addApplicationFontFromData(QByteArray(data)) if data else QFontDatabase.addApplicationFont(path)
         fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
         _FAM[path] = fams[0] if fams else "Tahoma"
     return _FAM[path]
@@ -426,7 +427,7 @@ class TextBoxPanel(QFrame):
         self.sub = QLabel(""); self.sub.setObjectName("sub"); self.sub.setWordWrap(True); v.addWidget(self.sub)
 
         self.font_box = QComboBox(); self.font_box.setEditable(True); self.font_box.setInsertPolicy(QComboBox.NoInsert)
-        self.font_box.setToolTip(tr("ฟอนต์ในเครื่อง (พิมพ์ชื่อเพื่อค้นหา)"))
+        self.font_box.setToolTip(tr("ฟอนต์ในเครื่องและที่มากับโปรแกรม (พิมพ์ชื่อเพื่อค้นหา)"))
         self.font_box.addItem(tr("Sarabun (มากับโปรแกรม)"), T.bundled_font())
         try:
             from .fontdb import font_list

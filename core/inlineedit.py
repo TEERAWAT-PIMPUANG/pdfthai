@@ -617,7 +617,7 @@ class InlineTextEditor(LiveText):
         self.font_box.setEditable(True)
         self.font_box.setInsertPolicy(QComboBox.NoInsert)
         self.font_box.setMinimumWidth(170)
-        self.font_box.setToolTip(tr("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun"))
+        self.font_box.setToolTip(tr("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่องหรือในโปรแกรม → ฟอนต์ที่กว้างเท่ากัน → Sarabun"))
         self.font_box.addItem(tr("ฟอนต์: อัตโนมัติ (แนะนำ)"), None)
         try:
             from .fontdb import font_list

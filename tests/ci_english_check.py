@@ -68,7 +68,7 @@ def part(which: str):
     sys.modules["__main__"] = app
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import QAbstractButton, QLabel, QListWidgetItem, QMessageBox, QPlainTextEdit
-    from core import chrome, selftest_basic, selftest_box, selftest_gui as G, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_save, selftest_text  # noqa: F401
+    from core import chrome, selftest_basic, selftest_box, selftest_font, selftest_gui as G, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text  # noqa: F401
     for cls, name in ((chrome.StatusLabel, "text"), (QLabel, "text"), (QAbstractButton, "text"), (QListWidgetItem, "text"), (QMessageBox, "text"), (QAction, "text"), (QPlainTextEdit, "toPlainText")):
         setattr(cls, name, lambda self, _f=getattr(cls, name): both(_f(self)))
     box, ask, rows = G.Fakes._box, G.Fakes._text, G.rows

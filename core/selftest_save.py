@@ -489,7 +489,7 @@ def _(b):
 
     def note(s):
         t = str(s or "")
-        for own in (*i18n._own, "ภาษา / Language", "ภาษาไทย"):          # ชื่อไฟล์ของผู้ใช้ และเมนูภาษาที่ตั้งใจให้มีสองภาษา
+        for own in (*i18n._own, "ภาษา / Language", "ภาษาไทย", "IT๙"):   # ชื่อไฟล์ของผู้ใช้ เมนูภาษาที่ตั้งใจให้มีสองภาษา และชื่อฟอนต์ (TH SarabunIT๙)
             t = t.replace(own, "")
         if thai.search(t):
             left.setdefault(t, where[0])

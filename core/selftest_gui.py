@@ -2075,7 +2075,11 @@ def _(b):
         w._snapshot(); w.doc[0].insert_text((60, 300), "ADDED LATER"); w._changed("x", rebuild=False, pages=[0])
         w._snapshot(); st.doc = b.main.remove_pages(st.doc, [1], w.history[-1]["data"])[0]; w._changed("del")
         fk.out(".txt"); w.export_text(); t = Path(fk.save_to).read_text(encoding="utf-8-sig")
-    return done == ("ok", 2) and "SCANNED1" in t and "ADDED LATER" in t and "SCANNED2" not in t, repr(t)
+        from . import fontdb        # ฟอนต์ TH: วรรณยุกต์เหนือตัวสูงเป็นรหัสเฉพาะของฟอนต์ (U+F70B) เปิดใน Notepad แล้วเป็นกล่องเปล่า
+        e = pymupdf.open(); a = pymupdf.Archive(); a.add((fontdb.bundled_dir() / "THKrub-Regular.ttf").read_bytes(), "q.ttf")
+        e.new_page().insert_htmlbox((40, 40, 500, 90), "นำเข้า ปีนี้", css="@font-face{font-family:q;src:url(q.ttf)} *{font-family:q}", archive=a)
+        fk.out(".txt"); b.win(e).export_text(); th = Path(fk.save_to).read_text(encoding="utf-8-sig").strip()
+    return done == ("ok", 2) and "SCANNED1" in t and "ADDED LATER" in t and "SCANNED2" not in t and th == "นำเข้า ปีนี้", f"{t!r}, Thai: {th!r}"
 
 
 @check("recovery copy keeps the text being typed in any kind of box, and shows the box that is being edited")
@@ -2486,7 +2490,7 @@ def _(b):
 
 
 def run_all() -> list[tuple[str, bool, str]]:
-    from . import selftest_basic, selftest_box, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
+    from . import selftest_basic, selftest_box, selftest_font, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
         return [("window checks", True, "skipped (not run from app.py)")]
