@@ -150,8 +150,10 @@ class TextBoxEditor(QTextEdit):
         want = round((T.inner(self.st) + T.first_baseline(self.st)) * z) - bw    # px จากขอบในของกล่อง
         root = doc.rootFrame(); ff = root.frameFormat()
         top = max(0, round(want - ln.y() - ln.ascent()))      # Qt วางบล็อกที่พิกเซลเต็มเสมอ
-        if abs(top - ff.topMargin()) > 0.05:
-            ff.setTopMargin(top); root.setFrameFormat(ff)
+        x = self._box().x(); side = max(0.0, T.inner(self.st) * z - bw)      # เส้นประตอนพิมพ์ (ไม่มีกรอบจริง) กินที่ 1 จุด: หักออก ไม่งั้นพิมพ์เสร็จแล้วตัวหนังสือขยับไปซ้าย
+        left = max(0.0, side + x - round(x))                                 # ช่องพิมพ์เริ่มที่พิกเซลเต็ม แต่หน้าวาดตามเศษจริง
+        if abs(top - ff.topMargin()) > 0.05 or abs(left - ff.leftMargin()) > 0.05 or abs(2 * side - left - ff.rightMargin()) > 0.05:
+            ff.setTopMargin(top); ff.setLeftMargin(left); ff.setRightMargin(max(0.0, 2 * side - left)); root.setFrameFormat(ff)
 
     def _fit(self):
         if self._fitting:

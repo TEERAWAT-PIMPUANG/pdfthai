@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .i18n import keep, tr, trs
+from .i18n import keep, own, tr, trs
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -148,11 +148,11 @@ class StampDialog(QDialog):
     def _reload(self):
         self.lst.clear()
         for p in pt.list_stamps():
-            it = QListWidgetItem(self._thumb(p), p.stem); it.setData(Qt.UserRole, str(p))
+            ok = pt.readable_stamp(p); it = QListWidgetItem(self._thumb(p), p.stem if ok else tr(f"[เปิดไม่ได้] {own(p.stem)}")); it.setData(Qt.UserRole, str(p)); it.setData(Qt.UserRole + 1, ok)
             self.lst.addItem(it)
         if self.lst.count():
             self.lst.setCurrentRow(0)
-        self.btn_use.setEnabled(self.lst.count() > 0); self._show_ink()
+        self._show_ink()
 
     def _thumb(self, p: Path) -> QIcon:
         pm = self._on_paper(p); ic = QIcon(pm); ic.addPixmap(pm, QIcon.Selected)      # เลือกอยู่: ชื่อมีแถบสี รูปต้องเห็นสีจริง ไม่ย้อมฟ้า
@@ -166,8 +166,9 @@ class StampDialog(QDialog):
         k = next((i for i in range(len(pt.INKS) + 1) if self.ink.itemData(i) == rgb or rgb and i and max(abs(a - b) for a, b in zip(self.ink.itemData(i), rgb)) < 0.003), -1)
         if k < 0:
             k, code = len(pt.INKS) + 1, QColor.fromRgbF(*rgb).name().upper(); self.ink.insertItem(k, chrome.swatch(rgb), tr(f"กำหนดเอง {code}"), rgb)
+        good = it is not None and bool(it.data(Qt.UserRole + 1)); self.btn_use.setEnabled(good)
         self.ink.setCurrentIndex(k); self.ink.setEnabled(ok)
-        self.ink_note.setText("" if p is None else tr("ใช้กับรูปที่เลือก ไฟล์เดิมไม่ถูกแก้ กลับไปสีเดิมได้") if ok else
+        self.ink_note.setText("" if p is None else tr("[เปิดไม่ได้] ไฟล์รูปนี้เสีย — ลบออกแล้วเพิ่มรูปอีกครั้ง") if not good else tr("ใช้กับรูปที่เลือก ไฟล์เดิมไม่ถูกแก้ กลับไปสีเดิมได้") if ok else
                               tr("[เปลี่ยนสีไม่ได้] รูปนี้มีพื้นหลังทึบ — เพิ่มรูปอีกครั้ง แล้วตอบ 'ใช่' ให้ทำพื้นใส"))
 
     def _set_ink(self, k: int):
@@ -220,12 +221,12 @@ class StampDialog(QDialog):
 
     def _delete(self):
         it = self.lst.currentItem()
-        if it and QMessageBox.question(self, tr("ลบ"), tr(f"ลบ '{it.text()}' ออกจากคลัง?")) == QMessageBox.Yes:
+        if it and QMessageBox.question(self, tr("ลบ"), tr(f"ลบ '{Path(it.data(Qt.UserRole)).stem}' ออกจากคลัง?")) == QMessageBox.Yes:
             p = Path(it.data(Qt.UserRole)); p.unlink(missing_ok=True); pt.set_stamp_ink(p, None); self._reload()
 
     def _use(self):
         it = self.lst.currentItem()
-        if it:
+        if it and it.data(Qt.UserRole + 1):
             self.chosen = Path(it.data(Qt.UserRole)); self.accept()
 
 

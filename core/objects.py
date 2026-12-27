@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 import pymupdf
-from .keepall import _M, drop_images, resources
+from .keepall import _M, drop_images, lean, resources, sharers
 from .pagetree import content_only, erase_rects, flat_rect, insert_pages
 
 TILE = 6.0  # ด้านสั้นกว่านี้ = ชิ้นส่วนของรูป
@@ -222,7 +222,9 @@ def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.
         page.set_contents(x)
         gone -= {str(o[0])[1:] for o, op in out if str(op) == "Do"}
         if gone:
-            drop_images(page, gone)
+            others = sharers(doc, [page.number]); drop_images(page, gone)
+            for x in others:                   # หน้าอื่นที่ใช้ทะเบียนร่วมยังชี้ไปรูปที่ลบ: รูปจะยังอยู่ในไฟล์
+                lean(doc, x)
     return removed
 
 

@@ -286,7 +286,7 @@ def panel_wrong(b, w) -> str:
     th.scrollToBottom(); b.qa.processEvents(); last = th.visualItemRect(th.item(n - 1)).bottom() + 8       # ใต้หน้าสุดท้ายต้องว่าง
     if last < th.viewport().height() - 4:
         img = th.viewport().grab().toImage()
-        if any(img.pixelColor(img.width() // 4, y).lightness() < 128 for y in range(last, th.viewport().height() - 2, 2)):
+        if any(img.pixelColor(img.width() // 4, y).lightness() < 128 for y in range(int(last * img.devicePixelRatio()) + 1, img.height() - 2, 2)):
             return "something is still drawn below the last page"
     return ""
 
@@ -580,8 +580,20 @@ def _(b):
         c = ed.textCursor(); c.movePosition(c.MoveOperation.Start); ed.setTextCursor(c); ed.clearFocus(); ed.setCursorWidth(0); b.pump(40)
         a = _text_ink(pw.grab(g).toImage()); w.viewer.finish_inline(); w.viewer.select_ann(None); b.pump(300)
         z = _text_ink(pw.grab(g).toImage()); seen.append((Path(path).stem, a, z))
-        if not a or not z or any(abs(x - y_) > 2 for x, y_ in zip(a, z)):
+        if not a or not z or any(abs(x - y_) > 2 * pw.devicePixelRatioF() for x, y_ in zip(a, z)):
             bad.append(Path(path).stem)
+    for kind, x0, zoom in (("comment", 100.4, 1.0), ("comment", 100.7, 1.37), ("framed", 60.25, 1.37), ("framed", 61.0, 2.0), ("add text", 100.4, 1.0), ("add text", 120.6, 1.37)):      # ตำแหน่งจริงของตัวแรก: ละเอียดกว่าดูจากภาพ
+        w = b.win(pymupdf.open("pdf", pages_doc(1).tobytes())); v = w.viewer; v.set_zoom(zoom); b.pump(60); r = pymupdf.Rect(x0, 300.3, x0 + 200, 330)
+        if kind == "add text":
+            w._at_new(0, pymupdf.Rect(x0, 300.3, x0, 300.3))
+        else:
+            w.set_mode("comment"); w._tb_new(0, r); v.inline.apply_style(T.with_changes(T.load_default(), border=(0.8, 0.1, 0.1) if kind == "framed" else None, bw=1.5 if kind == "framed" else 0, fill=None))
+        ed, pw = v.inline, v.pages[0]; ed.insertPlainText("HHH"); b.pump(60); bl = ed.document().firstBlock()
+        typed = ed.viewport().mapTo(pw, ed.viewport().rect().topLeft()).x() + ed.document().documentLayout().blockBoundingRect(bl).x() + bl.layout().lineAt(0).x() - pw.disp_rect(pymupdf.Rect(0, 0, 9, 9)).x()
+        v.finish_inline(); b.pump(60); p = w.doc[0]
+        words = [x for x in (next(p.annots()).get_text("words") if kind != "add text" else p.get_text("words")) if x[4] == "HHH"]
+        seen.append((kind, x0, zoom, round(typed, 2), round(words[0][0] * zoom, 2) if words else None))
+        bad += [kind] * (not words or abs(words[0][0] * zoom - typed) > 0.5); w.cur.dirty = False
     return not bad, str(seen)
 
 
@@ -634,7 +646,7 @@ def _(b):
     from PySide6.QtTest import QTest
     from . import textbox as T
     d = pages_doc(1)
-    for _n in range(6):                        # วัตถุที่ไม่มีใครใช้ -> บันทึกแล้วเลขวัตถุเลื่อน
+    for _n in range(6):                        # วัตถุที่ไม่มีใครใช้: ไฟล์ที่บันทึกจัดเลขใหม่ แต่เอกสารที่เปิดอยู่ต้องเลขเดิม
         d.update_object(d.get_new_xref(), "<< /Junk true >>")
     for y, t in ((300, "Box one"), (400, "Box two")):
         T.add_textbox(d[0], pymupdf.Rect(100, y, 260, y + 20), t, T.load_default())
@@ -646,7 +658,7 @@ def _(b):
     b.click(w, (300, 600, 320, 620)); w._write(w.cur.path and str(w.cur.path)); b.pump(100); after = max(x.xref for x in w.doc[0].annots())
     b.click(w, (110, 503, 250, 518)); z = w.viewer.sel_ann is not None
     QTest.keyClick(w.viewer.pages[0], Qt.Key_Delete); b.pump(200); left = [x.info["content"] for x in w.doc[0].annots()]
-    return a and z and before != after and left == ["Box one", "Box two"], f"object number {before} -> {after}, selected {a}/{z}, left {left}"
+    return a and z and before == after and left == ["Box one", "Box two"], f"object number {before} -> {after}, selected {a}/{z}, left {left}"
 
 
 @check("comments: select all + Delete removes every one, one undo restores")
@@ -1371,11 +1383,12 @@ def _(b):
     d.xref_set_key(d.pdf_catalog(), "OpenAction", "<</S/JavaScript/JS(SCRIPTCODE)>>"); d.xref_set_key(p.xref, "PieceInfo", "<</P<</Private(PRIVATEDATA)>>>>")
     old, ink = d.get_new_xref(), d.get_new_xref(); d.update_object(ink, "<<>>"); d.update_stream(ink, b"BT (HIDDENPAGE) Tj ET"); d.update_object(old, f"<</Type/Page/MediaBox[0 0 9 9]/Contents {ink} 0 R>>")
     d.xref_set_key(d.pdf_catalog(), "Names/Templates", f"<</Names[(t) {old} 0 R]>>")      # หน้าที่ไม่อยู่ในผังหน้า
+    pic = d.get_new_xref(); d.update_object(pic, "<</Type/XObject/Subtype/Image/Width 4/Height 1/BitsPerComponent 8/ColorSpace/DeviceRGB>>"); d.update_stream(pic, b"OLDPICTURE!!", compress=False); d.xref_set_key(p.xref, "Resources/XObject/Gone", f"{pic} 0 R")      # รูปที่ไม่มีหน้าไหนวาด
     d = pymupdf.open("pdf", d.tobytes()); before = d.tobytes(no_new_id=True); f = C.scan(d); keys = {k for k, v in C.ITEMS.items() if v[1]}; bad = []
     if set(f.count) != keys | {"ocr"} or not f.covered or "COVERED" not in f.covered[0][1] or "grey" in f.covered[0][1]:
         bad.append(f"found {f.count} covered {f.covered}")
     o = C.clean(d, keys); raw = o.tobytes(expand=255)
-    left = [w for w in (b"AUTHORNAME", b"TITLENAME", b"REMARK", b"COSTFILE", b"SERVERNAME", b"SCRIPTCODE", b"PRIVATEDATA", b"CAMERANAME", b"HIDDENPAGE") if w in raw]
+    left = [w for w in (b"AUTHORNAME", b"TITLENAME", b"REMARK", b"COSTFILE", b"SERVERNAME", b"SCRIPTCODE", b"PRIVATEDATA", b"CAMERANAME", b"HIDDENPAGE", b"OLDPICTURE") if w in raw]
     if left or set(C.scan(o).count) & keys or b"example.com" not in raw:
         bad.append(f"left {left} {C.scan(o).count}")
     clip = pymupdf.Rect(0, 0, 480, 480); x, y = (q[0].get_pixmap(clip=clip) for q in (d, o))      # โน้ตกับหมุดไฟล์แนบอยู่นอกกรอบนี้
@@ -1856,8 +1869,8 @@ def _(b):
     with Fakes(b):
         w = b.win(d); v = w.viewer; mark = {1: [pymupdf.Rect(1, 2, 3, 4)]}; v.ocr_review = dict(mark)
         w._snapshot(); w.doc[0].insert_text((60, 400), "X"); w._changed("x", rebuild=False, pages=[0]); ids = list(v.page_ids); w._write(str(b.dir / "sv.pdf"))
-        if ids == v.page_ids:
-            bad.append("saving did not renumber anything: the next check proves nothing")
+        if ids != v.page_ids or ids != [w.doc.page_xref(i) for i in range(3)]:
+            bad.append("saving renumbered the open document")
         w.undo()
         if v.ocr_review != mark:
             bad.append("marks lost after saving + undo")
@@ -2350,6 +2363,8 @@ def _(b):
 def contrast(im, r):
     """ความต่างของตัวหนังสือกับพื้นในภาพที่วาดจริง (1 = มองไม่เห็น, 21 = ดำบนขาว, อ่านสบาย = 4.5 ขึ้นไป)."""
     from collections import Counter
+    from PySide6.QtCore import QRect
+    k = im.devicePixelRatio(); r = QRect(int(r.x() * k), int(r.y() * k), round(r.width() * k), round(r.height() * k))      # จอ 125 %: จุดในภาพ = จุดบนจอ x 1.25
     def lum(c):
         return sum(k * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
                    for k, v in zip((0.2126, 0.7152, 0.0722), ((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255)))
@@ -2486,8 +2501,14 @@ def _(b):
     return not bad and n > 100, str(sorted(set(bad))[:8] or f"{n} texts")
 
 
+def all_checks() -> list:
+    """ลงทะเบียนเทสต์จากทุกไฟล์ แล้วคืนรายการ (ที่เดียว: ลืมไฟล์ไหน = ชุดที่แบ่งงานรันไฟล์นั้นซ้ำทุกส่วน หรือไม่รันเลย)."""
+    from . import selftest_basic, selftest_box, selftest_font, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_shared, selftest_text, selftest_theme  # noqa: F401
+    return CHECKS
+
+
 def run_all() -> list[tuple[str, bool, str]]:
-    from . import selftest_basic, selftest_box, selftest_font, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text, selftest_theme  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
+    all_checks()
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
         return [("window checks", True, "skipped (not run from app.py)")]
@@ -2504,6 +2525,7 @@ def run_all() -> list[tuple[str, bool, str]]:
         try:
             for name, fn in CHECKS:
                 b = Box(main, qa, Path(td)); t = time.monotonic()
+                kept_file = Path(td) / "settings" / "PDFThai" / "settings.json"; was = kept_file.read_bytes() if kept_file.exists() else None
                 try:
                     ok, diag = fn(b)
                 except Exception:
@@ -2512,6 +2534,10 @@ def run_all() -> list[tuple[str, bool, str]]:
                     b.close()
                 except Exception:
                     ok, diag = False, f"{diag} | close: {traceback.format_exc()}"
+                if was is not None:                  # ค่าที่เทสต์นี้ตั้งไว้ (พับแผงขวา ธีม ฯลฯ) ต้องไม่ไปโผล่ในเทสต์ถัดไป: ผลจะขึ้นกับลำดับ
+                    kept_file.write_bytes(was)
+                else:
+                    kept_file.unlink(missing_ok=True)
                 main._CLOSED.clear()             # แท็บที่เทสต์นี้ปิดไว้ ต้องไม่ถูก "เปิดแท็บคืน" ในเทสต์ถัดไป
                 out.append((name, bool(ok), f"{diag} ({time.monotonic() - t:.1f}s)"))
             app_mime = main.QMimeData(); app_mime.setData(main.PAGES_MIME, b"{}\n"); app_mime.setText("kept")

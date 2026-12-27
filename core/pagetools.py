@@ -119,8 +119,9 @@ def add_header_footer(doc: pymupdf.Document, pages: list[int], hf: HeaderFooter)
             text = expand(tpl, hf, n, total)
             align = {"l": "left", "c": "center", "r": "right"}[slot[1]]
             hgt = hf.size * 2.2
-            y0 = hf.margin_y if slot[0] == "h" else H - hf.margin_y - hgt
-            vis = pymupdf.Rect(hf.margin_x, y0, W - hf.margin_x, y0 + hgt)
+            mx, my = min(hf.margin_x, W * 0.2), max(0.0, min(hf.margin_y, (H - 2 * hgt) / 2))       # หน้าเตี้ยกว่าระยะขอบสองข้าง (สติกเกอร์): หัวชิดบน ท้ายชิดล่าง ไม่ซ้อนกัน
+            y0 = my if slot[0] == "h" else max(0.0, H - my - hgt)
+            vis = pymupdf.Rect(mx, y0, W - mx, y0 + hgt)
             css = (f"@font-face{{font-family:hf;src:url({fname});}}"
                    f"*{{font-family:hf;font-size:{hf.size}px;color:{_rgb(hf.color)};text-align:{align};}}"
                    f"body{{padding-top:{hf.size * 0.3}px;}}")
@@ -176,7 +177,10 @@ def stamp_dir() -> Path:
 
 
 def list_stamps() -> list[Path]:
-    return sorted(stamp_dir().glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return sorted((p for p in stamp_dir().glob("*.png") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+STAMP_MAX = 2400            # จุด: เต็มความกว้าง A4 ยังได้ราว 290 dpi
 
 
 def _safe_name(name: str) -> str:
@@ -216,8 +220,51 @@ def _on_white(pix) -> pymupdf.Pixmap:
     return pymupdf.Pixmap(pymupdf.csRGB, pix.width, pix.height, both.to_bytes(len(add), "big"), 0)
 
 
-def _ink_only(pix, threshold: int) -> pymupdf.Pixmap:
-    """กระดาษ (สว่างกว่าเกณฑ์) = ใส, หมึก = ทึบด้วยสีเดิม, ขอบหมึก = ค่อยๆ ใส."""
+def _even_paper(pix) -> pymupdf.Pixmap:
+    """รูปที่ถ่ายด้วยมือถือ: กระดาษไม่ขาวสนิทและมีเงา -> ปรับให้กระดาษขาวเท่ากันทั้งแผ่น (หมึกคงสีเดิม). กระดาษขาวอยู่แล้ว = คืนรูปเดิม.
+    วิธี: แบ่งเป็นช่องเล็กๆ หาสีกระดาษของแต่ละช่อง (ช่องที่เป็นหมึกทึบใช้สีของช่องข้างๆ) แล้วหารรูปด้วยสีกระดาษนั้น."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QPainter, qRgb
+    im = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888)
+    w = min(pix.width, 384); small = im.scaled(w, max(1, round(w * pix.height / pix.width)), Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_RGB888)
+    w, h = small.width(), small.height(); nx, ny = max(2, w // 16), max(2, h // 16); px, line = bytes(small.constBits()), small.bytesPerLine()
+    xs, ys = [k * w // nx for k in range(nx + 1)], [k * h // ny for k in range(ny + 1)]
+    cell = {}
+    for j in range(ny):
+        for i in range(nx):
+            rows = [px[y * line + 3 * xs[i]: y * line + 3 * xs[i + 1]] for y in range(ys[j], ys[j + 1])]
+            if rows and rows[0]:
+                cell[i, j] = tuple(sorted(b"".join(r[c::3] for r in rows))[int(0.8 * (len(rows) * len(rows[0]) // 3 - 1))] for c in range(3))
+    edge = [min(v) for (i, j), v in cell.items() if i in (0, nx - 1) or j in (0, ny - 1)]
+    if not edge or sum(v >= 232 for v in edge) >= 0.85 * len(edge):
+        return pix
+    sheet = sorted(cell.values(), key=sum)[int(0.75 * (len(cell) - 1))]             # สีกระดาษโดยรวม
+
+    def is_paper(c) -> bool:
+        k = [(a + 1) / (b + 1) for a, b in zip(c, sheet)]
+        return sum(k) / 3 > 0.4 and max(k) < 1.25 * min(k)                          # มืดกว่ามาก หรือสีคนละโทน = หมึก
+    paper = {k: v for k, v in cell.items() if is_paper(v)}
+    if len(paper) < 0.3 * len(cell):
+        return pix
+    while len(paper) < len(cell):
+        for k in [k for k in cell if k not in paper]:
+            near = [paper[q] for q in ((k[0] + dx, k[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)) if q in paper]
+            if near:
+                cell[k] = tuple(sum(v) // len(near) for v in zip(*near))
+        more = {k: cell[k] for k in cell if k not in paper and any((k[0] + dx, k[1] + dy) in paper for dx in (-1, 0, 1) for dy in (-1, 0, 1))}
+        paper.update(more)
+    back = QImage(nx, ny, QImage.Format_RGB32)
+    for (i, j), c in paper.items():
+        back.setPixel(i, j, qRgb(*(255 - round(v * 0.96) for v in c)))
+    out = im.convertToFormat(QImage.Format_RGB32); p = QPainter(out)
+    p.setCompositionMode(QPainter.CompositionMode_ColorDodge)                        # จุด / (1 - ภาพที่ทับ) = จุด / สีกระดาษ
+    p.drawImage(0, 0, back.scaled(out.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)); p.end()
+    out = out.convertToFormat(QImage.Format_RGB888); n = 3 * pix.width; raw, line = bytes(out.constBits()), out.bytesPerLine()
+    return pymupdf.Pixmap(pymupdf.csRGB, pix.width, pix.height, raw if line == n else b"".join(raw[y * line: y * line + n] for y in range(pix.height)), 0)
+
+
+def _ink_only(pix, threshold: int, ink_from=None) -> pymupdf.Pixmap:
+    """กระดาษ (สว่างกว่าเกณฑ์) = ใส, หมึก = ทึบด้วยสีเดิม, ขอบหมึก = ค่อยๆ ใส. ink_from = รูปที่ใช้สีของหมึก (ความใสยังดูจาก pix)."""
     gray = pymupdf.Pixmap(pymupdf.csGRAY, pix).samples
     # หมึกของรูปนี้เข้มแค่ไหน: ปากกาน้ำเงิน/ตราแดงสว่างกว่าหมึกดำ ถ้าใช้เกณฑ์ของหมึกดำ เส้นจะจางลง
     n = Counter(gray); ink = [(v, n[v]) for v in range(160) if n[v]]; want, floor = 0.75 * sum(k for _v, k in ink), 60
@@ -226,7 +273,7 @@ def _ink_only(pix, threshold: int) -> pymupdf.Pixmap:
         if want <= 0:
             floor = min(max(v, 60), 140); break
     table = bytes(0 if v >= threshold else min(255, (threshold - v) * 255 // (threshold - floor)) for v in range(256))
-    out = pymupdf.Pixmap(pix, 1)
+    out = pymupdf.Pixmap(ink_from or pix, 1)
     out.set_alpha(gray.translate(table), premultiply=True)       # False = PNG ที่ได้สีเพี้ยนตรงที่ไม่ทึบเต็ม (น้ำเงินเป็นเขียว แดงเป็นเทา)
     return out
 
@@ -236,16 +283,24 @@ def add_stamp_from_image(path: str, name: str, remove_white: bool = True, thresh
     pix = photo_pixmap(Path(path).read_bytes())       # ถ่ายลายเซ็นด้วยมือถือ: ตั้งตรงตามที่ตาเห็น
     if not pix.colorspace or pix.colorspace.n != 3:
         pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    k = STAMP_MAX / max(pix.width, pix.height)
+    if k < 1:                                         # รูปจากมือถือ 12 ล้านจุด: ไฟล์ PDF โตขึ้นสิบกว่า MB ต่อการวางหนึ่งครั้ง โดยไม่คมขึ้น
+        pix = pymupdf.Pixmap(pix, max(1, round(pix.width * k)), max(1, round(pix.height * k)), None)
     if remove_white and not _sheet_is_clear(pix):
-        pix = _ink_only(_on_white(pix), threshold)
+        pix = _on_white(pix); pix = _ink_only(_even_paper(pix), threshold, ink_from=pix)       # หาหมึกจากภาพที่ปรับกระดาษให้ขาวเท่ากันแล้ว แต่สีหมึกคือสีในรูปของผู้ใช้
     out = stamp_dir() / _safe_name(name)
-    pix.save(str(out)); set_stamp_ink(out, None)       # ชื่อนี้เคยมีสีที่เลือกไว้ของรูปเก่าที่ลบไปแล้ว
+    _keep_png(out, pix.tobytes("png")); set_stamp_ink(out, None)       # ชื่อนี้เคยมีสีที่เลือกไว้ของรูปเก่าที่ลบไปแล้ว
     return out
+
+
+def _keep_png(out: Path, data: bytes) -> None:
+    """เขียนครบก่อนค่อยใช้ชื่อจริง: เครื่องดับกลางทางต้องไม่เหลือรูปครึ่งเดียวในคลัง."""
+    tmp = out.with_name(out.name + ".tmp"); tmp.write_bytes(data); os.replace(tmp, out)
 
 
 def save_stamp_png(png_bytes: bytes, name: str) -> Path:
     out = stamp_dir() / _safe_name(name)
-    out.write_bytes(png_bytes); set_stamp_ink(out, None)
+    _keep_png(out, png_bytes); set_stamp_ink(out, None)
     return out
 
 
@@ -276,7 +331,19 @@ def set_stamp_ink(stamp: Path, rgb: tuple | None) -> None:
 
 @lru_cache(maxsize=64)
 def _tintable(path: str, _mtime: int) -> bool:
-    return _sheet_is_clear(pymupdf.Pixmap(path))
+    try:
+        return _sheet_is_clear(pymupdf.Pixmap(path))
+    except Exception:                       # ไฟล์รูปในคลังเสีย (เครื่องดับตอนเก็บ): รูปอื่นต้องยังใช้ได้
+        return False
+
+
+def readable_stamp(stamp: Path) -> bool:
+    """ไฟล์รูปในคลังเปิดได้ครบ. ไฟล์ที่ขาดท้าย MuPDF บางครั้งเปิดเป็นรูปเปล่าโดยไม่บอก จึงดูตัวปิดท้าย (IEND) ด้วย."""
+    try:
+        data = Path(stamp).read_bytes()
+        return pymupdf.Pixmap(data).width > 0 and (data[:4] != b"\x89PNG" or b"IEND" in data)
+    except Exception:
+        return False
 
 
 def can_tint(stamp: Path) -> bool:
@@ -301,11 +368,11 @@ def stamp_png(stamp: Path) -> bytes:
 
 
 def place_stamp(page: pymupdf.Page, stamp: Path, rect: pymupdf.Rect) -> pymupdf.Rect:
-    """วางรูปตามกรอบ (คงสัดส่วน). ถ้ากรอบเป็นจุด -> กว้าง 120pt กึ่งกลางที่จุดคลิก."""
+    """วางรูปตามกรอบ (คงสัดส่วน). ถ้ากรอบเป็นจุด -> กว้าง 120pt (หน้าเล็ก: 60 % ของหน้า) กึ่งกลางที่จุดคลิก."""
     png = stamp_png(stamp); pix = pymupdf.Pixmap(png)
     ratio = pix.height / max(pix.width, 1)
     if rect.width < 8 or rect.height < 8:
-        w = 120.0
+        w = min(120.0, page.rect.width * 0.6, page.rect.height * 0.6 / ratio)       # หน้าเล็ก (สติกเกอร์): ไม่ล้นหน้า
         c = rect.tl
         rect = pymupdf.Rect(c.x - w / 2, c.y - w * ratio / 2, c.x + w / 2, c.y + w * ratio / 2)
     page.insert_image(rect * page.derotation_matrix, stream=png, keep_proportion=True,

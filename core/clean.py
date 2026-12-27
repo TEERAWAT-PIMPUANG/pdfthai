@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
-from .keepall import annots, attached, hidden_pages, no_strays
+from .keepall import annots, attached, hidden_pages, lean, no_strays, own_registers, unseen
 from .textfix import steady
 
 META = {"title": "ชื่อเรื่อง", "author": "ผู้สร้าง", "subject": "หัวข้อ", "keywords": "คำค้น", "creator": "สร้างด้วยโปรแกรม",
@@ -20,6 +20,7 @@ ITEMS = {
     "links": ("ลิงก์ไปไฟล์ในเครื่อง", True, "บอกชื่อโฟลเดอร์/เซิร์ฟเวอร์ของบริษัท (ลิงก์เว็บไซต์ไม่ถูกลบ)"),
     "photos": ("ข้อมูลในรูปถ่าย", True, "วันที่ถ่าย รุ่นกล้อง พิกัด GPS (ภาพไม่เปลี่ยน)"),
     "pages": ("หน้าที่ซ่อนอยู่ในไฟล์", True, "หน้าที่ถูกลบหรือไม่ได้เลือกตอนแยกไฟล์ แต่เนื้อหายังอยู่ในไฟล์"),
+    "unseen": ("รูปที่ไม่มีหน้าไหนแสดง", True, "รูปที่ปิดทับ ลบ หรืออยู่ในหน้าที่ลบไปแล้ว ผู้รับยังดึงออกจากไฟล์ได้"),
     "private": ("ข้อมูลที่โปรแกรมอื่นฝังไว้", True, "ข้อมูลภายในของโปรแกรมที่ใช้ทำไฟล์ และภาพย่อเก่า"),
     "ocr": ("ข้อความ OCR ที่มองไม่เห็น", False, "ลบแล้วไฟล์สแกนจะค้นหา/คัดลอกข้อความไม่ได้"),
     "form": ("ช่องฟอร์มที่ยังแก้ได้", False, "ฝังค่าที่กรอกลงหน้า ผู้รับแก้ไม่ได้"),
@@ -165,6 +166,7 @@ def scan(doc: pymupdf.Document) -> Found:
             f.covered.append((page.number, t[:80]))
     if hidden_pages(doc):       # นับเฉพาะที่ยังมีอะไรชี้ถึง: ที่เหลือหายเองตอนบันทึก
         hit("pages", len(hidden_pages(pymupdf.open("pdf", doc.tobytes(garbage=1)))))
+    hit("unseen", len(unseen(doc)))
     hit("form", fields)
     hit("script", len(_script_keys(doc)))
     hit("private", len(_private_keys(doc)))
@@ -237,6 +239,10 @@ def clean(src: pymupdf.Document, keys: set) -> pymupdf.Document:
             doc.xref_set_key(-1, "Info", "null")
         if doc.xref_get_key(doc.pdf_catalog(), "Metadata")[0] != "null":
             doc.xref_set_key(doc.pdf_catalog(), "Metadata", "null")
+    if "unseen" in keys:
+        own_registers(doc)
+        for i in range(doc.page_count):
+            lean(doc, doc.page_xref(i))
     return pymupdf.open("pdf", doc.tobytes(garbage=4, deflate=True))      # เขียนใหม่ทั้งไฟล์: เนื้อหาเวอร์ชันเก่าที่ค้างอยู่หายไปด้วย
 
 

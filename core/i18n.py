@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 _THAI = re.compile(r"[฀-๿]")
@@ -20,11 +21,45 @@ def _settings_path() -> Path:
     return Path(base) / "PDFThai" / "settings.json"
 
 
-def _load() -> dict:
+def _read() -> dict:
+    """ค่าทั้งหมดในไฟล์ตั้งค่า. ไม่มีไฟล์/ไฟล์เสีย = {}, มีแต่เปิดไม่ได้ (ถูกโปรแกรมอื่นจับไว้) = PermissionError."""
     try:
-        return json.loads(_settings_path().read_text(encoding="utf-8"))
-    except Exception:
+        d = json.loads(_settings_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (FileNotFoundError, ValueError):
         return {}
+
+
+def _load() -> dict:
+    for _k in range(3):
+        try:
+            return _read()
+        except PermissionError:
+            time.sleep(0.03)
+        except Exception:
+            break
+    return {}
+
+
+def put(**values) -> bool:
+    """จดค่าลงไฟล์ตั้งค่า. ทุกที่ต้องใช้ตัวนี้: เขียนครบก่อนค่อยแทนไฟล์เดิม (เขียนทับตรงๆ แล้วเครื่องดับ = ค่าทุกอย่างและรายการไฟล์ล่าสุดหาย).
+    อ่านของเดิมไม่ได้ = ไม่จด (ไม่งั้นค่าอื่นหายหมด). จดไม่ได้ = คืน False ไม่ใช่เหตุให้คำสั่งของผู้ใช้ล้ม."""
+    p = _settings_path(); tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+    for _k in range(5):
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({**_read(), **values}, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, p)
+            return True
+        except PermissionError:               # โปรแกรมกันไวรัสจับไฟล์ไว้ชั่วครู่
+            time.sleep(0.05)
+        except (OSError, TypeError, ValueError):
+            break
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
 
 
 def get_lang() -> str:
@@ -33,14 +68,15 @@ def get_lang() -> str:
 
 
 def set_lang(lang: str):
-    d = _load(); d["lang"] = lang
-    p = _settings_path(); p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    put(lang=lang)
 
 
 LANG = get_lang()
 
 EN: dict[str, str] = {
+    # v0.6.92
+    "รูปที่ไม่มีหน้าไหนแสดง": "Pictures that no page shows", "รูปที่ปิดทับ ลบ หรืออยู่ในหน้าที่ลบไปแล้ว ผู้รับยังดึงออกจากไฟล์ได้": "A picture that was blacked out, deleted or on a deleted page can still be taken out of the file",
+    "[เปิดไม่ได้] {}": "[Cannot open] {}", "[เปิดไม่ได้] ไฟล์รูปนี้เสีย — ลบออกแล้วเพิ่มรูปอีกครั้ง": "[Cannot open] This picture file is damaged — delete it and add the picture again",
     # v0.6.89: บันทึกเป็นอีกไฟล์
     "[รอเปิด] {} จะเปิดให้เองเมื่อตอบหน้าต่างที่ถามอยู่ หรืองานที่ทำอยู่เสร็จ": "[Waiting] {} opens by itself when you have answered the open question, or the running job is done",
     "[เปิดอยู่แล้ว] {} อยู่อีกหน้าต่างหนึ่ง": "[Already open] {} is in the other window",

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import re
+from contextlib import contextmanager
 from decimal import Decimal
 
 import pymupdf
@@ -348,6 +349,110 @@ def steady(page: pymupdf.Page) -> None:
         data = _even(raw) if raw and _drifts(raw) else None
         if data:
             doc.update_stream(x, data)
+
+
+# ------------------------------------------------------------------ แก้บั๊ก MuPDF 1.28: ลบตัวอักษรกลางคำสั่ง ข้อความที่เหลือเลื่อนไปซ้าย
+_SPACES = re.compile(rb"begincodespacerange(.*?)endcodespacerange", re.S)
+_JOIN = re.compile(rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f]*>(?!>)", re.S)
+
+
+def _code_sizes(page: pymupdf.Page) -> dict[tuple[int, str], int]:
+    """(xref ของฟอร์ม หรือ 0 = หน้า, ชื่อฟอนต์) -> กี่ไบต์ต่อตัวอักษร (-1 / -2 = จีน เกาหลี / ญี่ปุ่นแบบเก่า: 1 หรือ 2 ไบต์ตามตัวแรก)."""
+    doc, out = page.parent, {}
+    for xref, _ext, kind, _base, name, enc, ref in page.get_fonts(full=True):
+        n = 1
+        if kind == "Type0":
+            t, v = doc.xref_get_key(xref, "Encoding") if xref else ("name", enc or "")      # 0 = ฟอนต์เขียนไว้ในทะเบียนของหน้าตรงๆ
+            if t == "xref":
+                sizes = {len(h) // 2 for m in _SPACES.finditer(doc.xref_stream(int(v.split()[0])) or b"") for h in re.findall(rb"<([0-9A-Fa-f]+)>", m[1])}
+                n = sizes.pop() if len(sizes) == 1 else 0
+            else:
+                n = (-2 if "RKSJ" in v else -1 if any(w in v for w in ("GBK-", "GBKp", "GB-EUC", "GBpc", "B5", "UHC", "KSC-EUC", "KSCpc")) else
+                     2 if any(w in v for w in ("Identity", "UCS2", "UTF16")) or v in ("/H", "/V") else 0)
+        if n:
+            out[ref, name] = n
+    return out
+
+
+def _codes(t: bytes, n: int) -> list[bytes]:
+    if n > 0:
+        return [t[k:k + n] for k in range(0, len(t), n)]
+    out, k = [], 0
+    while k < len(t):
+        w = 1 if t[k] <= 0x80 or n == -2 and 0xA0 <= t[k] <= 0xDF else 2
+        out.append(t[k:k + w]); k += w
+    return out
+
+
+def _apart(raw: bytes, size: dict[str, int]) -> bytes | None:
+    """เขียน TJ ใหม่ให้สตริงละหนึ่งตัวอักษร (ภาพเหมือนเดิม; Tj ปกติ ไม่ต้องแยก). None = ไม่มีอะไรต้องแยก."""
+    import pikepdf
+    Op, S, out, font, stack, used = pikepdf.Operator, pikepdf.String, [], None, [], False
+    pdf = pikepdf.new()                                       # ต้องมีชื่อถือไว้: ไม่งั้นถูกทิ้งก่อนอ่าน stream เสร็จ
+    try:
+        for ins in pikepdf.parse_content_stream(pikepdf.Stream(pdf, raw)):
+            name = str(ins.operator)
+            if name == "q":
+                stack.append(font)
+            elif name == "Q" and stack:
+                font = stack.pop()
+            elif name == "Tf":
+                font = str(ins.operands[0])[1:]
+            elif name == "TJ" and (n := size.get(font)):
+                arr = []
+                for x in ins.operands[0]:
+                    if isinstance(x, S):
+                        arr += map(S, _codes(bytes(x), n))
+                    else:
+                        arr.append(x)
+                used = used or len(arr) > 1
+                ins = ([pikepdf.Array(arr)], Op("TJ"))
+            out.append(ins)
+        return pikepdf.unparse_content_stream(out) if used else None
+    except Exception:
+        return None
+
+
+def _together(raw: bytes) -> bytes:
+    """ต่อสตริงที่อยู่ติดกันกลับเป็นสตริงเดียว."""
+    if b"ID" in raw and re.search(rb"\bBI\b", raw):              # มีรูปฝังในคำสั่ง: ข้อมูลรูปอาจหน้าตาเหมือนสตริง ปล่อยไว้แบบแยก
+        return raw
+    out, at, last = [], 0, None                               # last = (ชนิด, ตำแหน่งที่จบ) ของสตริงก่อนหน้า
+    for m in _JOIN.finditer(raw):
+        t = m[0]
+        if last and last[0] == t[:1] and not raw[last[1]:m.start()].strip():
+            out[-1] = out[-1][:-1]; out.append(t[1:])
+        else:
+            out += [raw[at:m.start()], t]
+        at = m.end(); last = (t[:1], at)
+    return b"".join(out) + raw[at:]
+
+
+def _forms(page: pymupdf.Page) -> set[int]:
+    return {t[0] for t in page.parent.get_page_xobjects(page.number)}
+
+
+@contextmanager
+def letters_apart(page: pymupdf.Page):
+    """คร่อมการลบเนื้อหน้า. MuPDF 1.28: ตัวแรกที่ลบกลางสตริงใน TJ ไม่ถูกนับระยะ ข้อความหลังจากนั้นบนบรรทัดเลื่อนไปซ้ายหนึ่งตัวอักษร
+    (แก้แล้วในรุ่นถัดไปของ MuPDF: sent_tm ใน pdf-op-filter.c). สตริงละหนึ่งตัว = ไม่มีตัวไหนอยู่กลางสตริง."""
+    doc, size, was = page.parent, _code_sizes(page), {}        # was: xref -> (เนื้อเดิม, เนื้อที่แยกแล้ว)
+    data = _apart(page.read_contents(), {n: k for (r, n), k in size.items() if not r})
+    if data:
+        x = doc.get_new_xref(); doc.update_object(x, "<<>>"); doc.update_stream(x, data, compress=False); page.set_contents(x); was[x] = (None, data)      # ไม่บีบ: MuPDF เขียนทับทันที (บีบช้ากว่าลบ 5 เท่า)
+    for f in _forms(page):
+        raw = doc.xref_stream(f)
+        if raw and (data := _apart(raw, {n: k for (r, n), k in size.items() if r == f})):
+            doc.update_stream(f, data, compress=False); was[f] = (raw, data)
+    try:
+        yield
+    finally:                                                             # ลบไม่สำเร็จก็ต้องคืนเนื้อเดิม
+        page = doc[page.number] if was else page
+        for x in {*page.get_contents(), *_forms(page), *was} if was else ():
+            raw = doc.xref_stream(x); old, mine = was.get(x, (None, None))
+            data = old if old and raw == mine else _together(raw or b"")     # ฟอร์มที่หน้าอื่นใช้ร่วม: MuPDF ลบในสำเนา ตัวเดิมต้องกลับเป็นเหมือนเดิม
+            if raw and data != raw:
+                doc.update_stream(x, data, compress=data is old)
 
 
 def fix_document(doc: pymupdf.Document) -> tuple[int, int]:

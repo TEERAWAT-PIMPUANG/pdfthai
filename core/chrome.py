@@ -13,7 +13,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QAbstractButton, QComboBox, QCheckBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QScrollArea,
                                QSizePolicy, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .i18n import DIGITS, _load, _settings_path, tr
+from .i18n import DIGITS, _load, put, tr
 
 # ---------------------------------------------------------------- ธีม
 # สีทุกสีของโปรแกรมอยู่ในสองตารางนี้เท่านั้น (LESSONS กฎ 25; ตัวตรวจใน core/selftest.py ไม่ให้เขียนสีที่ไฟล์อื่น):
@@ -42,14 +42,11 @@ PAPER = dict(
 
 def get_theme() -> str:
     t = _load().get("theme", "light")
-    return t if t in THEMES else "light"
+    return t if isinstance(t, str) and t in THEMES else "light"
 
 
 def set_theme(theme: str) -> None:
-    import json
-    d = _load(); d["theme"] = theme
-    p = _settings_path(); p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    put(theme=theme)
 
 
 THEME = get_theme()

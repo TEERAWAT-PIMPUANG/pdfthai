@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pymupdf
 
+from . import single
 from .selftest_gui import check, field, form_doc, pages_doc, start_typing, texts, typed_doc, without
-from .selftest_lessons import _edit, _page_with, _signed
+from .selftest_lessons import _answers, _edit, _page_with, _signed
 
 
 class _Desk:
@@ -245,6 +246,50 @@ def _(b):
         return c.done()
 
 
+@check("closing a tab, or moving it to its own window, while its page is still being read (automatic OCR): the reading stops, its card goes away, the next tab is read at once, the moved page is read in its new window; the same when that page is deleted")
+def _(b):
+    import time
+    from . import ocr
+    bad, main = [], b.main; keep = ocr.ocr_png_lines, main.OcrEta.learn; read = []
+
+    def slow(_png, *_a):                               # อ่านนานจนกว่าจะถูกสั่งหยุด (หน้าสแกนจริงใช้ 5-30 วินาที)
+        job = ocr._running.job; read.append(job); end = time.monotonic() + 15
+        while not job.stopped and time.monotonic() < end:
+            time.sleep(0.02)
+        return []
+
+    def scan(name, pages=1):
+        d = pymupdf.open(); pic = pages_doc(1)[0].get_pixmap(dpi=40); [d.new_page() for _k in range(pages)]; [p.insert_image(p.rect, pixmap=pic) for p in d]; return b.file(d, name)
+    says = lambda w: w.busy.detail.text() if w.busy_active() else ""
+    ocr.ocr_png_lines, main.OcrEta.learn = slow, staticmethod(lambda *a: None)
+    try:
+        w = b.win(); w.tessdata = w.tess_exe = "x"
+        for case in ("the only tab", "one of two", "moved"):
+            w.load(scan("first.pdf")); w.set_mode("edittext"); b.until(lambda: "first.pdf" in says(w), 4)
+            if case != "the only tab":
+                w.load(scan("second.pdf")); w.tabs.setCurrentIndex(0); b.pump(50)
+            if "first.pdf" not in says(w):
+                bad.append(f"{case}: not reading, {says(w)!r}")
+            n = len(read); t = time.monotonic(); nw = w.detach_tab(0) if case == "moved" else w.close_tab(0); b.pump(30)
+            if "first.pdf" in says(w) or not read[n - 1].stopped:
+                bad.append(f"{case}: still reading a file that is gone, {says(w)!r}")
+            if case == "the only tab":
+                b.pump(700); bad += [f"{case}: card on the start page {says(w)!r}"] * bool(says(w))
+                continue
+            b.until(lambda: "second.pdf" in says(w), 4); bad += [f"{case}: the next tab waits, {says(w)!r} after {time.monotonic() - t:.1f}s"] * ("second.pdf" not in says(w))
+            if case == "moved":
+                nw.tessdata = nw.tess_exe = "x"; nw.set_mode("edittext"); b.until(lambda: "first.pdf" in says(nw), 4)
+                bad += [f"moved: not read in its own window, {says(nw)!r}, tried {nw.cur.auto_ocr_tried}"] * ("first.pdf" not in says(nw)); nw.close()
+            w.close_tab(0); b.pump(50)
+        w.load(scan("two.pdf", 2)); w.set_mode("edittext"); b.until(lambda: "two.pdf" in says(w), 4)
+        n, was = len(read), says(w); _answers(w, [], "ลบหน้า")      # ลบหน้าที่กำลังอ่าน: หน้าถัดไปไม่ต้องรอ
+        w.viewer.finish_inline(); w.thumbs.setCurrentRow(0); w.delete_pages(); left = w.doc.page_count; b.until(lambda: len(read) > n, 4); b.pump(50)
+        bad += [f"page deleted while it is read: was {was!r}, {left} left, stopped {read[n - 1].stopped}, now {says(w)!r}"] * (not was or left != 1 or not read[n - 1].stopped or len(read) != n + 1 or "two.pdf" not in says(w)); w.cur.dirty = False
+    finally:
+        [j.stop() for j in read]; b.until(lambda: getattr(w, "_auto_ocr_worker", None) is None, 5); ocr.ocr_png_lines, main.OcrEta.learn = keep
+    return not bad, "; ".join(bad)[:900] or f"ok, {len(read)} pages started"
+
+
 @check("save as another file while the page is still being read (automatic OCR): the words go to the new file's tab, the original stays as it was; the unsaved copy kept for a crash goes away")
 def _(b):
     import time
@@ -282,7 +327,7 @@ class _Explorer:
     """ดับเบิลคลิก PDF ใน Explorer ขณะโปรแกรมเปิดอยู่ (ช่องรับไฟล์จำลอง)."""
 
     def __init__(self, w, *files):
-        self.w, self.queue = w, [("\n".join(str(f) for f in files) or "<show>").encode("utf-8")]
+        self.w, self.queue = w, [("\n".join(str(f) for f in files) or "<show>").encode("utf-8") + single.END]
         w.ipc = self; w._ipc_receive(); w.ipc = None
 
     def hasPendingConnections(self):
@@ -293,8 +338,8 @@ class _Explorer:
 
         class Link:
             waitForReadyRead = lambda *_a: bool(data)
-            readAll = lambda *_a: data.pop()
-            close = lambda *_a: None
+            readAll = lambda *_a: data.pop() if data else b""
+            state = write = waitForBytesWritten = disconnectFromServer = deleteLater = lambda *_a: None
         return Link()
 
 

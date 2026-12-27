@@ -11,7 +11,7 @@ import pymupdf
 
 from .alttext import in_step
 from .i18n import tr
-from .keepall import drop_patterns, resources
+from .keepall import drop_patterns, lean, own_register, resources, sharers
 from .linecut import cut
 from .pagetree import _ANNOTS, _M, _marks, erase_rects
 from .thaitext import FLAGS_TEXT
@@ -72,6 +72,7 @@ def _burn(page: pymupdf.Page, o) -> None:
     sx, sy = rect.width / t.width, rect.height / t.height
     if not page.is_wrapped:
         page.wrap_contents()
+    own_register(page)
     obj = pymupdf._as_pdf_page(page).obj()
     res = _M.pdf_dict_get_inheritable(obj, _M.PDF_ENUM_NAME_Resources)
     if not res.m_internal:
@@ -101,6 +102,7 @@ def black_out(page: pymupdf.Page, rect) -> dict[str, int]:
     """ลบทุกอย่างใต้ rect ออกจากไฟล์แล้วทากรอบดำ. คืนจำนวนของที่วางทับหน้าและถูกเอาออกเพราะแตะกรอบ {FIELD|NOTE|LINK: จำนวน}
     และ LEFT = จำนวนรูปวาดทึบที่ยังอยู่ในไฟล์เพราะยื่นออกนอกกรอบ."""
     rect, doc = pymupdf.Rect(rect), page.parent
+    others = sharers(doc, [page.number])            # หน้าอื่นที่ใช้ทะเบียนเดียวกัน: ยังชี้ไปรูปเดิมก่อนปิดทับ
     pg = pymupdf._as_pdf_page(page); obj, tm = pg.obj(), page.transformation_matrix
     arr = _M.pdf_dict_get(obj, _ANNOTS)
     size = _M.pdf_array_len(arr)
@@ -140,6 +142,8 @@ def black_out(page: pymupdf.Page, rect) -> dict[str, int]:
             raise ValueError(tr("ใต้กรอบเป็นภาพแบบลวดลายเติมพื้น ลบเฉพาะส่วนไม่ได้"))
     with in_step(page):              # เส้นที่ถูกตัดก็เป็นเนื้อที่หายไป: คำสำรองของช่วงนั้นต้องไปด้วย
         cut(page, rect); erase_rects(page, [rect], fill=(0, 0, 0))
+    for x in others:
+        lean(doc, x)
     left = text_under(page, rect)
     if left:                         # ห้ามบอกว่าปิดแล้วทั้งที่ยังอ่านได้
         raise ValueError(tr(f"ยังมีข้อความเหลืออยู่ใต้กรอบ {len(left)} ตัวอักษร"))

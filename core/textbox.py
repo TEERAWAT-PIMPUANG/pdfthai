@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import fontstyle
+from . import fontstyle, i18n
 from .pagetree import flat_rect
 from .paths import app_dir
 from .thaitext import fix_new_fonts, thai_runs, wrap_text
@@ -119,11 +119,6 @@ class TBStyle:
 
 
 # ---------------------------------------------------------------- ค่าที่ใช้ล่าสุด (จำไว้ใช้กับกล่องถัดไป)
-def _settings_file() -> Path:
-    from .i18n import _settings_path
-    return _settings_path()
-
-
 def plain(st: TBStyle) -> TBStyle:
     """รูปแบบ 'เพิ่มข้อความ': ไม่มีเส้นกรอบ ไม่มีพื้น (ตัวอักษรล้วน)."""
     return replace(st, border=None, bw=0.0, fill=None)
@@ -131,7 +126,7 @@ def plain(st: TBStyle) -> TBStyle:
 
 def load_default(key: str = "textbox") -> TBStyle:
     try:
-        d = json.loads(_settings_file().read_text(encoding="utf-8")).get(key)
+        d = i18n._load().get(key)
         if d:
             st = TBStyle.from_json(json.dumps(d))
             if st.font_path and Path(st.font_path).exists():
@@ -144,14 +139,7 @@ def load_default(key: str = "textbox") -> TBStyle:
 
 
 def save_default(st: TBStyle, key: str = "textbox") -> None:
-    try:
-        p = _settings_file()
-        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-        d[key] = asdict(st)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass
+    i18n.put(**{key: asdict(st)})
 
 
 # ---------------------------------------------------------------- จัดหน้าข้อความ / วาดหน้าตา
@@ -198,8 +186,8 @@ def put_html(tp, rect: pymupdf.Rect, text: str, st: TBStyle, css: str, arch, dec
         spare, _ = tp.insert_htmlbox(rect, deco(body), css=css, archive=arch, scale_low=1)
         if spare >= 0:
             break
-    if _THAI.search(text):
-        fix_new_fonts(doc, start, [_font_file(p) for p in {st.usable_font(), fontstyle.variant(bundled_font(), st.bold, st.italic)}], strict=True)
+    if _THAI.search(text) or max(text, default="") > "\uffff":
+        fix_new_fonts(doc, start, [_font_file(p) for p in {st.usable_font(), fontstyle.variant(bundled_font(), st.bold, st.italic)}])
     return spare
 
 

@@ -26,6 +26,7 @@ PUA_THAI = {
     0xF70F: 0x0E0D, 0xF710: 0x0E31, 0xF711: 0x0E4D, 0xF712: 0x0E47, 0xF713: 0x0E48,
     0xF714: 0x0E49, 0xF715: 0x0E4A, 0xF716: 0x0E4B, 0xF717: 0x0E4C, 0xF718: 0x0E38,
     0xF719: 0x0E39, 0xF71A: 0x0E3A,
+    0xF71B: 0x0E0E, 0xF71C: 0x0E0F, 0xF71D: 0x0E2C,          # ฎ ฏ ฬ แบบตัดหาง (หน้าสระอุ อู) ในฟอนต์ราชการ
 }
 
 
@@ -93,8 +94,10 @@ def _glyph_unicode_map_raw(font_bytes: bytes) -> dict[int, str]:
     except Exception:
         return {}
     by_name: dict[str, str] = {}
+    own = {g: chr(c) for c, g in sorted(cmap.items()) if 0xE000 <= c <= 0xF8FF and c not in PUA_THAI}       # รหัสส่วนตัวของฟอนต์: ใช้เมื่อ GSUB ไม่บอกว่ามาจากตัวไหน
     for cp, gname in sorted(cmap.items()):
-        by_name.setdefault(gname, chr(PUA_THAI.get(cp, cp)))
+        if own.get(gname) != chr(cp):
+            by_name.setdefault(gname, chr(PUA_THAI.get(cp, cp)))
     if "GSUB" in tt:
         lookups = tt["GSUB"].table.LookupList.Lookup if tt["GSUB"].table.LookupList else []
         for _ in range(3):  # ส่งต่อหลายรอบ (ทดแทนซ้อนทดแทน)
@@ -123,9 +126,9 @@ def _glyph_unicode_map_raw(font_bytes: bytes) -> dict[int, str]:
                             if a in by_name and len(seq) == 1 and seq[0] not in by_name:
                                 by_name[seq[0]] = by_name[a]
     out = {}
-    for gname, text in by_name.items():
+    for gname, text in {**own, **by_name}.items():
         try:
-            out[tt.getGlyphID(gname)] = text
+            out[tt.getGlyphID(gname)] = text.replace("ฤา", "ฤๅ").replace("ฦา", "ฦๅ")       # รูปเดียวใช้กับ า และ ๅ: คำที่ถูกคือ ๅ (ฤๅษี)
         except Exception:
             pass
     return out
@@ -193,35 +196,34 @@ def insert_text_box(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str,
     return res
 
 
-_NAMES: dict[int, str] = {}
+def _whose(doc, font: int, cmap_xref: int, fonts: list[bytes]) -> bytes | None:
+    """ฟอนต์ที่ฝังตัวนี้คือไฟล์ไหนใน fonts. ไม่ใช่สักไฟล์ = ฟอนต์สำรองของ MuPDF (รัสเซีย ✓ ☐ อีโมจิ จีน): ห้ามเขียนตารางของเราทับ."""
+    try:
+        d = int(doc.xref_get_key(font, "DescendantFonts")[1].strip("[ ]").split()[0]); d = int(doc.xref_get_key(d, "FontDescriptor")[1].split()[0])
+        x = next(int(v.split()[0]) for t, v in (doc.xref_get_key(d, k) for k in ("FontFile2", "FontFile3", "FontFile")) if t == "xref")
+        size = int(doc.xref_get_key(x, "Length1")[1]) if doc.xref_get_key(x, "Length1")[0] == "int" else 0; same = [fb for fb in fonts if size in (0, len(fb))]
+        if same and (raw := doc.xref_stream(x)) in same:
+            return raw
+    except Exception:
+        pass
+    old = _parse_cmap(doc.xref_stream(cmap_xref) or b"")       # ฝังไม่ตรงทั้งไฟล์ (เช่น หยิบหนึ่งแบบจาก .ttc): ดูว่ารหัสส่วนใหญ่ตรงกับฟอนต์ไหน
+    score, best = max(((sum(m.get(g) == t for g, t in old.items()), k) for k, m in enumerate(map(_glyph_unicode_map, fonts))), default=(0, 0))
+    return fonts[best] if old and score >= 0.5 * len(old) else None
 
 
-def fix_new_fonts(doc: pymupdf.Document, start: int, fonts: list[bytes], strict: bool = False):
-    """ซ่อม ToUnicode ของฟอนต์ที่เพิ่งฝัง (xref ตั้งแต่ start): วรรณยุกต์ที่ถูกจัดตำแหน่งใช้รูปอักษรทดแทน
-    ถ้าไม่ซ่อม 'ที่' จะค้นหาไม่เจอ/คัดลอกเป็นตัวแปลก. strict = แก้เฉพาะฟอนต์ที่ชื่อตรง (อาจมีฟอนต์สำรองของ MuPDF ปน)."""
-    font_bytes = fonts[0]
-    names = {}
-    for fb in fonts:
-        try:
-            if hash(fb) not in _NAMES:
-                _NAMES[hash(fb)] = re.sub(r"[^a-z0-9]", "", pymupdf.Font(fontbuffer=fb).name.lower())
-            names[_NAMES[hash(fb)]] = fb
-        except Exception:
-            pass
+def fix_new_fonts(doc: pymupdf.Document, start: int, fonts: list[bytes]):
+    """ซ่อม ToUnicode ของฟอนต์ที่เพิ่งฝัง (xref ตั้งแต่ start): วรรณยุกต์ที่ถูกจัดตำแหน่งใช้รูปอักษรที่ MuPDF ไม่รู้รหัส
+    ถ้าไม่ซ่อม 'ที่' จะค้นหาไม่เจอ/คัดลอกเป็นตัวแปลก. แก้เฉพาะฟอนต์ที่เป็นไฟล์เดียวกับใน fonts."""
     for x in range(start, doc.xref_length()):
         obj = doc.xref_object(x, compressed=True)
-        if "/Subtype/Type0" in obj and "/ToUnicode" in obj:
-            m = re.search(r"/ToUnicode (\d+) \d+ R", obj)
-            if not m:
-                continue
-            fb = font_bytes
-            if strict or len(fonts) > 1:
-                bm = re.search(r"/BaseFont/([^/\s<>\[\]]+)", obj)
-                raw = re.sub(r"#([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), bm.group(1)) if bm else ""
-                base = re.sub(r"[^a-z0-9]", "", raw.split("+")[-1].lower())
-                fb = names.get(base, None if strict else font_bytes)
+        if "/Subtype/Type0" in obj and (m := re.search(r"/ToUnicode (\d+) \d+ R", obj)):
+            t = int(m.group(1)); raw = doc.xref_stream(t) or b""
+            ok = re.sub(rb"<(10?[0-9A-Fa-f]{4})>", lambda h: b"<" + chr(int(h[1], 16)).encode("utf-16-be").hex().encode() + b">", raw)
+            if ok != raw:                              # อีโมจิ: MuPDF เขียน <1F600> ต้องเป็นคู่ <D83DDE00>
+                doc.update_stream(t, ok)
+            fb = _whose(doc, x, t, fonts)
             if fb:
-                _fix_tounicode(doc, int(m.group(1)), _glyph_unicode_map(fb))
+                _fix_tounicode(doc, t, _glyph_unicode_map(fb))
 
 
 def html_escape(text: str) -> str:

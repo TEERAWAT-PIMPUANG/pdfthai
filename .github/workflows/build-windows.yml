@@ -99,6 +99,10 @@ jobs:
         shell: pwsh
         run: python tests\ci_assoc_check.py dist\PDFThai
 
+      - name: Test opening many files at once (one program, mapped drive, after a forced stop)
+        shell: pwsh
+        run: python tests\ci_many_files_check.py dist\PDFThai
+
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path dist\PDFThai -DestinationPath PDFThai-windows.zip

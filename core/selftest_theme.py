@@ -183,7 +183,7 @@ def looker(b, low: dict, where, count, moment: dict):
                     bad("drawn button", name, shot.text(r), SHAPE)
                 if tool and x.popupMode() == QToolButton.MenuButtonPopup and x.isEnabled():
                     p = QStyleOptionToolButton(); x.initStyleOption(p); g = x.style().subControlRect(QStyle.CC_ToolButton, p, QStyle.SC_ToolButtonMenu, x).adjusted(3, 3, -2, -3).translated(o)
-                    bad("little arrow of", name, shot.text(g), SHAPE)
+                    bad("little arrow of", name, shot.words(g), SHAPE)
             elif isinstance(x, QLabel):
                 if x.objectName().startswith("qt_msgbox") and not x.text():
                     continue                               # ไอคอนมาตรฐานของ Qt ในกล่องถาม (ข้อความข้างๆ บอกครบอยู่แล้ว)
@@ -206,10 +206,11 @@ def looker(b, low: dict, where, count, moment: dict):
                 if t and x.isEnabled():
                     bad("field", t[:40], shot.words(r.adjusted(5, 4, -26 if isinstance(x, QComboBox) else -5, -4)), TEXT)
                 if isinstance(x, QComboBox) and x.isEnabled() and r.width() > 40:
-                    bad("little arrow of", x.currentText()[:40], shot.text(QRect(r.right() - 18, r.top() + 5, 14, r.height() - 10)), SHAPE)
+                    bad("little arrow of", x.currentText()[:40], shot.words(QRect(r.right() - 18, r.top() + 5, 14, r.height() - 10)), SHAPE)
             elif isinstance(x, QAbstractSpinBox):
                 if x.isEnabled() and x.buttonSymbols() == QAbstractSpinBox.UpDownArrows:
-                    bad("little arrow of", x.text(), shot.text(QRect(r.right() - 17, r.top() + 3, 13, r.height() - 6)), SHAPE)
+                    stuck = hasattr(x, "minimum") and x.minimum() == x.maximum()      # ปรับไม่ได้ทั้งสองทาง: ลูกศรจางเหมือนปุ่มที่กดไม่ได้
+                    bad("little arrow of", x.text(), shot.words(QRect(r.right() - 17, r.top() + 3, 13, r.height() - 6)), 1.7 if stuck else SHAPE)
             elif isinstance(x, (QPlainTextEdit, QTextEdit)):
                 if (x.toPlainText() or x.placeholderText()) and x.isEnabled():
                     bad("typing box", x.objectName() or type(x).__name__, shot.words(r.adjusted(4, 4, -20, -4)), TEXT)

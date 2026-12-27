@@ -72,13 +72,38 @@ def _(b):
     return not bad and len(_files()) == ALL, f"{n} files, {len(_files())} fonts; " + ("; ".join(bad[:6]) or "all the same")
 
 
+@check("signs and letters the chosen font does not have (ticks, boxes, Russian, Japanese, emoji) and Thai letters without their tail: what is written in the file is what was typed, it is found, and editing it again starts from the same text")
+def _(b):
+    from . import keepall, textbox
+    from .thaitext import search_page
+    bad = []; words = ["✓ ผ่าน ☐ ไม่ผ่าน", "Импорт груза", "輸入通関 한국", "OK 😀 → B", "กฎุมพี ปฏู ฐุ ญู ฬุ", "ฤๅษี ปิ่น ที่นี้"]
+    old = lambda: _written(fontdb.bundled_dir() / "THSarabunNew-Regular.ttf" if (fontdb.bundled_dir() / "THSarabunNew-Regular.ttf").exists() else _files()[0], "กรมศุลกากร", None)
+
+    def line(t):
+        d = old(); _edit(d, "กรมศุลกากร", t); return d
+
+    def add(t):
+        d = pymupdf.open(); textbox.add_page_text(d.new_page(), pymupdf.Rect(40, 40, 540, 120), t, textbox.TBStyle(size=20), False); return d
+
+    def comment(t):
+        d = pymupdf.open(); textbox.add_textbox(d.new_page(), pymupdf.Rect(40, 40, 540, 120), t, textbox.TBStyle(size=20)); d.bake(); return d
+    bad += ["letters without their tail in files of other programs"] * (T.normalize_text("\uf71b\uf71c\uf71d") != "ฎฏฬ")
+    for name, make in (("edited line", line), ("added text", add), ("comment put on the page", comment)):
+        for t in words:
+            d = pymupdf.open("pdf", keepall.packed(make(t))); got = T.normalize_text(d[0].get_text(flags=T.FLAGS_TEXT)).strip(); pa = T.paragraphs_on_page(d[0])
+            bad += [f"{name}: {t!r} is {got!r} in the file"] * (got != T.normalize_text(t)); bad += [f"{name}: {w!r} not found"  for w in t.split() if not search_page(d[0], w)]
+            bad += [f"{name}: edit again starts with {pa[0].text if pa else None!r}"] * (not pa or T.normalize_text(pa[0].text).strip() != T.normalize_text(t))
+    return not bad, "; ".join(bad[:8]) or "all the same"
+
+
 @check("edit panel: a font name that takes two lines squashes nothing, and a shorter message leaves no gap")
 def _(b):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QWidget
     d = _written(fontdb.bundled_dir() / "THKrub-Regular.ttf", "กรมศุลกากร เลขที่ นำเข้า 2569"); w = b.win(d, mode="edittext", size=(1280, 720)); w._start_inline(0, w.viewer.paras_on(0)[0]); ie = w.viewer.inline; bad, lines = [], []
     for name in ("ฟอนต์: THKrub-Regular.ttf (ฟอนต์ในโปรแกรม) + Sarabun เฉพาะคำไทย (ไทย 95%)", "ฟอนต์: a.ttf"):
-        ie.font_label.setText(name); ie.status.setText(name); b.pump(60)
+        ie.font_label.setText(name); ie.status.setText(name); b.until(lambda: ie.font_label.isVisible() and ie.status.isVisible(), 5); b.pump(60)
+        bad += ["the edit panel is not shown"] * (not ie.font_label.isVisible())
         for x in ie.bar.findChildren(QWidget):
             if x.isVisible() and isinstance(x, (QAbstractButton, QAbstractSpinBox, QComboBox)) and x.height() < x.minimumSizeHint().height() - 1:
                 bad.append(f"{type(x).__name__} {x.height()} px high, needs {x.minimumSizeHint().height()}")

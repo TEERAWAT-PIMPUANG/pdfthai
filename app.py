@@ -247,12 +247,7 @@ class OcrEta:
         if mp <= 0.05 or secs <= 0:
             return
         r = 0.6 * OcrEta.rate() + 0.4 * (max(0.0, secs - 0.8) / mp)
-        try:
-            d = i18n._load(); d[OcrEta.KEY] = round(r, 3)
-            pth = i18n._settings_path(); pth.parent.mkdir(parents=True, exist_ok=True)
-            pth.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            pass
+        i18n.put(**{OcrEta.KEY: round(r, 3)})
 
     @staticmethod
     def frac(elapsed: float, expected: float) -> float:
@@ -2574,7 +2569,7 @@ def _startup_update(files: list[str]) -> tuple[bool, str | None]:
         if not restart:
             return True, dlg.warn
     try:
-        reopen.write_text(json.dumps(files, ensure_ascii=False), encoding="utf-8")
+        reopen.write_text(json.dumps(list(dict.fromkeys(_reopen_files() + files)), ensure_ascii=False), encoding="utf-8")      # ดับเบิลคลิกอีกไฟล์ตอนกำลังติดตั้ง: ไฟล์แรกต้องไม่หายจากรายการ
     except Exception:
         pass
     apply_and_restart()
@@ -2912,6 +2907,7 @@ class MainWindow(QMainWindow):
         st = w.state
         if st.path:
             _CLOSED[:] = [c for c in _CLOSED if recent._key(c[0]) != recent._key(st.path)][-19:] + [(Path(st.path), w.current, w.fit or w.zoom, st.dirty)]
+        self._leave_ocr(st)
         self.tabs.removeTab(self.tabs.indexOf(w))
         self.thumb_stack.removeWidget(st.thumbs)
         st.thumbs.deleteLater(); w.deleteLater()
@@ -2973,7 +2969,7 @@ class MainWindow(QMainWindow):
             self.state_label.setText(tr("[แยกไม่ได้] ต้องเปิดไว้มากกว่า 1 ไฟล์ จึงจะแยกไฟล์ไปอีกหน้าต่างได้"))
             return None
         w.finish_inline()
-        st = w.state
+        st = w.state; self._leave_ocr(st)
         nw = MainWindow(secondary=True)
         onscreen.like(nw, self)
         if gpos is not None:
@@ -3701,6 +3697,9 @@ class MainWindow(QMainWindow):
         self._busy_timer.start()
 
     def _busy_tick(self):
+        w = getattr(self, "_auto_ocr_worker", None)
+        if w is not None and w.index < 0 and not w.cancelled:      # หน้าที่กำลังอ่านถูกลบไปแล้ว: เลิกอ่าน ไม่ให้การ์ดค้างและหน้าถัดไปรอ
+            return self._stop_ocr(w)
         if self._busy_fn is not None and self.busy.isVisible():
             try:
                 self._busy_fn()
@@ -3812,7 +3811,7 @@ class MainWindow(QMainWindow):
         if w.card and not w.cancelled and not getattr(w, "held", False):
             self._busy_stop()
         if w.cancelled:
-            self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล")
+            self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล" if i >= 0 else "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
         elif err and not found:
             self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
         elif i < 0:
@@ -3849,11 +3848,21 @@ class MainWindow(QMainWindow):
                       rebuild=False, pages=[i], st=st)
         self.log(TAG_WARN, f"ตรวจทานผลเสมอ — คำที่อ่านไม่ชัด {len(rv)} จุด มีป้าย [ตรวจ] กำกับบนหน้า", show=False)
 
-    def _cancel_auto_ocr(self, w):
+    def _stop_ocr(self, w):
         w.cancelled = True
         w.job.stop()
         self._busy_stop()
+
+    def _cancel_auto_ocr(self, w):
+        self._stop_ocr(w)
         self.state_label.setText(tr(f"[ยกเลิก] หยุดอ่าน OCR หน้า {w.index + 1} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย"))
+
+    def _leave_ocr(self, st):
+        """แท็บกำลังไปจากหน้าต่างนี้ (ปิด / แยกหน้าต่าง) ระหว่างที่หน้าของมันถูกอ่าน OCR อยู่: หยุดอ่านและเก็บการ์ด
+        ไม่งั้นการ์ดค้างทับหน้าแรกหรือไฟล์อื่น และแท็บที่เหลือต้องรองานที่ไม่มีใครใช้. หน้านั้นไม่นับว่าอ่านแล้ว (หน้าต่างใหม่อ่านให้เอง)."""
+        w = st.ocr_worker
+        if w is not None and w is getattr(self, "_auto_ocr_worker", None) and not w.cancelled:
+            st.auto_ocr_tried.discard(w.index); self._stop_ocr(w)
 
     def _auto_ocr_done(self, st, i, lines, err):
         from core.ocr import add_ocr_layer, is_scanned_page
@@ -3870,7 +3879,7 @@ class MainWindow(QMainWindow):
         if not cancelled and not getattr(w, "held", False):
             self._busy_stop()
         if cancelled:
-            self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล")
+            self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล" if i >= 0 else "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
         elif err:
             self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
         elif i < 0:
@@ -5375,6 +5384,8 @@ class MainWindow(QMainWindow):
             return
         if getattr(self, "ipc", None) is not None:   # เลิกรับไฟล์ก่อน ไม่งั้นไฟล์ที่ดับเบิลคลิกตอนนี้ถูกส่งมาที่ตัวที่กำลังปิด แล้วไม่เปิด
             self.ipc.close()
+        from core import single
+        single.leave()
         waiting, _WAITING[:] = _WAITING[:], []       # ไฟล์ที่รอเปิดอยู่ตอนถาม 'บันทึกก่อนปิดไหม': ผู้ใช้ยังอยากดู เปิดโปรแกรมใหม่ให้
         update = getattr(self, "_install_on_exit", False)
         if waiting and update:
@@ -5414,14 +5425,8 @@ class MainWindow(QMainWindow):
     def _ipc_receive(self):
         """มีคนดับเบิลคลิกไฟล์ PDF ขณะโปรแกรมเปิดอยู่: เปิดเป็นแท็บใหม่ในหน้าต่างที่ใช้ล่าสุด
         (หน้าต่างนี้อาจถูกปิดไปแล้วถ้ามีหน้าต่างที่แยกออกมายังเปิดอยู่)."""
-        files = []
-        while self.ipc.hasPendingConnections():
-            c = self.ipc.nextPendingConnection()
-            data = b""
-            while c.waitForReadyRead(800):
-                data += bytes(c.readAll())
-            c.close()
-            files += [f.strip() for f in data.decode("utf-8", "replace").splitlines() if f.strip() and f != "<show>"]
+        from core import single
+        files = single.read(self.ipc)
         aw = QApplication.activeWindow()
         live = _live_windows()
         target = aw if aw in live else (live[-1] if live else self)
@@ -6310,8 +6315,8 @@ class MainWindow(QMainWindow):
         page = self.doc[index]
         pr, r = page.rect, self._seen(index, rect)
         if r.width < 20:      # คลิกเฉยๆ: กว้าง 200 pt จากจุดที่คลิก (ไม่ล้นขอบขวา)
-            w = min(200.0, pr.x1 - 6 - r.x0) if pr.x1 - 6 - r.x0 >= 80 else 200.0
-            r = pymupdf.Rect(min(r.x0, pr.x1 - 6 - w), r.y0, min(r.x0, pr.x1 - 6 - w) + w, r.y0 + 20)
+            room = pr.x1 - 6 - r.x0; w = min(200.0, room if room >= 80 else max(pr.width - 12, 20.0))      # หน้าเล็ก (สติกเกอร์ ป้าย): กล่องต้องไม่หลุดออกนอกหน้าทางซ้าย
+            x = max(pr.x0, min(r.x0, pr.x1 - 6 - w)); r = pymupdf.Rect(x, r.y0, x + w, r.y0 + 20)
         del page
         self._tb_open(index, r, self.tb_style)
 
@@ -6882,12 +6887,7 @@ class MainWindow(QMainWindow):
                                  else "[กางแผง] แผงคุณสมบัติกางค้างไว้"))
 
     def _save_pref(self, key, value):
-        try:
-            d = i18n._load(); d[key] = value
-            pth = i18n._settings_path(); pth.parent.mkdir(parents=True, exist_ok=True)
-            pth.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            pass
+        i18n.put(**{key: value})
 
     def _set_props_on(self, on: bool):
         """เปิด/ปิดแผงคุณสมบัติด้านขวา (จำไว้ครั้งหน้า). ปิดแล้วยังพิมพ์/แก้ได้ด้วยคีย์บอร์ดตามปกติ."""
@@ -7380,27 +7380,15 @@ def main():
     ico = app_dir() / "assets" / "icon.png"
     if ico.exists():
         app.setWindowIcon(QIcon(str(ico)))
-    files = [str(Path(a).resolve()) for a in sys.argv[1:] if not a.startswith("--") and a.lower().endswith(".pdf")]
-    # เปิดอยู่แล้ว: ส่งไฟล์ไปเปิดเป็นแท็บในหน้าต่างเดิม แล้วจบ
-    from PySide6.QtNetwork import QLocalServer, QLocalSocket
-    import getpass
-    name = f"PDFThai-{getpass.getuser()}"
-    sock = QLocalSocket(); sock.connectToServer(name)
-    if sock.waitForConnected(400):
-        if sys.platform == "win32":
-            try:
-                import ctypes
-                ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ให้หน้าต่างเดิมขึ้นมาข้างหน้าได้
-            except Exception:
-                pass
-        sock.write(("\n".join(files) or "<show>").encode("utf-8"))
-        sock.waitForBytesWritten(2000); sock.disconnectFromServer()
+    files = [os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("--") and a.lower().endswith(".pdf")]      # ไม่ใช่ resolve(): ไดรฟ์ Z: จะกลายเป็นชื่อเซิร์ฟเวอร์เต็มที่ผู้ใช้ไม่รู้จัก
+    from core import single
+    single.DOOR = door = single.Door()
+    if not door.enter(files):        # เปิดอยู่แล้ว (หรือกำลังเปิด): ส่งไฟล์ไปเป็นแท็บในตัวนั้น แล้วจบ
         sys.exit(0)
     i18n.install(app)
-    go, upd_warn = _startup_update(files)
+    go, upd_warn = _startup_update(door.files)
     if not go:
-        sys.exit(0)
-    files = _reopen_files() + files
+        door.leave(); sys.exit(0)
     MainWindow.startup_checked = upd_warn is None
     w = MainWindow()
     sys.excepthook = _on_crash
@@ -7408,10 +7396,7 @@ def main():
     onscreen.open_window(w)
     if upd_warn:
         w.log(TAG_WARN, upd_warn); w.state_label.setText(tr("[เตือน] " + upd_warn))
-    QLocalServer.removeServer(name)
-    w.ipc = QLocalServer(w)
-    if w.ipc.listen(name):
-        w.ipc.newConnection.connect(w._ipc_receive)
+    w.ipc = door.hand_over(w._ipc_receive)
     try:
         from core import winassoc
         if winassoc.available() and winassoc.refresh_if_moved():
@@ -7422,7 +7407,7 @@ def main():
         w.offer_recovery()
     except Exception as e:              # กู้ไม่ได้ ต้องไม่ทำให้เปิดโปรแกรมไม่ได้
         w.log(TAG_ERR, f"กู้คืนไม่สำเร็จ: {e}")
-    for a in files:
+    for a in _reopen_files() + door.files:        # อ่านตรงนี้: ไฟล์ที่เลือกพร้อมกันใน Explorer ทยอยมาถึงระหว่างเปิด
         w.load(a)
     code = app.exec()
     release_clipboard()

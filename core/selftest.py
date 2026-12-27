@@ -155,6 +155,10 @@ def _source_rules() -> tuple[bool, str]:
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if bad.search(line)]
     if hits:
         return False, "use insert_pages / select_pages / remove_pages: " + ", ".join(hits)
+    listed = (root / "core" / "selftest_gui.py").read_text(encoding="utf-8").split("def all_checks(", 1)[-1].split("return CHECKS", 1)[0]
+    lost = [f.stem for f in sorted((root / "core").glob("selftest_*.py")) if f.stem != "selftest_gui" and not re.search(rf"\b{f.stem}\b", listed) and "@check(" in f.read_text(encoding="utf-8")]
+    if lost:                                          # ไม่ได้ลงทะเบียน = เทสต์ในไฟล์นั้นไม่ถูกรัน หรือรันซ้ำทุกส่วนในชุดที่แบ่งงาน
+        return False, "name the file in selftest_gui.all_checks(): " + ", ".join(lost)
     # apply_redactions() ลบคอมเมนต์/ลิงก์ที่ทับกรอบไปด้วย (ใช้ erase_rects / black_out), remove_rotation() ทิ้งกรอบครอบตัดและวาดช่องฟอร์มใหม่ (ใช้ core/upright.py)
     hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name not in ("pagetree.py", "selftest.py")
             for n in ast.walk(ast.parse(f.read_text(encoding="utf-8")))
@@ -176,6 +180,13 @@ def _source_rules() -> tuple[bool, str]:
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if "getSaveFileName(" in line and ".pdf" in line]
     if hits:
         return False, "a name like 'BL 01.26' may come back without .pdf, use dialogs.ask_pdf_name(): " + ", ".join(hits)
+    hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if not f.name.startswith("selftest")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if re.search(r"\.doc\.tobytes\([^)]*garbage=[2-9]", line)]
+    if hits:                                                # จัดเลขวัตถุใหม่ในเอกสารที่เปิดอยู่: รูป/ลายเซ็นที่ใส่หลังจากนั้นเสีย
+        return False, "garbage >= 2 renumbers the open document, use keepall.packed(doc): " + ", ".join(hits)
+    hits = [f.name for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "i18n.py" and not f.name.startswith("selftest") and "_settings_path(" in f.read_text(encoding="utf-8")]
+    if hits:
+        return False, "write settings only with i18n.put(): " + ", ".join(hits)
     crash = re.compile(r"aa_level\(\s*(?:9|10)\s*\)")        # MuPDF 1.28 ล้มทั้งโปรแกรมเมื่อวาดแค่บางส่วนของหน้าที่ระดับ 9/10
     hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "selftest.py"
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if crash.search(line)]

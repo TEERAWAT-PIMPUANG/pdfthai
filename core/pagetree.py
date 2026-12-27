@@ -201,6 +201,8 @@ def copy_pages(src: pymupdf.Document, pages: list[int]) -> pymupdf.Document:
             insert_pages(out, src, from_page=i, to_page=i, later=True, final=k == len(pages) - 1)
     _bring(out, src, {i: k for k, i in enumerate(pages)}, 1)
     keepall.own_marks(out)
+    for i in range(out.page_count):          # รูปของหน้าอื่นที่อยู่ในทะเบียนร่วม ไม่ติดไปด้วย
+        keepall.lean(out, out.page_xref(i))
     return out
 
 
@@ -216,6 +218,7 @@ def remove_pages(doc: pymupdf.Document, pages: list[int], data: bytes) -> tuple[
     คืน (เอกสารผลลัพธ์, สาเหตุของวิธีที่ใช้ไม่ได้). ทุกวิธีไม่สำเร็จ = ValueError."""
     gone, n = set(pages), doc.page_count
     keep = [i for i in range(n) if i not in gone]
+    shared = set(keepall.sharers(doc, gone)); shared = [k for k, i in enumerate(keep) if doc.page_xref(i) in shared]      # ทะเบียนร่วมยังชี้ไปรูปของหน้าที่ลบ
     why = []
 
     def direct():
@@ -248,7 +251,12 @@ def remove_pages(doc: pymupdf.Document, pages: list[int], data: bytes) -> tuple[
 
     for way in (direct, select, qpdf):
         try:
-            return way(), why
+            d = way()
+            if shared:
+                keepall.own_registers(d)
+            for k in shared:
+                keepall.lean(d, d.page_xref(k))
+            return d, why
         except Exception as e:
             why.append(f"{way.__name__}: {type(e).__name__}: {e}")
     raise ValueError(" / ".join(why))
@@ -285,9 +293,9 @@ def erase_rects(page: pymupdf.Page, rects, fill=False, **how) -> None:
     if not rects:
         return
     from .alttext import in_step
-    from .textfix import steady
+    from .textfix import letters_apart, steady
     steady(page)
-    with in_step(page), content_only(page):
+    with letters_apart(page), in_step(page), content_only(page):
         for r in rects:
             page.add_redact_annot(r, fill=fill)
         page.apply_redactions(**how)

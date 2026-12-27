@@ -12,6 +12,7 @@ import pymupdf
 
 _M = pymupdf.mupdf
 _REF = re.compile(r"(\d+) \d+ R\b")
+_NAME = re.compile(rb"/([^\s/<>\[\](){}%]+)")
 
 
 def _pdf(doc):
@@ -95,15 +96,10 @@ def _drop_usage(doc) -> None:
 
 
 def packed(doc, **kw) -> bytes:
-    """doc.tobytes(garbage=4) แล้วซ่อมตัวที่เปิดอยู่: MuPDF จัดเลขวัตถุใหม่แต่ลืมจุดชี้ XMP (/Metadata) ของสารบบไฟล์
-    บันทึกครั้งที่สองจึงได้ไฟล์ที่ XMP หาย หรือชี้ไปวัตถุอื่น."""
-    own_marks(doc); join_contents(doc); _drop_usage(doc); cat = doc.pdf_catalog()
-    xml = doc.get_xml_metadata() if doc.xref_get_key(cat, "Metadata")[0] == "xref" else ""
-    data = doc.tobytes(garbage=4, deflate=True, **kw)
-    if xml:
-        doc.xref_set_key(doc.pdf_catalog(), "Metadata", "null")      # ไม่งั้น set_xml_metadata() เขียนทับวัตถุอื่นที่ได้เลขเดิม
-        doc.set_xml_metadata(xml)
-    return data
+    """ทั้งไฟล์สำหรับบันทึก ทิ้งของที่ไม่ใช้แล้ว. เขียนจากสำเนาเสมอ: tobytes(garbage=3/4) จัดเลขวัตถุใหม่ในเอกสารที่เปิดอยู่
+    แต่ MuPDF ยังจำเลขเดิมของรูป/ฟอนต์ที่เคยใส่ (ล้างจาก Python ไม่ได้) — วางลายเซ็นเดิมหลังบันทึกจึงไม่สำเร็จ หรือได้รูปเปล่า."""
+    own_marks(doc); join_contents(doc); _drop_usage(doc)
+    return pymupdf.open("pdf", doc.tobytes()).tobytes(garbage=4, deflate=True, **kw)
 
 
 def resources(page):
@@ -146,6 +142,122 @@ def drop_patterns(page) -> None:
         for n in names - used:
             _M.pdf_dict_dels(new, n)
         _M.pdf_dict_puts(res, "Pattern", new); _M.pdf_dict_puts(_M.pdf_lookup_page_obj(_pdf(page.parent), page.number), "Resources", res)
+
+
+def _page(doc, i: int):
+    return _M.pdf_lookup_page_obj(_pdf(doc), i)
+
+
+def own_register(page) -> None:
+    """ให้หน้านี้มีทะเบียนของตัวเองก่อนใส่รูป/ข้อความเพิ่ม. หลังบันทึก (และในไฟล์จากหลายโปรแกรม) ทุกหน้าใช้ทะเบียนเดียวกัน:
+    ใส่ลายเซ็นหน้า 2 = ลายเซ็นไปอยู่ในทะเบียนของทุกหน้า แยกหน้า 3 ออกไป หรือลบหน้า 2 แล้วรูปยังติดในไฟล์."""
+    obj = _page(page.parent, page.number); mine, res = _M.pdf_dict_gets(obj, "Resources"), resources(page)
+    if not _M.pdf_is_dict(res):
+        return
+    if _M.pdf_to_num(mine) or not _M.pdf_is_dict(mine):               # เป็นวัตถุแยก หรือยืมจากส่วนกลาง
+        res = _M.pdf_copy_dict(res); _M.pdf_dict_puts(obj, "Resources", res)
+    xo = _M.pdf_dict_gets(res, "XObject")
+    if _M.pdf_to_num(xo):
+        _M.pdf_dict_puts(res, "XObject", _M.pdf_copy_dict(xo))
+
+
+def own_registers(doc) -> None:
+    """ทะเบียนที่เก็บไว้ที่ผังหน้าส่วนกลาง (หน้ายืมใช้): ย้ายลงมาไว้ที่หน้า. ค้างไว้ที่ส่วนกลาง = รูปที่ลบ/ปิดทับแล้วยังอยู่ในไฟล์."""
+    pdf, nodes = _pdf(doc), {}
+    for i in range(doc.page_count):
+        obj = _page(doc, i); o = _M.pdf_dict_gets(obj, "Parent"); had = _M.pdf_is_dict(_M.pdf_dict_gets(obj, "Resources"))
+        for _deep in range(60):
+            if not _M.pdf_is_dict(o):
+                break
+            res = _M.pdf_dict_gets(o, "Resources")
+            if _M.pdf_is_dict(res):
+                if not _M.pdf_to_num(res):
+                    res = _M.pdf_add_object(pdf, res); _M.pdf_dict_puts(o, "Resources", res)
+                if not had:
+                    _M.pdf_dict_puts(obj, "Resources", res); had = True
+                nodes[_M.pdf_to_num(o)] = o
+            o = _M.pdf_dict_gets(o, "Parent")
+    for o in nodes.values():
+        _M.pdf_dict_dels(o, "Resources")
+
+
+def sharers(doc, pages) -> list[int]:
+    """เลขวัตถุของหน้าอื่นที่ใช้ทะเบียน (หรือรายการรูป) ร่วมกับ pages."""
+    own_registers(doc)
+
+    def marks(i):
+        res = _M.pdf_dict_gets(_page(doc, i), "Resources"); xo = _M.pdf_dict_gets(res, "XObject")
+        return {_M.pdf_to_num(res), _M.pdf_to_num(xo)} - {0} if _M.pdf_dict_len(xo) else set()
+    pages = set(pages); used = set().union(*(marks(i) for i in pages)) if pages else set()
+    return [doc.page_xref(i) for i in range(doc.page_count) if i not in pages and marks(i) & used] if used else []
+
+
+def _values(o):
+    return [_M.pdf_dict_get_val(o, i) for i in range(_M.pdf_dict_len(o))] if _M.pdf_is_dict(o) else []
+
+
+def _borrowers(obj, res) -> list:
+    """ชิ้นที่ไม่มีทะเบียนของตัวเองจึงใช้ชื่อจากทะเบียนของหน้า: ฟอร์มแบบเก่า (ซ้อนกันได้) ลวดลายเติมพื้น หน้าตาของตราประทับ/คอมเมนต์."""
+    todo, seen, out = [], set(), []
+
+    def inside(r):
+        todo.extend(o for o in _values(_M.pdf_dict_gets(r, "XObject")) if _M.pdf_to_name(_M.pdf_dict_gets(o, "Subtype")) == "Form"); todo.extend(_values(_M.pdf_dict_gets(r, "Pattern")))
+    inside(res)
+    for a in _items(_M.pdf_dict_gets(obj, "Annots")):
+        for o in _values(_M.pdf_dict_gets(a, "AP")):
+            todo += [o] if _M.pdf_is_stream(o) else _values(o)        # /N เป็นภาพเดียว หรือแยกตามสถานะ (ช่องติ๊ก)
+    while todo:
+        o = todo.pop(); x = _M.pdf_to_num(o)
+        if x in seen or not _M.pdf_is_stream(o):
+            continue
+        seen.add(x); r = _M.pdf_dict_gets(o, "Resources")
+        if _M.pdf_is_dict(r):
+            inside(r)
+        else:
+            out.append(o)
+    return out
+
+
+def idle(doc, page: int) -> dict:
+    """รูป/ฟอร์มที่อยู่ในทะเบียนของหน้าแต่หน้าไม่ได้วาด: {ชื่อ: วัตถุ} (page = เลขวัตถุของหน้า). ไม่แน่ใจ = ไม่นับ."""
+    obj = _obj(doc, page); res = _M.pdf_dict_gets_inheritable(obj, "Resources"); xo = _M.pdf_dict_gets(res, "XObject"); n = _M.pdf_dict_len(xo)
+    fonts = _M.pdf_dict_gets(res, "Font"); fonts = [_M.pdf_dict_get_val(fonts, i) for i in range(_M.pdf_dict_len(fonts))]
+    if not n or any(_M.pdf_to_name(_M.pdf_dict_gets(f, "Subtype")) == "Type3" and not _M.pdf_is_dict(_M.pdf_dict_gets(f, "Resources")) for f in fonts):
+        return {}                                                     # ฟอนต์แบบวาดเองที่ยืมทะเบียนของหน้า: ไม่รู้ว่าใช้ชื่อไหน
+    names = {_M.pdf_to_name(_M.pdf_dict_get_key(xo, i)): _M.pdf_dict_get_val(xo, i) for i in range(n)}
+    text = lambda o: doc.xref_stream(_M.pdf_to_num(o)) or b"" if _M.pdf_to_num(o) and _M.pdf_is_stream(o) else b""
+    c = _M.pdf_dict_gets(obj, "Contents"); words = set()
+    try:
+        for t in [text(c)] if _M.pdf_is_stream(c) else map(text, _items(c)):
+            words |= set(_NAME.findall(t))
+        for o in _borrowers(obj, res):
+            words |= set(_NAME.findall(text(o)))
+    except Exception:
+        return {}                                                     # อ่านเนื้อไม่ได้: ไม่เดา
+    if any(b"#" in w for w in words):
+        words |= {re.sub(rb"#([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]), w) for w in words}
+    return {k: o for k, o in names.items() if k.encode("utf8", "surrogateescape") not in words}
+
+
+def lean(doc, page: int) -> None:
+    """เอารูป/ฟอร์มที่หน้านี้ไม่ได้วาดออกจากทะเบียนของหน้า (แก้ในสำเนาของหน้านี้ หน้าอื่นที่ใช้ร่วมไม่ถูกแตะ)."""
+    gone = idle(doc, page)
+    if not gone:
+        return
+    obj = _obj(doc, page); res = _M.pdf_copy_dict(_M.pdf_dict_gets_inheritable(obj, "Resources")); xo = _M.pdf_copy_dict(_M.pdf_dict_gets(res, "XObject"))
+    for k in gone:
+        _M.pdf_dict_dels(xo, k)
+    _M.pdf_dict_puts(res, "XObject", xo); _M.pdf_dict_puts(obj, "Resources", res)
+
+
+def unseen(doc) -> set[int]:
+    """เลขวัตถุของรูป/ฟอร์มที่ยังอยู่ในไฟล์แต่ไม่มีหน้าไหนวาด (ปิดทับ ลบ หรือหน้าที่ใช้ถูกลบไปแล้ว)."""
+    out, used = set(), set()
+    for i in range(doc.page_count):
+        x = doc.page_xref(i); left = idle(doc, x); xo = _M.pdf_dict_gets(_M.pdf_dict_gets_inheritable(_obj(doc, x), "Resources"), "XObject")
+        out |= {_M.pdf_to_num(o) for o in left.values()}
+        used |= {_M.pdf_to_num(_M.pdf_dict_get_val(xo, k)) for k in range(_M.pdf_dict_len(xo)) if _M.pdf_to_name(_M.pdf_dict_get_key(xo, k)) not in left}
+    return out - used - {0}
 
 
 def drop_images(page, names: set[str]) -> None:

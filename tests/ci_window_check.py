@@ -12,6 +12,7 @@ import pymupdf
 import app as main
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer
 from PySide6.QtWidgets import QApplication
+from core.selftest_save import _Explorer        # ตัวจำลองมีตัวเดียว: วิธีส่งไฟล์เปลี่ยน แก้ที่เดียว
 
 user = ctypes.WinDLL("user32", use_last_error=True)
 
@@ -95,17 +96,6 @@ def asking():
     user.EnumWindows(FOUND(one), 0); return out
 
 
-class Sent(Ipc):
-    def __init__(self, f):
-        self.data = [str(f).encode("utf-8")]
-
-    hasPendingConnections = lambda self: bool(self.data)
-
-    def nextPendingConnection(self):
-        data = [self.data.pop()]
-        return type("Link", (), dict(waitForReadyRead=lambda *_a: bool(data), readAll=lambda *_a: data.pop(), close=lambda *_a: None))()
-
-
 def edit(w, text):
     w._snapshot(); w.doc[0].insert_text((60, 200), text); w._changed("t", rebuild=False, pages=[0])
 
@@ -117,7 +107,7 @@ late, new, note, ticks = tmp / "late.pdf", tmp / "a_edit.pdf", [], [0]; d = pymu
 def drive():
     ticks[0] += 1; h = asking()
     if h and not note and ticks[0] > 8:
-        note.append(main._asking()); w.ipc = Sent(late); w._ipc_receive(); note.append(len(w._states()))
+        note.append(main._asking()); _Explorer(w, late); note.append(len(w._states()))
     elif h and note:
         user.PostMessageW(h[0], 0x0111, 1, 0)            # ปุ่ม Save
 
