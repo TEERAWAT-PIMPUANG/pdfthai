@@ -494,9 +494,15 @@ def tour(b, look, note=lambda s: None, where=None) -> tuple[int, int]:
     def modal():
         """หน้าต่างถาม/เมนูที่โผล่: อ่านแล้วปิด (Esc)."""
         m = qa.activePopupWidget() or qa.activeModalWidget()
-        if m is not None:
-            look(m); m.reject() if isinstance(m, QDialog) else m.close()
-    done, tick = set(), QTimer(); tick.timeout.connect(modal); keep = {n: getattr(QFileDialog, n) for n in ("getOpenFileName", "getOpenFileNames", "getSaveFileName", "getExistingDirectory")}
+        if m is not None and not busy:                    # look() รอให้จอนิ่งได้: นาฬิกาต้องไม่เรียกซ้อน
+            busy.append(1)
+            try:
+                look(m)
+            finally:
+                busy.clear()
+            if isValid(m):
+                m.reject() if isinstance(m, QDialog) else m.close()
+    done, busy, tick = set(), [], QTimer(); tick.timeout.connect(modal); keep = {n: getattr(QFileDialog, n) for n in ("getOpenFileName", "getOpenFileNames", "getSaveFileName", "getExistingDirectory")}
 
     def native(back):
         def f(_p, title, at="", kinds="", *_a, **_k):

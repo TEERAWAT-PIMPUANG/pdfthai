@@ -93,22 +93,32 @@ def icon_ratio(pm, back: int) -> float | None:
     return max((ratio(max(((c & 0xf0f0f0) == q, k, c) for c, k in n.items())[2], back) for q, k in near.items() if k >= 0.03 * m), default=1.0)
 
 
-def looker(b, low: dict, seen: set, where, count):
-    """คืนฟังก์ชัน look(หน้าต่าง): วัดทุกอย่างที่เห็นอยู่ แล้วจดสิ่งที่ชัดไม่พอลง low."""
+def looker(b, low: dict, where, count, moment: dict):
+    """คืนฟังก์ชัน look(หน้าต่าง): วัดทุกอย่างที่เห็นอยู่ แล้วจดสิ่งที่ชัดไม่พอลง low.
+    เจอสิ่งที่จาง = รอให้หน้าจอนิ่งแล้ววัดใหม่: ยังจาง = ผิดจริง, หายไป = ภาพระหว่างจัดหน้า (จดลง moment พร้อมสีและตำแหน่ง ไว้สืบต่อ)."""
     from PySide6.QtCore import QRect, QSize, Qt
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QCheckBox, QComboBox, QGroupBox, QLabel, QLineEdit, QMenu, QPlainTextEdit,
                                    QRadioButton, QScrollBar, QSlider, QStyle, QStyleOptionButton, QStyleOptionSlider, QStyleOptionToolButton, QTabBar, QTextEdit, QToolButton, QWidget)
 
+    found, now = {}, [None, None]
+
     def bad(kind, name, c, want):
         count[0] += 1
         if c is not None and c < want:
-            low.setdefault(f"{kind} {name}", (round(c, 1), where[0]))
+            shot, r = now; found.setdefault(f"{kind} {name}", (round(c, 1), where[0], " ".join(f"#{q:06x}x{m}" for q, m in shot.colors(r)[:3]) + f" at {r.getRect()} of {shot.w}x{shot.h}"))
 
     kinds = (QMenu, QScrollBar, QSlider, QAbstractButton, QLabel, QTabBar, QAbstractItemView, QComboBox, QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit, QGroupBox)
-    last = {}
+    last, met = {}, set()
 
     def look(top):
+        found.clear(); measure(top, met)
+        if found:
+            first = dict(found); found.clear(); last.clear(); b.pump(400); measure(top, set())
+            for t, v in first.items():
+                (low if t in found else moment).setdefault(t, v)
+
+    def measure(top, seen):
         shot = Shot(top); same = (id(top), hash(shot.px.obj))
         if last.get("shot") == same:                # หน้าต่างเหมือนครั้งก่อนทุกจุด
             return
@@ -125,7 +135,7 @@ def looker(b, low: dict, seen: set, where, count):
             key = (kind, name, x.isEnabled(), x.isChecked() if isinstance(x, QAbstractButton) else 0, r.width(), r.height(), shot.spot(r))
             if key in seen and not isinstance(x, (QAbstractItemView, QMenu, QTabBar)):
                 continue
-            seen.add(key)
+            seen.add(key); now[:] = shot, r
             if isinstance(x, QMenu):
                 for a in x.actions():
                     g = x.actionGeometry(a)
@@ -235,10 +245,10 @@ def _(b):
 
 def _look_everywhere(b, theme):
     from .selftest_save import tour
-    low, n, where = {}, [0], [""]
+    low, moment, n, where = {}, {}, [0], [""]; words = lambda d: "; ".join(f"{t} {c} ({w}) [{at}]" for t, (c, w, at) in list(d.items())[:40])
     with themed(b, theme):
-        _done, k = tour(b, looker(b, low, set(), where, n), where=where)
-    return not low and n[0] > 300, f"{n[0]} things in {k} windows and menus" + ("; too faint: " + "; ".join(f"{t} {c} ({w})" for t, (c, w) in list(low.items())[:40]) if low else "")
+        _done, k = tour(b, looker(b, low, where, n, moment), where=where)
+    return not low and n[0] > 300, f"{n[0]} things in {k} windows and menus" + (f"; too faint: {words(low)}" if low else "") + (f"; only until the window settled: {words(moment)}" if moment else "")
 
 
 @check("dark theme, every command, tool, menu, panel and window: icons, words, boxes to tick, little arrows and scroll bars stand out from what is behind them")
