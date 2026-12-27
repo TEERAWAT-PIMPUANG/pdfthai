@@ -309,7 +309,7 @@ def replace(*a, **k) -> Outcome:
 def replace_steps(doc: pymupdf.Document, hits: list[Hit], query: str, new: str, begin, case: bool = False, word: bool = False):
     """แทนที่ทุกจุดใน hits (ผ่าน locate() แล้ว) ทีละย่อหน้า: yield ความคืบหน้า 0-1, คืน Outcome.
     เรียก begin() ก่อนแก้ไฟล์ครั้งแรก (เก็บประวัติเลิกทำ) — ก่อนหน้านั้นยังไม่แตะไฟล์ ยกเลิกได้; ไม่มีอะไรทำได้ = ไม่เรียก."""
-    from .textedit import BlockEditor, BlockOptions, _page_rules, apply_block, clean_text
+    from .textedit import BlockEditor, BlockOptions, _content_items, apply_block, clean_text, surroundings
     out = Outcome()
     groups: dict = {}
     for h in hits:
@@ -317,7 +317,7 @@ def replace_steps(doc: pymupdf.Document, hits: list[Hit], query: str, new: str, 
             out.skipped.append((h, h.why or "แก้ตรงนี้ไม่ได้")); continue
         t = h.target
         groups.setdefault((h.page, t[0], id(t[1]) if t[0] == "para" else t[1]), []).append(h)
-    ready, linked = [], set()
+    ready, linked, seen = [], set(), {}                              # seen = ของบนแต่ละหน้า (รอบลองไม่แตะไฟล์: อ่านครั้งเดียว)
     total = max(1, len(groups))
     for n, ((pno, kind, _i), hs) in enumerate(groups.items()):       # รอบแรก: ลองบนสำเนา ยังไม่แตะไฟล์
         yield n / total * 0.6
@@ -328,13 +328,14 @@ def replace_steps(doc: pymupdf.Document, hits: list[Hit], query: str, new: str, 
                 ed = BlockEditor(doc, pa); opts = BlockOptions(push=False, fit=True)
                 tmp = pymupdf.open("pdf", ed.src_bytes)
                 was = _page_squash(tmp[0])
-                r = apply_block(tmp[0], pa, clean_text(text), ed.fonts_for(clean_text(text)), opts)
+                on = seen.get(pno) or seen.setdefault(pno, _content_items(doc[pno]))
+                r = apply_block(tmp[0], pa, clean_text(text), ed.fonts_for(clean_text(text)), opts, surroundings(tmp[0], pa, None, on))
                 if not r.ok:
                     raise ValueError(r.message)
                 low, box = pa.lines[-1].origin.y + pa.first.size * 0.25, pa.bbox
                 own = [u[3][0] for l in pa.lines for u in l.under_rules]
                 crossed = r.bottom > low + 0.5 and any(low < y < r.bottom and x0 < box.x1 and x1 > box.x0 and not any(abs(y - o) < 2 for o in own)
-                                                       for y, x0, x1 in _page_rules(doc[pno])[0])        # เส้นตาราง/เส้นคั่นใต้ข้อความ
+                                                       for y, x0, x1 in on.rules[0])        # เส้นตาราง/เส้นคั่นใต้ข้อความ
                 if r.overlap or r.off_page or r.scale < MIN_SCALE or crossed:
                     raise ValueError("คำใหม่ยาวเกินที่ว่าง")
                 want = Counter(was); want.subtract(_squash(old)); want.update(_squash(text))      # ข้อความอื่นในหน้าต้องอยู่ครบ และคำใหม่ต้องอ่านได้

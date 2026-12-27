@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pymupdf
 
+from .heavy import adding, shed
 from .layers import apart, flat, layer, others
 from .pagetree import erase_rects, insert_pages
 from .textedit import Paragraph, _erase, lines_on_page, paint_over
@@ -43,7 +44,7 @@ def _lift_vector(page, lines: list):
     # สำเนาหน้าที่เหลือแต่ตัวอักษรของกลุ่มนี้ (ลบข้อความอื่น/รูป/เส้นที่ยื่นเข้ามาในกรอบ) -> ไม่มีข้อความแฝงซ้ำในไฟล์
     tmp = pymupdf.open()
     insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
-    tp = tmp[0]
+    tp = tmp[0]; shed(tp)
     parts = apart(page, lines)         # มีข้อความอื่นทับอยู่: เริ่มจากสำเนาที่มีแค่ชั้นของกลุ่มนี้
     if parts:
         tmp = layer(page, parts[0]); tp = tmp[0]
@@ -74,29 +75,31 @@ def _lift_vector(page, lines: list):
 def _lift_scan(page, lines: list):
     from . import scanstyle
     from .ocr import _FONT
-    items = []
+    items, seen = [], scanstyle.look(page)
     for ln in lines:
-        st = scanstyle.sample(page, ln.bbox)
+        st = scanstyle.sample(page, ln.bbox, seen)
         ink = (st.ink | ln.bbox) if st else pymupdf.Rect(ln.bbox)
         pad = max(0.8, ink.height * 0.15)
         r = (ink + (-pad, -pad, pad, pad)) & page.rect
         bg = st.bg if st else (1, 1, 1)
-        items.append((ln, r, bg, scanstyle.transparent_crop(page, r, bg)))
+        items.append((ln, r, bg, scanstyle.transparent_crop(page, r, bg, seen)))
     _erase(page, lines)                            # ข้อความล่องหนเดิม
-    for ln, r, bg, pix in items:                   # ที่เดิม = พื้นกระดาษโล่ง
-        paint_over(page, r, bg)
+    with adding(page):
+        for ln, r, bg, pix in items:               # ที่เดิม = พื้นกระดาษโล่ง
+            paint_over(page, r, bg)
 
     def drop(dx: float, dy: float, onto=None) -> None:
         to, font = onto or page, pymupdf.Font(fontfile=str(_FONT))
-        to.insert_font(fontname="ocrth", fontfile=str(_FONT))
-        for ln, r, bg, pix in items:
-            to.insert_image(r + (dx, dy, dx, dy), pixmap=pix, overlay=True)
-            b = ln.bbox + (dx, dy, dx, dy)             # ข้อความล่องหนตามไป (ค้นหา/คัดลอกได้)
-            size = max(b.height * 0.8, 4)
-            natural = font.text_length(ln.text, fontsize=size) or 1
-            origin = pymupdf.Point(b.x0, b.y1 - b.height * 0.2)
-            to.insert_text(origin, ln.text, fontname="ocrth", fontsize=size, render_mode=3,
-                           morph=(origin, pymupdf.Matrix(b.width / natural, 1)))
+        with adding(to):
+            to.insert_font(fontname="ocrth", fontfile=str(_FONT))
+            for ln, r, bg, pix in items:
+                to.insert_image(r + (dx, dy, dx, dy), pixmap=pix, overlay=True)
+                b = ln.bbox + (dx, dy, dx, dy)             # ข้อความล่องหนตามไป (ค้นหา/คัดลอกได้)
+                size = max(b.height * 0.8, 4)
+                natural = font.text_length(ln.text, fontsize=size) or 1
+                origin = pymupdf.Point(b.x0, b.y1 - b.height * 0.2)
+                to.insert_text(origin, ln.text, fontname="ocrth", fontsize=size, render_mode=3,
+                               morph=(origin, pymupdf.Matrix(b.width / natural, 1)))
     return drop
 
 
@@ -107,15 +110,16 @@ def delete_paragraph(doc: pymupdf.Document, para: Paragraph) -> str:
         raise ValueError("หน้านี้ถูกหมุน — หมุนกลับเป็น 0° ก่อนลบข้อความ")
     if any(l.ocr for l in para.lines):     # ข้อความจากภาพสแกน: ทาสีพื้นกระดาษทับหมึก + ลบข้อความล่องหน
         from . import scanstyle
-        boxes = []
+        boxes, seen = [], scanstyle.look(page)
         for ln in para.lines:
-            st = scanstyle.sample(page, ln.bbox)
+            st = scanstyle.sample(page, ln.bbox, seen)
             ink = (st.ink | ln.bbox) if st else pymupdf.Rect(ln.bbox)
             pad = max(0.8, ink.height * 0.15)
             boxes.append(((ink + (-pad, -pad, pad, pad)) & page.rect, st.bg if st else (1, 1, 1)))
         _erase(page, para.lines)
-        for r, bg in boxes:
-            paint_over(page, r, bg)
+        with adding(page):
+            for r, bg in boxes:
+                paint_over(page, r, bg)
         return "ข้อความจากภาพสแกน"
     _erase(page, para.lines)
     return "ข้อความ"

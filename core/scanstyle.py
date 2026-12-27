@@ -49,15 +49,23 @@ def _median3(vals) -> tuple:
     return tuple(statistics.median(v[k] for v in vals) for k in range(3))
 
 
-def sample(page: pymupdf.Page, rect: pymupdf.Rect) -> ScanStyle | None:
+def look(page: pymupdf.Page) -> pymupdf.DisplayList:
+    """หน้าที่อ่านไว้แล้วครั้งเดียว ส่งให้ sample()/transparent_crop() ทุกบรรทัด: อ่านใหม่ทุกบรรทัด = หน้าที่เนื้อหาหนักค้าง."""
+    return page.get_displaylist(annots=0)
+
+
+def _shot(page, clip, seen) -> pymupdf.Pixmap:
+    return (seen or look(page)).get_pixmap(matrix=pymupdf.Matrix(ZOOM, ZOOM), colorspace=pymupdf.csRGB, alpha=0, clip=clip)
+
+
+def sample(page: pymupdf.Page, rect: pymupdf.Rect, seen: pymupdf.DisplayList | None = None) -> ScanStyle | None:
     """อ่านภาพในกรอบ (ขยายขอบเล็กน้อยให้เห็นพื้น) แล้วแยกหมึกออกจากพื้น.
     ทำทีละแถว/คอลัมน์ด้วยคำสั่งของ bytes แทนวนทีละจุด: คลิกย่อหน้ายาวในภาพสแกนแล้วไม่ค้าง."""
     pad = max(rect.height * 0.45, 1.5)
     clip = (pymupdf.Rect(rect) + (-pad, -pad, pad, pad)) & page.rect
     if clip.is_empty:
         return None
-    pix = page.get_pixmap(matrix=pymupdf.Matrix(ZOOM, ZOOM), clip=clip, alpha=False, annots=False,
-                          colorspace=pymupdf.csRGB)
+    pix = _shot(page, clip, seen)
     w, h, n, s, st = pix.width, pix.height, pix.n, pix.samples, pix.stride
     if w < 4 or h < 4:
         return None
@@ -348,21 +356,15 @@ def _read(path: str) -> bytes:
     return Path(path).read_bytes()
 
 
-def transparent_crop(page: pymupdf.Page, rect: pymupdf.Rect, bg: tuple) -> pymupdf.Pixmap:
+_FADE = [0 if d < 25 else 255 if d > 85 else int((d - 25) * 255 / 60) for d in range(256)]      # ต่างจากพื้นเท่านี้ -> ทึบเท่านี้
+
+
+def transparent_crop(page: pymupdf.Page, rect: pymupdf.Rect, bg: tuple, seen: pymupdf.DisplayList | None = None) -> pymupdf.Pixmap:
     """ภาพบริเวณ rect โดยพื้นกระดาษโปร่งใส (เหลือแต่หมึก) — ใช้ย้ายตัวอักษรในภาพสแกน."""
-    pix = page.get_pixmap(matrix=pymupdf.Matrix(ZOOM, ZOOM), clip=rect, alpha=False, annots=False,
-                          colorspace=pymupdf.csRGB)
-    b = [int(v * 255) for v in bg]
-    s, n = pix.samples, pix.n
-    alpha = bytearray(pix.width * pix.height)
-    k = 0
-    for y in range(pix.height):
-        base = y * pix.stride
-        for x in range(pix.width):
-            i = base + x * n
-            d = max(abs(s[i] - b[0]), abs(s[i + 1] - b[1]), abs(s[i + 2] - b[2]))
-            alpha[k] = 0 if d < 25 else 255 if d > 85 else int((d - 25) * 255 / 60)
-            k += 1
+    pix = _shot(page, rect, seen)
+    s, n, w, st = pix.samples, pix.n, pix.width, pix.stride
+    flat = s if st == w * n else b"".join(s[y * st: y * st + w * n] for y in range(pix.height))
+    alpha = bytes(map(max, *(flat[k::n].translate(bytes(_FADE[abs(v - int(bg[k] * 255))] for v in range(256))) for k in range(3))))
     out = pymupdf.Pixmap(pix, 1)
-    out.set_alpha(bytes(alpha))
+    out.set_alpha(alpha)
     return out

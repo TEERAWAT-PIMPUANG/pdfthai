@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pymupdf
 
+from . import heavy
 from .keepall import _M, _obj, resources
 
 _FINE = 0.25                   # ละเอียดของรอยตัด (หน่วยบนหน้า)
@@ -142,16 +143,16 @@ def _stream(doc, raw: bytes, res, ctm, r, deep: int, pdf, lines: bool = False):
     """คืน (เนื้อใหม่, {ชื่อใหม่: เลขวัตถุ}) หรือ None = ไม่มีอะไรต้องตัด."""
     import pikepdf
     out, path, stack, forms, done, clip = [], [], [], {}, False, False
-    for operands, op in pikepdf.parse_content_stream(pikepdf.Stream(pdf, raw)):
-        name = str(op)
+    for ins in pikepdf.parse_content_stream(pikepdf.Stream(pdf, raw)):      # คำสั่งที่ไม่เปลี่ยน: ส่งตัวเดิมต่อ (สร้างใหม่ช้ากว่า 60 เท่า)
+        operands, op = ins; name = str(op)
         if name in ("m", "l", "c", "v", "y", "re", "h"):
-            path.append((operands, op)); continue
+            path.append(ins); continue
         if name in ("W", "W*"):
-            clip = True; path.append((operands, op)); continue
+            clip = True; path.append(ins); continue
         if name in _PAINT:
             new = None if clip or name == "n" else _path([(o, str(p)) for o, p in path], name, ctm, r, lines)
             if new is None:
-                out += path; out.append((operands, op))
+                out += path; out.append(ins)
             else:
                 done = True; out += [([round(v, 4) for v in o], pikepdf.Operator(p)) for o, p in new]
             path, clip = [], False; continue
@@ -169,8 +170,8 @@ def _stream(doc, raw: bytes, res, ctm, r, deep: int, pdf, lines: bool = False):
                 sub = _stream(doc, doc.xref_stream(n) or b"", own, _mul(mine, ctm), r, deep + 1, pdf, lines)
                 if sub:                          # ฟอร์มอาจถูกวางหลายที่: แก้ในสำเนาของที่นี่เท่านั้น
                     x = doc.get_new_xref(); doc.update_object(x, doc.xref_object(n)); doc.update_stream(x, sub[0]); _name(doc, _obj(doc, x), own, sub[1])
-                    done = True; new = f"PDFThaiCut{x}"; forms[new] = x; operands = [pikepdf.Name("/" + new)]
-        out.append((operands, op))
+                    done = True; new = f"PDFThaiCut{x}"; forms[new] = x; ins = [pikepdf.Name("/" + new)], op
+        out.append(ins)
     return (pikepdf.unparse_content_stream(out + path), forms) if done else None
 
 
@@ -203,6 +204,6 @@ def cut(page: pymupdf.Page, rect, lines: bool = False) -> bool:
     if not got:
         return False
     data, forms = got; _name(doc, _M.pdf_lookup_page_obj(pymupdf._as_pdf_document(doc), page.number), resources(page), forms)
-    x = doc.get_new_xref(); doc.update_object(x, "<<>>"); doc.update_stream(x, data); page.set_contents(x)
+    page.set_contents(heavy.new(doc, data))
     return True
 

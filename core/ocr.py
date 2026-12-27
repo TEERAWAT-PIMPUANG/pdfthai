@@ -328,15 +328,16 @@ def _add_invisible_text(page: pymupdf.Page, lines: list[dict], scale: float) -> 
     if not lines:
         return
     page.insert_font(fontname="ocrth", fontfile=str(_FONT))
-    font = pymupdf.Font(fontfile=str(_FONT))
+    font, sh = pymupdf.Font(fontfile=str(_FONT)), page.new_shape()      # เขียนลงหน้าครั้งเดียว: เขียนทีละบรรทัด = อ่านเนื้อทั้งหน้าใหม่ทุกบรรทัด
     for ln in lines:
         x0, y0, x1, y1 = (v * scale for v in ln["bbox"])
         size = max((y1 - y0) * 0.8, 4)
         natural = font.text_length(ln["text"], fontsize=size) or 1
         sx = (x1 - x0) / natural
         origin = pymupdf.Point(x0, y1 - (y1 - y0) * 0.2)
-        page.insert_text(origin, ln["text"], fontname="ocrth", fontsize=size,
-                         render_mode=3, morph=(origin, pymupdf.Matrix(sx, 1)))
+        sh.insert_text(origin, ln["text"], fontname="ocrth", fontsize=size,
+                       render_mode=3, morph=(origin, pymupdf.Matrix(sx, 1)))
+    sh.commit()
 
 
 def drawn_text(page: pymupdf.Page) -> bool:

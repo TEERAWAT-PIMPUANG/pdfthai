@@ -15,6 +15,7 @@ from decimal import Decimal
 
 import pymupdf
 
+from . import heavy
 from .thaitext import FLAGS_TEXT, _fix_tounicode, _parse_cmap
 
 _N = 32  # ขนาดภาพที่ใช้เทียบ
@@ -250,7 +251,7 @@ _TZ = re.compile(rb"(-?[\d.]+)\s+Tz\b")
 def _drifts(data: bytes) -> bool:
     """MuPDF กรองเนื้อหน้า (apply_redactions / clean_contents) แล้วระยะ TJ เพี้ยน 2 แบบ ทำให้คำอื่นในหน้าขยับ:
     Tf หลักร้อย + Tm ย่อเล็ก (Microsoft Print to PDF) = ระยะหายหมด, บีบ/ยืดตัวอักษรด้วย Tz = ระยะผิดสัดส่วน."""
-    return bool(_BIG_TF.search(data)) or any(float(m[1]) != 100 for m in _TZ.finditer(data) if re.fullmatch(rb"-?\d*\.?\d*", m[1]) and re.search(rb"\d", m[1]))
+    return b"Tf" in data and bool(_BIG_TF.search(data)) or b"Tz" in data and any(float(m[1]) != 100 for m in _TZ.finditer(data) if re.fullmatch(rb"-?\d*\.?\d*", m[1]) and re.search(rb"\d", m[1]))
 
 
 def needs_text_scale_fix(page: pymupdf.Page) -> bool:
@@ -329,10 +330,7 @@ def normalize_text_scale(page: pymupdf.Page) -> bool:
     if not data:
         return False
     doc = page.parent
-    x = doc.get_new_xref()
-    doc.update_object(x, "<<>>")
-    doc.update_stream(x, data)
-    page.set_contents(x)
+    page.set_contents(heavy.new(doc, data))
     return True
 
 
@@ -348,7 +346,7 @@ def steady(page: pymupdf.Page) -> None:
             continue
         data = _even(raw) if raw and _drifts(raw) else None
         if data:
-            doc.update_stream(x, data)
+            heavy.put(doc, x, data)
 
 
 # ------------------------------------------------------------------ แก้บั๊ก MuPDF 1.28: ลบตัวอักษรกลางคำสั่ง ข้อความที่เหลือเลื่อนไปซ้าย
@@ -452,7 +450,7 @@ def letters_apart(page: pymupdf.Page):
             raw = doc.xref_stream(x); old, mine = was.get(x, (None, None))
             data = old if old and raw == mine else _together(raw or b"")     # ฟอร์มที่หน้าอื่นใช้ร่วม: MuPDF ลบในสำเนา ตัวเดิมต้องกลับเป็นเหมือนเดิม
             if raw and data != raw:
-                doc.update_stream(x, data, compress=data is old)
+                heavy.put(doc, x, data) if data is old else doc.update_stream(x, data, compress=False)
 
 
 def fix_document(doc: pymupdf.Document) -> tuple[int, int]:

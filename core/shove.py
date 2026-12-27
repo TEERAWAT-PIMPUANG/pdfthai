@@ -5,10 +5,9 @@
 นับตัวอักษรหลังแก้ทุกครั้ง ไม่ตรง = คืนของเดิมแล้วบอก False ให้ผู้เรียกใช้วิธีเดิม."""
 from __future__ import annotations
 
-from decimal import Decimal
-
 import pymupdf
 
+from . import heavy
 from .keepall import _M, _obj, resources
 from .linecut import _box, _mul, _name, _subpaths
 from .pagetree import content_only
@@ -35,8 +34,21 @@ def _at(p, m):
     return p[0] * m[0] + p[1] * m[2] + m[4], p[0] * m[1] + p[1] * m[3] + m[5]
 
 
-def _num(v: float):
-    return Decimal(format(v, ".7f"))
+def _say(v, name: str) -> bytes:
+    """คำสั่งหนึ่งบรรทัดในเนื้อหน้า."""
+    return " ".join([*(format(x, ".7f") for x in v), name]).encode()
+
+
+def _write(pk, out: list) -> bytes:
+    """คำสั่งเดิม (ของ pikepdf) สลับกับที่เขียนใหม่ (bytes) -> เนื้อหน้า."""
+    parts, same = [], []
+    for x in out:
+        if type(x) is not bytes:
+            same.append(x); continue
+        if same:
+            parts.append(pk.unparse_content_stream(same)); same = []
+        parts.append(x)
+    return b"\n".join(parts + [pk.unparse_content_stream(same)] * bool(same))
 
 
 class _Shove:
@@ -54,6 +66,25 @@ class _Shove:
         return _mul(_mul(ctm, (1, 0, 0, 1, 0, self.up)), _undo(ctm))
 
     # ---------------------------------------------------------------- เส้นและพื้นสี
+    def quick(self, ops, ctm) -> tuple:
+        """เส้นชุดที่ไม่คร่อมขอบแถบ (ตัวอักษรที่เป็นลายเส้น: หน้าเดียวมีเป็นพันตัว): (รู้ผลแล้วไหม, เนื้อใหม่ | None = อยู่ที่เดิม)."""
+        if ops[0][1] not in ("m", "re"):
+            return False, None
+        num = [[float(x) for x in v] for v, _name in ops]
+        ys = []
+        for v, (_v, name) in zip(num, ops):
+            if name == "re":
+                v = [v[0], v[1], v[0] + v[2], v[1], v[0] + v[2], v[1] + v[3], v[0], v[1] + v[3]]
+            ys += [x * ctm[1] + y * ctm[3] + ctm[5] for x, y in zip(v[::2], v[1::2])]
+        y0, y1 = min(ys), max(ys)
+        if y1 < self.lo or y0 > self.hi:
+            return True, None
+        if not (self.inside(y0) and self.inside(y1)):
+            return False, None
+        back = _undo(ctm); dx, dy = self.up * back[2], self.up * back[3]
+        return True, b"\n".join(_say((v[0] + dx, v[1] + dy, v[2], v[3]) if name == "re" else [x + (dy if i % 2 else dx) for i, x in enumerate(v)], name)
+                               for v, (_v, name) in zip(num, ops))
+
     def path(self, ops, ctm, hides: bool = False) -> list | None:
         """คำสั่งสร้างเส้นชุดใหม่ หรือ None = ไม่มีจุดไหนต้องเลื่อน. hides = กรอบตัดขอบ (W) ไม่ใช่เส้นที่เห็น."""
         subs = _subpaths(ops)
@@ -117,11 +148,11 @@ class _Shove:
     def run(self, raw: bytes, res, ctm, deep: int = 0) -> tuple | None:
         """(เนื้อใหม่, {ชื่อฟอร์มใหม่: เลขวัตถุ}) หรือ None = ไม่มีอะไรต้องเลื่อน."""
         pk = self.pk
-        out, path, stack, forms, done = [], [], [], {}, False
+        out, path, lines, stack, forms, done = [], [], [], [], {}, False      # lines = คำสั่งเดิมของ path
         lead, size, rise, tint, clip, winding = 0.0, 1.0, 0.0, [False, False], None, None
         line = real = _ONE                               # เมทริกซ์บรรทัด: ของไฟล์เดิม / ในเนื้อใหม่
         fresh = True
-        put = lambda v, name: out.append(([_num(x) for x in v], pk.Operator(name)))
+        put = lambda v, name: out.append(_say(v, name))
         step = lambda m, x, y: _mul((1, 0, 0, 1, x, y), m)
 
         def show():
@@ -139,22 +170,27 @@ class _Shove:
             if max(abs(p - q) for p, q in zip(want, real)) > 1e-9:
                 put(want, "Tm"); real = want
 
-        for operands, op in pk.parse_content_stream(pk.Stream(self.pdf, raw)):
+        for ins in pk.parse_content_stream(pk.Stream(self.pdf, raw)):
+            operands, op = ins
             name = str(op)
             if name in _BUILD:
-                path.append((operands, name)); continue
+                path.append((operands, name)); lines.append(ins); continue
             if name in ("W", "W*"):
                 winding = name; continue
             if name in _PAINT:
-                new = self.path(path, ctm, name == "n") if path else None
+                known, new = self.quick(path, ctm) if path else (True, None)
+                if not known:
+                    new = self.path(path, ctm, name == "n")
                 if new is not None:
                     if name != "n" and (tint[0] and name not in ("S", "s") or tint[1] and name not in ("f", "F", "f*")):
                         raise _Cannot
                     done = True
-                    for v, o in new:
+                    if known:
+                        out.append(new)
+                    for v, o in () if known else new:
                         put(v, o)
                 else:
-                    out += [(v, pk.Operator(o)) for v, o in path]
+                    out += lines
                 if winding:
                     out.append(([], pk.Operator(winding)))
                     subs = _subpaths(path) or []
@@ -162,7 +198,7 @@ class _Shove:
                     if pts:
                         b = _box(pts, ctm)
                         clip = b if clip is None else (max(clip[0], b[0]), max(clip[1], b[1]), min(clip[2], b[2]), min(clip[3], b[3]))
-                out.append((operands, op)); path, winding = [], None; continue
+                out.append(ins); path, lines, winding = [], [], None; continue
             v = [float(x) for x in operands] if name in ("cm", "Td", "TD", "Tm", "TL", "Ts") else []
             if name == "q":
                 stack.append((ctm, lead, size, rise, list(tint), clip))
@@ -222,10 +258,9 @@ class _Shove:
             elif name == "Do" and self._kind(res, operands) == "Form":
                 new = self.form(res, str(operands[0])[1:], ctm, deep)
                 if new:
-                    key = f"PDFThaiShove{new}"; forms[key] = new; done = True; operands = [pk.Name("/" + key)]
-            out.append((operands, op))
-        out += [(v, pk.Operator(o)) for v, o in path]
-        return (pk.unparse_content_stream(out), forms) if done else None
+                    key = f"PDFThaiShove{new}"; forms[key] = new; done = True; ins = [pk.Name("/" + key)], op
+            out.append(ins)
+        return (_write(pk, out + lines), forms) if done else None
 
     @staticmethod
     def _kind(res, operands) -> str:
@@ -312,7 +347,7 @@ def shove(page: pymupdf.Page, y_from: float, y_to: float, dy: float, photo=None)
         return not any(flat and y_from <= y - 0.3 * size <= y_to for _x, y, _c, size, flat in was)
     keep = resources(page)
     _name(doc, _M.pdf_lookup_page_obj(pymupdf._as_pdf_document(doc), page.number), keep, got[1])
-    x = doc.get_new_xref(); doc.update_object(x, "<<>>"); doc.update_stream(x, got[0]); page.set_contents(x)
+    page.set_contents(heavy.new(doc, got[0]))
     if _same(was, _letters(page), y_from, y_to, dy):
         return True
     doc.xref_set_key(page.xref, "Contents", old[1])

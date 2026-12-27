@@ -10,6 +10,7 @@ from difflib import SequenceMatcher
 
 import pymupdf
 
+from . import heavy
 from .keepall import _M, _items, _obj, _root, resources
 
 _KEYS = ("ActualText", "Alt", "E")
@@ -114,9 +115,9 @@ def _forget(page, spans: list[dict]) -> None:
                     del ops[i][0][1]["/" + k]
         data = pikepdf.unparse_content_stream(ops)
         if not x:
-            x = doc.get_new_xref(); doc.update_object(x, "<<>>"); doc.update_stream(x, data); page.set_contents(x)
+            page.set_contents(heavy.new(doc, data))
         else:
-            doc.update_stream(x, data)
+            heavy.put(doc, x, data)
 
 
 @contextmanager

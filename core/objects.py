@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 import pymupdf
+from . import heavy
 from .keepall import _M, drop_images, lean, resources, sharers
 from .pagetree import content_only, erase_rects, flat_rect, insert_pages
 
@@ -192,8 +193,8 @@ def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.
     tm = page.transformation_matrix
     targets = [pymupdf.Rect(r) for r in parts]
     ctm, stack, out, removed, gone = (1, 0, 0, 1, 0, 0), [], [], 0, set()
-    for operands, op in ops:
-        name = str(op)
+    for ins in ops:
+        operands, op = ins; name = str(op)
         if name == "q":
             stack.append(ctm)
         elif name == "Q" and stack:
@@ -213,12 +214,12 @@ def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.
                 if name == "Do":
                     gone.add(str(operands[0])[1:])
                 continue
-        out.append((operands, op))
+        out.append(ins)
     if removed:
         doc = page.parent
         x = doc.get_new_xref()
         doc.update_object(x, "<<>>")
-        doc.update_stream(x, pikepdf.unparse_content_stream(out))
+        heavy.put(doc, x, pikepdf.unparse_content_stream(out))
         page.set_contents(x)
         gone -= {str(o[0])[1:] for o, op in out if str(op) == "Do"}
         if gone:
@@ -303,7 +304,7 @@ def _send_back(page, dst):
         cm = _matmul(g_cm, _inv(ctm))
         ins = [group[0], (list(cm), pikepdf.Operator("cm")),
                group[2], group[3]]
-        doc.update_stream(x, pikepdf.unparse_content_stream(rest[:i] + ins + rest[i:]))
+        heavy.put(doc, x, pikepdf.unparse_content_stream(rest[:i] + ins + rest[i:]))
         page.set_contents(x)
         return _reload(page)
 

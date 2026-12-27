@@ -182,9 +182,11 @@ def _lines_under(page, rect) -> int:
     r, n = pymupdf.Rect(rect) + (1, 1, -1, -1), 0
     if r.is_empty:
         return 0
-    for d in page.get_drawings():
-        under = 0
-        for it in d["items"]:
+    for d in page.get_cdrawings():
+        under, box = 0, pymupdf.Rect(d["rect"])
+        if box.x1 < r.x0 or box.x0 > r.x1 or box.y1 < r.y0 or box.y0 > r.y1:
+            continue
+        for it in ((k[0], *map(pymupdf.Point, k[1:])) for k in d["items"] if k[0] in ("l", "c")):
             if it[0] == "c":
                 p = it[1:5]; pts = [pymupdf.Point(*(sum(w * getattr(q, a) for w, q in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), p)) for a in "xy")) for t in (k / 12 for k in range(13))]
             elif it[0] == "l" and abs(it[1].x - it[2].x) > 0.5 and abs(it[1].y - it[2].y) > 0.5:
@@ -192,7 +194,7 @@ def _lines_under(page, rect) -> int:
             else:
                 continue
             under += _through(pts, r)
-        n += under > 2 or bool(under) and d["rect"].width * d["rect"].height < 4 * pymupdf.Rect(rect).width * pymupdf.Rect(rect).height
+        n += under > 2 or bool(under) and box.width * box.height < 4 * pymupdf.Rect(rect).width * pymupdf.Rect(rect).height
     return n
 
 

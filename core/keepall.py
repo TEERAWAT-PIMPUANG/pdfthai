@@ -81,7 +81,8 @@ def join_contents(doc, many: int = 8) -> None:
                 data = b"\n".join(doc.xref_stream(x) or b"" for x in parts)
             except Exception:
                 continue                                              # ชิ้นที่เสีย: ปล่อยไว้ตามเดิม
-            x = doc.get_new_xref(); doc.update_object(x, "<<>>"); doc.update_stream(x, data)
+            from .heavy import new
+            x = new(doc, data)
             doc.xref_set_key(page, "Contents", f"{x} 0 R")
 
 

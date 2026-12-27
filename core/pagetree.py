@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import io
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import pymupdf
 
@@ -293,12 +293,15 @@ def erase_rects(page: pymupdf.Page, rects, fill=False, **how) -> None:
     if not rects:
         return
     from .alttext import in_step
+    from .heavy import aside
     from .textfix import letters_apart, steady
-    steady(page)
-    with letters_apart(page), in_step(page), content_only(page):
-        for r in rects:
-            page.add_redact_annot(r, fill=fill)
-        page.apply_redactions(**how)
+    words = not fill and how.get("images") == pymupdf.PDF_REDACT_IMAGE_NONE and how.get("graphics") == pymupdf.PDF_REDACT_LINE_ART_NONE
+    with aside(page) if words else nullcontext():        # ลบแต่ข้อความ: ท่อนที่มีแต่ลายเส้นไม่ต้องกรอง
+        steady(page)
+        with letters_apart(page), in_step(page), content_only(page):
+            for r in rects:
+                page.add_redact_annot(r, fill=fill)
+            page.apply_redactions(**how)
 
 
 def _marks(page: pymupdf.Page):

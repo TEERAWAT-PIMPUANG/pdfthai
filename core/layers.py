@@ -10,6 +10,7 @@ import unicodedata
 
 import pymupdf
 
+from . import heavy
 from .keepall import _M, resources
 from .pagetree import content_only, insert_pages
 from .thaitext import FLAGS_TEXT
@@ -114,8 +115,7 @@ def _over(page, lines: list) -> list:
 
 
 def _put(page, data: bytes) -> None:
-    doc = page.parent; x = doc.get_new_xref()
-    doc.update_object(x, "<<>>"); doc.update_stream(x, data); page.set_contents(x)
+    page.set_contents(heavy.new(page.parent, data))
 
 
 def _raw(page) -> list:
@@ -372,5 +372,5 @@ def prune(page) -> None:
         old = doc.xref_stream(x) or b""
         new = find.sub(b"", old)
         if new != old:
-            doc.update_stream(x, new)
+            heavy.put(doc, x, new)
     forget(page, gone)
