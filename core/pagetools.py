@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pymupdf
 
+from .keepall import add_resource
 from .objects import photo_pixmap
 from .pagetree import insert_pages
 from .paths import app_dir
@@ -24,21 +25,6 @@ def _font(bold=False) -> tuple[bytes, str]:
 
 def _rgb(c) -> str:
     return "#%02x%02x%02x" % tuple(int(v * 255) for v in c)
-
-
-def _set_resource(page: pymupdf.Page, kind: str, name: str, value: str) -> None:
-    """เพิ่ม resource (เช่น ExtGState) ให้หน้า — รองรับ Resources ที่เป็น object แยก."""
-    doc = page.parent
-    t, v = doc.xref_get_key(page.xref, "Resources")
-    if t == "xref":
-        target, prefix = int(v.split()[0]), ""
-    else:
-        target, prefix = page.xref, "Resources/"
-    t2, v2 = doc.xref_get_key(target, f"{prefix}{kind}")
-    if t2 == "xref":
-        doc.xref_set_key(int(v2.split()[0]), name, value)
-    else:
-        doc.xref_set_key(target, f"{prefix}{kind}/{name}", value)
 
 
 # ------------------------------------------------------------------ ลายน้ำ
@@ -81,12 +67,12 @@ def add_watermark(doc: pymupdf.Document, pages: list[int], wm: Watermark) -> Non
         rect = rect * page.derotation_matrix
         before = set(page.get_contents())
         page.show_pdf_page(rect, src, 0, rotate=wm.angle + page.rotation, overlay=wm.on_top)      # หน้าหมุนตามเข็ม = ลายน้ำหมุนทวนเข็มเพิ่มเท่ากัน (ลบ = กลับหัวบนหน้า 90/270)
-        _set_resource(page, "ExtGState", "PDFThaiWM", gs)
+        name = add_resource(page, "ExtGState", "PDFThaiWM", gs)
         for x in page.get_contents():
             if x not in before:  # ครอบเฉพาะคำสั่งวาดลายน้ำด้วยความโปร่งใส
                 data = page.parent.xref_stream(x)
                 if b" Do" in data:
-                    page.parent.update_stream(x, b"q /PDFThaiWM gs\n" + data + b"\nQ\n")
+                    page.parent.update_stream(x, f"q /{name} gs\n".encode() + data + b"\nQ\n")
 
 
 # ------------------------------------------------------------------ หัว-ท้ายกระดาษ / เลขหน้า / Bates

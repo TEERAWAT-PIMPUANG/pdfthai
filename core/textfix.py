@@ -188,7 +188,7 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
                 continue
             done.add(xref)
             obj = doc.xref_object(xref, compressed=True)
-            m = re.search(r"/ToUnicode (\d+) 0 R", obj)
+            m = re.search(r"/ToUnicode (\d+) \d+ R", obj)
             if not m or "/Identity-H" not in obj:
                 continue
             chars = seen.get(key(basefont), set())

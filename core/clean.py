@@ -244,7 +244,7 @@ def _drop_popups(doc, page) -> None:
     t, v = doc.xref_get_key(page.xref, "Annots")
     if t == "xref":
         v = doc.xref_object(int(v.split()[0]))
-    refs = re.findall(r"(\d+) 0 R", v) if t != "null" else []
+    refs = re.findall(r"(\d+) \d+ R", v) if t != "null" else []
     keep = [r for r in refs if doc.xref_get_key(int(r), "Subtype")[1] != "/Popup"]
     if len(keep) < len(refs):
         doc.xref_set_key(page.xref, "Annots", "[" + " ".join(f"{r} 0 R" for r in keep) + "]")

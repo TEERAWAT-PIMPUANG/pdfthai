@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 import pymupdf
-from .keepall import drop_images
+from .keepall import _M, drop_images, resources
 from .pagetree import content_only, erase_rects, flat_rect, insert_pages
 
 TILE = 6.0  # ด้านสั้นกว่านี้ = ชิ้นส่วนของรูป
@@ -123,21 +123,17 @@ _PATH = {"m", "l", "c", "v", "y", "h", "re"}
 _PAINT = {"f", "F", "f*", "B", "B*", "b", "b*", "S", "s", "n"}
 
 
-def _gs_blocks(doc, page, name) -> bool:
+def _gs_blocks(page, name) -> bool:
     """ExtGState ที่ทำให้รูปจาง/ผสมสี -> ห้ามแทรกรูปในช่วงนั้น."""
-    try:
-        kind, val = doc.xref_get_key(page.xref, f"Resources/ExtGState/{name}")
-        if kind == "xref":
-            val = doc.xref_object(int(val.split()[0]))
-        return bool(re.search(r"/ca\s+0?\.\d|/SMask\s*<<|/SMask\s+\d|/BM\s*/(?!Normal)", val or ""))
-    except Exception:
-        return True
+    o = _M.pdf_dict_gets(_M.pdf_dict_gets(resources(page), "ExtGState"), name)      # ทะเบียนอาจอยู่ที่ส่วนกลางของไฟล์ ไม่ใช่ในตัวหน้า
+    ca, mode = _M.pdf_dict_gets(o, "ca"), _M.pdf_dict_gets(o, "BM")
+    return bool(ca.m_internal and _M.pdf_to_real(ca) < 1 or _M.pdf_is_dict(_M.pdf_dict_gets(o, "SMask")) or _M.pdf_is_array(mode) or _M.pdf_to_name(mode) not in ("", "Normal", "Compatible"))
 
 
 def _slots(page, ops, dst):
     """ตำแหน่งที่แทรกรูปได้ปลอดภัย: นอก BT/ET, ไม่อยู่กลางเส้น, clip ครอบรูปทั้งรูป, ไม่มีความโปร่งใสค้าง.
     คืน [(index, ctm)]."""
-    doc, tm = page.parent, page.transformation_matrix
+    tm = page.transformation_matrix
     ctm, clip, bad, path = (1, 0, 0, 1, 0, 0), None, False, []
     stack, bt, out = [], 0, []
     for k, (operands, op) in enumerate(ops):
@@ -156,7 +152,7 @@ def _slots(page, ops, dst):
         elif name == "ET":
             bt = max(0, bt - 1)
         elif name == "gs":
-            bad = bad or _gs_blocks(doc, page, str(operands[0])[1:])
+            bad = bad or _gs_blocks(page, str(operands[0])[1:])
         elif name in _PATH:
             v = [float(x) for x in operands]
             pts = [(v[0], v[1]), (v[0] + v[2], v[1] + v[3])] if name == "re" else list(zip(v[0::2], v[1::2]))

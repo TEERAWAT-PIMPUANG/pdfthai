@@ -58,7 +58,7 @@ def upright_paras(doc: pymupdf.Document, index: int) -> list:
     from .textedit import paragraphs_on_page
     back = doc[index].derotation_matrix
     old = lambda r: (pymupdf.Rect(r) * back).normalize()
-    return [SimpleNamespace(bbox=old(pa.bbox), text=pa.text,
+    return [SimpleNamespace(bbox=old(pa.bbox), frame=old(pa.bbox), kept=None, text=pa.text,
                             lines=[SimpleNamespace(bbox=old(ln.bbox), lead="", text=ln.text, xs=[]) for ln in pa.lines])
             for pa in paragraphs_on_page(seen(doc[index]))]
 

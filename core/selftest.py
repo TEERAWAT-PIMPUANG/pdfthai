@@ -51,6 +51,12 @@ def _source_rules() -> tuple[bool, str]:
             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "save" and any(k.arg in ("garbage", "deflate") for k in n.keywords)]
     if hits:
         return False, "use safefile.put(path, doc.tobytes(...)): " + ", ".join(hits)
+    hits = [f.name for f in sorted((root / "core").glob("*.py")) if f.name not in ("repair.py", "compare_ui.py") and not f.name.startswith("selftest") and ".needs_pass" in f.read_text(encoding="utf-8")]
+    if hits:                                                # อ่าน needs_pass หลังใส่รหัส = กุญแจถอดรหัสหาย หน้าว่างทั้งไฟล์
+        return False, "use doc.is_encrypted, never needs_pass after a password: " + ", ".join(hits)
+    hits = [f.name for f in sorted((root / "core").glob("*.py")) if f.name not in ("paths.py", "selftest.py") and "__file__" in f.read_text(encoding="utf-8")]
+    if hits:
+        return False, "the packed program keeps fonts/tessdata next to the .exe, use paths.app_dir(), not __file__: " + ", ".join(hits)
     crash = re.compile(r"aa_level\(\s*(?:9|10)\s*\)")        # MuPDF 1.28 ล้มทั้งโปรแกรมเมื่อวาดแค่บางส่วนของหน้าที่ระดับ 9/10
     hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "selftest.py"
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if crash.search(line)]
@@ -63,6 +69,7 @@ def _source_rules() -> tuple[bool, str]:
     hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if not f.name.startswith("selftest") and f.name != "textmove.py"      # ตัวกรองของ MuPDF ทำข้อความในหน้าขยับ
             for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))) if isinstance(n, ast.Attribute) and n.attr == "clean_contents"
             or isinstance(n, ast.Call) and any(k.arg == "clean" and getattr(k.value, "value", False) for k in n.keywords)]
+    hits = [h for h in hits if "steady(" not in (root / "core" / h.split(":")[0] if h[:4] != "app." else root / "app.py").read_text(encoding="utf-8").splitlines()[int(h.split(":")[1]) - 1]]
     if hits:
         return False, "clean=True / clean_contents() moves text on the page, call textfix.steady() first or do not clean: " + ", ".join(hits)
     real = []             # เลขบัตรประชาชน/เลขผู้เสียภาษีจริง (เลขท้ายตรงตามสูตร) ห้ามอยู่ในโค้ดหรือเอกสาร: ใช้ 0123456789012 แทน (กฎข้อ 13)

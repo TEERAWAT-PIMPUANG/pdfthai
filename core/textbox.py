@@ -328,7 +328,7 @@ def _appearance(doc, rect: pymupdf.Rect, text: str, st: TBStyle, turn: int = 0) 
     return x
 
 
-_REF = re.compile(r"(\d+) 0 R\b")
+_REF = re.compile(r"(\d+) \d+ R\b")
 _STREAM_KEYS = re.compile(r"/(Filter|DecodeParms|Length)\b\s*(\d+ 0 R|\d+|/\w+|\[[^\]]*\]|<<(?:[^<>]|<<[^<>]*>>)*>>)")
 
 
