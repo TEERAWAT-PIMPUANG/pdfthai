@@ -117,6 +117,8 @@ def _(b):
     out["real bold and italic"] = [Path(fam[k]).name for k in sorted(fam)] == [f"THSarabunIT9-{s}.ttf" for s in ("Regular", "Italic", "Bold", "BoldItalic")]
     d = _written(fontdb.bundled_dir() / "THKrub-Regular.ttf", "กรมศุลกากร 2569", b"THKrub"); pa = T.paragraphs_on_page(d[0])[0]; e = T.BlockEditor(d, pa)
     e.set_marks(pa.text, [(True, None, False)] * len(pa.text)); r = e.commit(pa.text, T.BlockOptions()); out["bold button"] = r.ok and "Krub Bold" in r.font_label and r.font_kind == "system"
+    d = _written(fontdb.bundled_dir() / "THSarabunIT9-Regular.ttf", "กรมศุลกากร 2569", "Zq SampleIT๙".encode()); ln = T.lines_on_page(d[0])[0]
+    out["name from Word can be read"] = T.shown_font(ln.font) == "Zq SampleIT๙" and T.shown_font("Café") == "Café" and "Zq SampleIT๙" in T.choose_font(d, d[0], ln, ln.text)[2]
     out["licences"] = all((fontdb.bundled_dir() / f).stat().st_size > 2000 for f in ("LICENSE-DIP-SIPA.txt", "LICENSE-THSarabunNew-GPL.txt"))
     out["plain file names"] = all(f.name.isascii() for f in files)
     mine = b.dir / "installed"; mine.mkdir(exist_ok=True); shutil.copy(fontdb.bundled_dir() / "THKrub-Regular.ttf", mine / "my krub.ttf")

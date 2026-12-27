@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from core.ocr import ocr_document, page_needs_ocr
-from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
+from core.textedit import BlockEditor, LineInfo, paragraphs_on_page, shown_font
 from core import chrome
 from core.chrome import AllTools
 from core.find_ui import FindPanel
@@ -4052,7 +4052,7 @@ class MainWindow(QMainWindow):
     def _placed_notes(self, para, r):
         """ผลที่ผู้ใช้ต้องรู้หลังวางข้อความ: ฟอนต์ถูกแทน / ล้นกระดาษ / ทับของอื่น."""
         if r.font_kind in ("fallback", "substitute"):
-            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {para.first.font} ในเครื่อง — ใช้ {r.font_label} "
+            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {shown_font(para.first.font)} ในเครื่อง — ใช้ {r.font_label} "
                      "(ติดตั้งฟอนต์นั้นใน Windows หรือเลือกฟอนต์เองในแถบแก้ข้อความ)")
             self.state_label.setText(tr(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}"))
         elif r.font_kind == "mixed":
