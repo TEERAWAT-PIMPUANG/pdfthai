@@ -8,7 +8,7 @@ import pymupdf
 
 from .i18n import keep, tr, trs
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
@@ -125,6 +125,14 @@ class StampDialog(QDialog):
         self.lst.setIconSize(QSize(160, 80)); self.lst.setResizeMode(QListWidget.Adjust)
         self.lst.setSpacing(8); self.lst.itemDoubleClicked.connect(lambda _: self._use())
         v.addWidget(self.lst, 1)
+        h = QHBoxLayout(); v.addLayout(h); h.addWidget(QLabel(tr("สีหมึก:")))
+        self.ink = QComboBox(); self.ink.setObjectName("stampInk"); self.ink.setMinimumWidth(190); self.ink.activated.connect(self._set_ink)
+        self.ink.addItem(chrome.swatch(None), tr("สีเดิมของไฟล์"), None)
+        for name, rgb in pt.INKS:
+            self.ink.addItem(chrome.swatch(rgb), tr(name), rgb)
+        self.ink.addItem(tr("เลือกสีเอง…"), "pick"); h.addWidget(self.ink)
+        self.ink_note = QLabel(); self.ink_note.setWordWrap(True); h.addWidget(self.ink_note, 1)
+        self.lst.currentItemChanged.connect(lambda *_: self._show_ink())
         h = QHBoxLayout(); v.addLayout(h)
         for text, fn in (("วาดลายเซ็นใหม่…", self._draw), ("เพิ่มจากไฟล์รูป…", self._import),
                          ("ลบ", self._delete)):
@@ -140,11 +148,46 @@ class StampDialog(QDialog):
     def _reload(self):
         self.lst.clear()
         for p in pt.list_stamps():
-            it = QListWidgetItem(QIcon(str(p)), p.stem); it.setData(Qt.UserRole, str(p))
+            it = QListWidgetItem(self._thumb(p), p.stem); it.setData(Qt.UserRole, str(p))
             self.lst.addItem(it)
         if self.lst.count():
             self.lst.setCurrentRow(0)
-        self.btn_use.setEnabled(self.lst.count() > 0)
+        self.btn_use.setEnabled(self.lst.count() > 0); self._show_ink()
+
+    def _thumb(self, p: Path) -> QIcon:
+        pm = self._on_paper(p); ic = QIcon(pm); ic.addPixmap(pm, QIcon.Selected)      # เลือกอยู่: ชื่อมีแถบสี รูปต้องเห็นสีจริง ไม่ย้อมฟ้า
+        return ic
+
+    def _show_ink(self):
+        """ช่องสีหมึกตามรูปที่เลือกอยู่."""
+        it = self.lst.currentItem(); p = Path(it.data(Qt.UserRole)) if it else None; ok = p is not None and pt.can_tint(p); rgb = pt.stamp_ink(p) if ok else None
+        while self.ink.count() > len(pt.INKS) + 2:                 # สีที่เลือกเองของรูปก่อนหน้า
+            self.ink.removeItem(len(pt.INKS) + 1)
+        k = next((i for i in range(len(pt.INKS) + 1) if self.ink.itemData(i) == rgb or rgb and i and max(abs(a - b) for a, b in zip(self.ink.itemData(i), rgb)) < 0.003), -1)
+        if k < 0:
+            k, code = len(pt.INKS) + 1, QColor.fromRgbF(*rgb).name().upper(); self.ink.insertItem(k, chrome.swatch(rgb), tr(f"กำหนดเอง {code}"), rgb)
+        self.ink.setCurrentIndex(k); self.ink.setEnabled(ok)
+        self.ink_note.setText("" if p is None else tr("ใช้กับรูปที่เลือก ไฟล์เดิมไม่ถูกแก้ กลับไปสีเดิมได้") if ok else
+                              tr("[เปลี่ยนสีไม่ได้] รูปนี้มีพื้นหลังทึบ — เพิ่มรูปอีกครั้ง แล้วตอบ 'ใช่' ให้ทำพื้นใส"))
+
+    def _set_ink(self, k: int):
+        it = self.lst.currentItem(); p = Path(it.data(Qt.UserRole)); rgb = self.ink.itemData(k)
+        if rgb == "pick":
+            c = QColorDialog.getColor(QColor.fromRgbF(*(pt.stamp_ink(p) or pt.INKS[0][1])), self, tr("เลือกสี"))
+            if not c.isValid():
+                return self._show_ink()
+            rgb = (c.redF(), c.greenF(), c.blueF())
+        pt.set_stamp_ink(p, tuple(rgb) if rgb else None); it.setIcon(self._thumb(p)); self._show_ink()
+
+    def _on_paper(self, p: Path) -> QPixmap:
+        """ภาพย่อบนกระดาษขาวเหมือนตอนวางบนหน้า (หมึกเข้มพื้นใสวางบนธีมมืดตรงๆ จะมองไม่เห็น)."""
+        k, box = self.devicePixelRatioF(), self.lst.iconSize(); out = QPixmap(box * k); out.fill(chrome.paper("sheet"))
+        im = QPixmap(); im.loadFromData(pt.stamp_png(p)); m = round(5 * k)
+        if not im.isNull():
+            im = im.scaled(out.width() - 2 * m, out.height() - 2 * m, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            q = QPainter(out); q.drawPixmap((out.width() - im.width()) // 2, (out.height() - im.height()) // 2, im); q.end()
+        out.setDevicePixelRatio(k)
+        return out
 
     def _draw(self):
         d = QDialog(self); d.setWindowTitle(tr("วาดลายเซ็น"))
@@ -161,15 +204,16 @@ class StampDialog(QDialog):
             self._reload()
 
     def _import(self):
-        f = pick_file(self, "เลือกรูปลายเซ็น/ตรายาง", "รูปภาพ (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
+        f = pick_file(self, "เลือกรูปลายเซ็น/ตรายาง", IMAGE_FILTER)
         if not f:
             return
         name, ok = QInputDialog.getText(self, tr("ชื่อ"), tr("ตั้งชื่อ:"), text=Path(f).stem)
         if not ok:
             return
-        rm = QMessageBox.question(self, tr("พื้นหลัง"), tr("ทำพื้นหลังสีขาวให้โปร่งใส?\n(แนะนำสำหรับลายเซ็น/ตรายางที่สแกนมา)"))
-        try:
-            pt.add_stamp_from_image(f, name or Path(f).stem, remove_white=rm == QMessageBox.Yes)
+        try:                                   # พื้นใสอยู่แล้ว: ไม่มีอะไรให้ถาม
+            white = not pt.has_clear_background(f) and QMessageBox.question(
+                self, tr("พื้นหลัง"), tr("ทำพื้นหลังสีขาวให้โปร่งใส?\n(แนะนำสำหรับลายเซ็น/ตรายางที่สแกนมา)")) == QMessageBox.Yes
+            pt.add_stamp_from_image(f, name or Path(f).stem, remove_white=white)
         except Exception as e:
             QMessageBox.warning(self, tr("เพิ่มรูป"), tr(f"เปิดรูปไม่ได้:\n{e}")); return
         self._reload()
@@ -177,7 +221,7 @@ class StampDialog(QDialog):
     def _delete(self):
         it = self.lst.currentItem()
         if it and QMessageBox.question(self, tr("ลบ"), tr(f"ลบ '{it.text()}' ออกจากคลัง?")) == QMessageBox.Yes:
-            Path(it.data(Qt.UserRole)).unlink(missing_ok=True); self._reload()
+            p = Path(it.data(Qt.UserRole)); p.unlink(missing_ok=True); pt.set_stamp_ink(p, None); self._reload()
 
     def _use(self):
         it = self.lst.currentItem()
