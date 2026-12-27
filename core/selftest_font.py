@@ -139,3 +139,26 @@ def _(b):
     finally:
         fontdb._DB, fontdb._system_dirs, fontdb._cache_file = kept
     return all(out.values()), ", ".join(f"{k}: {'ok' if v else 'NO'}" for k, v in out.items())
+
+
+@check("font list of the window that turns a picture into text: a PC with Tahoma shows Tahoma first under its own name, Sarabun of the program second, in both languages")
+def _(b):
+    from types import SimpleNamespace as NS
+    from . import i18n
+    from .scandialog import ScanTextDialog
+    pc = b.dir / "pc fonts"; pc.mkdir(exist_ok=True); bad = []
+    with TTFont(fontdb.bundled_dir() / "THKrub-Regular.ttf") as t:
+        for which, s in ((1, "Tahoma"), (2, "Regular"), (4, "Tahoma"), (6, "Tahoma")):
+            t["name"].setName(s, which, 3, 1, 0x409); t["name"].setName(s, which, 1, 0, 0)
+        t["name"].names = [n for n in t["name"].names if n.nameID < 16]; t.save(pc / "tahoma.ttf")
+    kept, lang = (fontdb._DB, fontdb._system_dirs, fontdb._cache_file), i18n.LANG
+    try:
+        fontdb._DB, fontdb._system_dirs, fontdb._cache_file = None, lambda: [pc], lambda: b.dir / "fontdb_pc.json"
+        for i18n.LANG, ours in (("th", "Sarabun (ในโปรแกรม)"), ("en", "Sarabun (built-in)")):
+            dlg = ScanTextDialog(None, [NS(crop=pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 90, 20), 0), segments=[NS(text="A", band=(0, 0, 90, 20), conf=95.0, bold=False)])])
+            got = [(dlg.font_box.itemText(i), Path(f[1]).name) for i, f in enumerate(dlg.fonts)][:2]; dlg.deleteLater()
+            if got != [("Tahoma", "tahoma.ttf"), (ours, "Sarabun-Regular.ttf")]:
+                bad.append(f"{i18n.LANG}: {got}")
+    finally:
+        i18n.LANG = lang; fontdb._DB, fontdb._system_dirs, fontdb._cache_file = kept
+    return not bad, "; ".join(bad) or "ok"

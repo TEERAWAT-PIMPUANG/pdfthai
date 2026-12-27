@@ -32,9 +32,9 @@ def ratio(a: int, z: int) -> float:
 class Shot:
     """ภาพหน้าต่างที่วาดจริง: อ่านสีในกรอบได้เร็ว (นับสีจากทั้งแถว ไม่ถามทีละจุด)."""
 
-    def __init__(self, top):
+    def __init__(self, top, pm=None):
         from PySide6.QtGui import QImage
-        self.top, im = top, top.grab().toImage()
+        self.top, im = top, (pm or top.grab()).toImage()
         self.k = im.devicePixelRatio(); im = im.convertToFormat(QImage.Format_RGB32)
         self.w, self.h, self.n = im.width(), im.height(), im.bytesPerLine() // 4
         self.px = memoryview(bytes(im.constBits())).cast("I")
@@ -60,6 +60,16 @@ class Shot:
             return None
         few = 1 if sum(m for _c, m in cs) < 400 else 3             # กรอบเล็กมาก (เช่น "/"): เส้นขอบนุ่มแทบไม่มีสีซ้ำกัน
         return max(ratio(c, cs[0][0]) for c, m in cs if m >= few or c == cs[0][0])
+
+    def words(self, r) -> float | None:
+        """ความชัดของตัวหนังสือ: เส้นบาง (เช่น "/" ใน Segoe UI) ขอบนุ่มจนไม่มีจุดไหนได้สีเต็ม ถ้าดูจาง ให้วาดเฉพาะตรงนั้นใหม่ 3 เท่าแล้ววัดสีจริง."""
+        c = self.text(r)
+        if c is None or c >= TEXT:
+            return c
+        from PySide6.QtCore import QPoint, QRect
+        from PySide6.QtGui import QPixmap, QRegion
+        pm = QPixmap(r.size() * 3); pm.setDevicePixelRatio(3); pm.fill(self.spot(r)); self.top.render(pm, QPoint(), QRegion(r))
+        return max(c, Shot(self.top, pm).text(QRect(QPoint(), r.size())))
 
     def back(self, r) -> int | None:
         cs = self.colors(r)
@@ -122,7 +132,7 @@ def looker(b, low: dict, seen: set, where, count):
                     if a.isSeparator() or not a.isVisible() or g.isEmpty():
                         continue
                     if a.isEnabled():
-                        bad("menu text", a.text(), shot.text(g.adjusted(26, 2, -4, -2)), TEXT)
+                        bad("menu text", a.text(), shot.words(g.adjusted(26, 2, -4, -2)), TEXT)
                     if not a.icon().isNull() and a.isIconVisibleInMenu():
                         c = shot.text(QRect(g.left() + 1, g.center().y() - 8, 17, 17)) if a.isChecked() else \
                             icon_ratio(a.icon().pixmap(QSize(16, 16), 2.0, QIcon.Normal if a.isEnabled() else QIcon.Disabled), shot.back(g))       # เลือกอยู่ = วัดจากภาพจริง (มีพื้นทึบของตัวเอง)
@@ -147,7 +157,7 @@ def looker(b, low: dict, seen: set, where, count):
                 if x.isEnabled():
                     bad("box to tick", name, shot.text(g.translated(o)), SHAPE)
                     if x.text():
-                        bad("text", name, shot.text(QRect(o.x() + g.right() + 4, r.top(), r.right() - o.x() - g.right() - 4, r.height())), TEXT)
+                        bad("text", name, shot.words(QRect(o.x() + g.right() + 4, r.top(), r.right() - o.x() - g.right() - 4, r.height())), TEXT)
             elif isinstance(x, QAbstractButton):
                 ic = x.icon(); tool = isinstance(x, QToolButton); style = x.toolButtonStyle() if tool else Qt.ToolButtonTextBesideIcon
                 has = not ic.isNull() and style != Qt.ToolButtonTextOnly; words = bool(x.text()) and (not tool or style != Qt.ToolButtonIconOnly or ic.isNull())
@@ -158,7 +168,7 @@ def looker(b, low: dict, seen: set, where, count):
                     if words:
                         inner = inner.adjusted(0, x.iconSize().height() + 2, 0, 0) if style == Qt.ToolButtonTextUnderIcon else inner.adjusted(x.iconSize().width() + 8, 0, 0, 0)
                 if words:
-                    bad("text on button" if x.isEnabled() else "grey text on button", name, shot.text(inner), TEXT if x.isEnabled() else 1.7)
+                    bad("text on button" if x.isEnabled() else "grey text on button", name, shot.words(inner), TEXT if x.isEnabled() else 1.7)
                 if not has and not words and x.isEnabled() and kind != "QAbstractButton":
                     bad("drawn button", name, shot.text(r), SHAPE)
                 if tool and x.popupMode() == QToolButton.MenuButtonPopup and x.isEnabled():
@@ -168,23 +178,23 @@ def looker(b, low: dict, seen: set, where, count):
                 if x.objectName().startswith("qt_msgbox") and not x.text():
                     continue                               # ไอคอนมาตรฐานของ Qt ในกล่องถาม (ข้อความข้างๆ บอกครบอยู่แล้ว)
                 if x.text() and x.isEnabled():
-                    bad("text", name, shot.text(r), TEXT)
+                    bad("text", name, shot.words(r), TEXT)
                 elif not x.pixmap().isNull() and x.pixmap().width() <= 64 * x.pixmap().devicePixelRatio() and x.pixmap().hasAlphaChannel():
                     bad("icon in", x.parentWidget().objectName() or kind, icon_ratio(x.pixmap(), shot.back(r)), SHAPE)
             elif isinstance(x, QTabBar):
                 for i in range(x.count()):
                     if x.isTabVisible(i) and (g := x.tabRect(i) & x.rect()).width() > 20:
-                        bad("tab", x.tabText(i), shot.text(g.adjusted(4, 4, -4, -4).translated(o)), TEXT)
+                        bad("tab", x.tabText(i), shot.words(g.adjusted(4, 4, -4, -4).translated(o)), TEXT)
             elif isinstance(x, QAbstractItemView):
                 m = x.model()
                 for i in range(min(m.rowCount(), 60) if m else 0):
                     ix = m.index(i, 0, x.rootIndex()); g = x.visualRect(ix) & x.viewport().rect(); t = str(ix.data() or "")
                     if t and g.width() > 20 and g.height() > 8 and x.objectName() != "thumbs":
-                        bad("row", t[:40], shot.text(g.translated(x.viewport().mapTo(top, g.topLeft()) - g.topLeft())), TEXT)
+                        bad("row", t[:40], shot.words(g.translated(x.viewport().mapTo(top, g.topLeft()) - g.topLeft())), TEXT)
             elif isinstance(x, (QComboBox, QLineEdit)):
                 t = x.currentText() if isinstance(x, QComboBox) else x.text() or x.placeholderText()
                 if t and x.isEnabled():
-                    bad("field", t[:40], shot.text(r.adjusted(5, 4, -26 if isinstance(x, QComboBox) else -5, -4)), TEXT)
+                    bad("field", t[:40], shot.words(r.adjusted(5, 4, -26 if isinstance(x, QComboBox) else -5, -4)), TEXT)
                 if isinstance(x, QComboBox) and x.isEnabled() and r.width() > 40:
                     bad("little arrow of", x.currentText()[:40], shot.text(QRect(r.right() - 18, r.top() + 5, 14, r.height() - 10)), SHAPE)
             elif isinstance(x, QAbstractSpinBox):
@@ -192,9 +202,9 @@ def looker(b, low: dict, seen: set, where, count):
                     bad("little arrow of", x.text(), shot.text(QRect(r.right() - 17, r.top() + 3, 13, r.height() - 6)), SHAPE)
             elif isinstance(x, (QPlainTextEdit, QTextEdit)):
                 if (x.toPlainText() or x.placeholderText()) and x.isEnabled():
-                    bad("typing box", x.objectName() or type(x).__name__, shot.text(r.adjusted(4, 4, -20, -4)), TEXT)
+                    bad("typing box", x.objectName() or type(x).__name__, shot.words(r.adjusted(4, 4, -20, -4)), TEXT)
             elif isinstance(x, QGroupBox) and x.title():
-                bad("group title", x.title(), shot.text(QRect(r.left() + 4, r.top(), r.width() - 8, 18)), TEXT)
+                bad("group title", x.title(), shot.words(QRect(r.left() + 4, r.top(), r.width() - 8, 18)), TEXT)
     return look
 
 

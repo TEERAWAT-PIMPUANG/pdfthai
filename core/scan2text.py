@@ -153,7 +153,8 @@ FONT_PREF = ["Tahoma", "Leelawadee UI", "Microsoft Sans Serif", "Arial", "TH Sar
 
 def font_choices() -> list[tuple[str, str, str]]:
     """[(ชื่อ, ไฟล์ตัวธรรมดา, ไฟล์ตัวหนา)] ฟอนต์ในเครื่องที่น่าจะใช้กับเอกสาร + Sarabun ในตัวโปรแกรม."""
-    out = [("Sarabun (ในโปรแกรม)", str(app_dir() / "fonts" / "Sarabun-Regular.ttf"),
+    from .i18n import tr
+    out = [(tr("Sarabun (ในโปรแกรม)"), str(app_dir() / "fonts" / "Sarabun-Regular.ttf"),
             str(app_dir() / "fonts" / "Sarabun-Bold.ttf"))]
     try:
         from . import fontdb

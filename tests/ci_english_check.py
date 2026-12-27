@@ -89,6 +89,7 @@ def part(which: str):
 def main():
     if len(sys.argv) > 1:
         return part(sys.argv[1])
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # ข้อผิดพลาดมีคำไทย จอของ Windows เป็น cp1252
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", OMP_THREAD_LIMIT="1", PYTHONIOENCODING="utf-8")
     if os.name == "nt":
         env.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))

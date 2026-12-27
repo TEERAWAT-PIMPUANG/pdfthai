@@ -2512,6 +2512,7 @@ def run_all() -> list[tuple[str, bool, str]]:
                     b.close()
                 except Exception:
                     ok, diag = False, f"{diag} | close: {traceback.format_exc()}"
+                main._CLOSED.clear()             # แท็บที่เทสต์นี้ปิดไว้ ต้องไม่ถูก "เปิดแท็บคืน" ในเทสต์ถัดไป
                 out.append((name, bool(ok), f"{diag} ({time.monotonic() - t:.1f}s)"))
             app_mime = main.QMimeData(); app_mime.setData(main.PAGES_MIME, b"{}\n"); app_mime.setText("kept")
             cb = qa.clipboard(); cb.setMimeData(app_mime); main.release_clipboard()      # ปล่อยไว้ = โปรแกรมล้มตอนปิด

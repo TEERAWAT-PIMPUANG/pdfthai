@@ -29,8 +29,7 @@ class ScanTextDialog(QDialog):
         h.addWidget(QLabel(tr("ฟอนต์:")))
         self.font_box = QComboBox()
         self.fonts = font_choices()
-        for i, (name, _r, _b) in enumerate(self.fonts):
-            self.font_box.addItem(tr("Sarabun (ในโปรแกรม)") if i == 0 else name)      # ตัวแรกเป็นคำของโปรแกรม ที่เหลือเป็นชื่อฟอนต์จริง
+        self.font_box.addItems([name for name, _r, _b in self.fonts])          # ชื่อฟอนต์ของเครื่องไม่แปล คำของโปรแกรมแปลแล้วใน font_choices()
         h.addWidget(self.font_box, 1)
         h.addWidget(QLabel(tr("ตัวหนา:")))
         self.bold_box = QComboBox()
