@@ -789,8 +789,8 @@ def _signature(kind: str) -> tuple[bytes, str]:
 def _(b):
     from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
     from .dialogs import StampDialog
-    from .objects import image_objects
-    from .pagetools import images_to_pdf, list_stamps
+    from .objects import image_objects, readable
+    from .pagetools import add_stamp_from_image, images_to_pdf, list_stamps
     from .selftest_theme import SHAPE, Shot, ratio, themed
     BAND, bad = (255, 230, 128), []; near = lambda p, q, d=30: max(abs(x - y) for x, y in zip(p[:3], q)) <= d
     INK = {"pen": (185, 120, (70, 110, 200)), "stamp": (370, 120, (205, 45, 40)), "sheet": (20, 20, None), "inside the ring": (460, 120, None)}      # จุดในรูป 600x240
@@ -831,6 +831,14 @@ def _(b):
                         if max(ratio(c, 0xffffff) for c in top) < SHAPE or 0xffffff not in top[:2]:
                             bad.append(f"{what}: not seen in the list")
                         dlg._use(); dlg.deleteLater(); w.stamp_path = dlg.chosen
+                        kept, src = pymupdf.Pixmap(str(add_stamp_from_image(str(f), 'direct', remove_white=yes) if clear else dlg.chosen)), pymupdf.Pixmap(readable(data))
+                        if clear and (kept.samples[3::4] != src.samples[3::4] or max(abs(x - y) for x, y in zip(kept.samples, src.samples)) > 2):      # 2 = ปัดเศษตอนเก็บ PNG
+                            bad.append(f"{what}: a clear picture was changed")
+                        if kind in ("sheet", "photo") and yes:            # ขอบหมึก (ใสบางส่วน) ต้องเป็นสีเดิมของจุดนั้นด้วย ไม่ใช่แค่กลางเส้น
+                            k, o, soft = kept.samples, src.samples, [i for i in range(600 * 240) if 60 < kept.samples_mv[4 * i + 3] < 250]
+                            off = [i for i in soft if any(abs(k[4 * i + c] - o[src.n * i + c] * k[4 * i + 3] / 255) > 3 for c in range(3))]
+                            if len(soft) < 100 or off:
+                                bad.append(f"{what}: {len(off)} of {len(soft)} soft points have another colour")
                         if not yes and not clear:
                             continue
                         for page in (0, 1):
