@@ -134,7 +134,7 @@ def _(b):
         out["long name, PostScript name"] = dict(fontdb.font_list()).get(LONG + " Bold") == fontdb.by_name().get("zqpsmtbold") == str(mine / "zq.ttf")
         ok = lambda: len(fontdb.database()) == ALL + 2 and fontdb.by_name().get("thsarabunit", "").endswith("THSarabunIT9-Regular.ttf")
         fontdb._DB = None; out["list kept between starts"] = ok()
-        old = {p: {"name": "TH Krub Regular", **{k: e[k] for k in ("mtime", "size", "bold", "italic", "w")}} for p, e in fontdb.database().items()}       # รายการที่รุ่นก่อน v0.6.90 จดไว้
+        old = {p: {"name": "TH Krub Regular", **{k: e[k] for k in ("mtime", "size", "bold", "italic", "w")}} for p, e in fontdb.database().items()}       # รายการที่รุ่นก่อน v0.6.91 จดไว้
         fontdb._cache_file().write_text(json.dumps(old), encoding="utf-8"); fontdb._DB = None; out["list of an older version is read again"] = ok()
     finally:
         fontdb._DB, fontdb._system_dirs, fontdb._cache_file = kept
