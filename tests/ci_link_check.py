@@ -1,7 +1,7 @@
 """หลังปล่อยรุ่น (CI): ลิงก์ดาวน์โหลดเดียวใน README ต้องได้ไฟล์ของรุ่นที่เพิ่งปล่อย ตรงกันทุกไบต์.
 
 ลิงก์นี้ไม่เปลี่ยนตามรุ่น: GitHub ส่งต่อไปที่ไฟล์ชื่อเดียวกันของรุ่นล่าสุดเสมอ จึงห้ามเปลี่ยนชื่อไฟล์ zip.
-ใช้: python tests/ci_link_check.py <รุ่น เช่น 0.6.90> [ไฟล์ zip ที่เพิ่งสร้าง]"""
+ใช้: python tests/ci_link_check.py <รุ่น เช่น 0.6.91> [ไฟล์ zip ที่เพิ่งสร้าง]"""
 import hashlib, pathlib, re, sys, time, urllib.request
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")

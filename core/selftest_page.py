@@ -8,7 +8,7 @@ import tempfile
 import pymupdf
 
 from . import textbox as TB
-from .selftest_gui import _drop, check, latin_font, sarabun
+from .selftest_gui import _drop, check, latin_font, pages_doc, sarabun
 
 W, H = 520, 740                # ขนาดหน้าที่ใช้เทียบ (ตามที่ตาเห็น)
 KINDS = ("highlight", "underline", "strike", "squiggly", "square", "circle", "line", "pen", "polygon", "note", "box", "own", "stamp", "file", "link",
@@ -769,6 +769,163 @@ def _(b):
     if len(w.doc[0].get_image_info()) != 1 or "เปิดไม่ได้ 1 รูป" not in w.state_label.text():
         bad.append(f"broken picture: {len(w.doc[0].get_image_info())} placed, told {w.state_label.text()!r}")
     return not bad, str(bad[:5] or "ok")
+
+
+def _signature(kind: str) -> tuple[bytes, str]:
+    """ลายเซ็นสมมติ: เส้นน้ำเงินปากกา + วงตราแดง. clear = พื้นใส, sheet = พื้นขาว, photo = กระดาษถ่ายรูป (เทาอมเหลือง)."""
+    from PySide6.QtCore import QBuffer, QIODevice, QPointF
+    from PySide6.QtGui import QColor, QImage, QPainter, QPen
+    im = QImage(600, 240, QImage.Format_ARGB32); im.fill(QColor(0, 0, 0, 0) if kind.startswith("clear") else QColor(236, 234, 226) if kind == "photo" else QColor(255, 255, 255))
+    p = QPainter(im); p.setRenderHint(QPainter.Antialiasing); p.setPen(QPen(QColor(70, 110, 200), 14)); p.drawPolyline([QPointF(*q) for q in ((40, 200), (150, 40), (220, 200), (330, 60))])
+    p.setPen(QPen(QColor(205, 45, 40), 14)); p.drawEllipse(QPointF(460, 120), 90, 90); p.end()
+    ext = "webp" if kind.endswith("webp") else "jpg" if kind == "photo" else "png"
+    if kind == "sheet":
+        im = im.convertToFormat(QImage.Format_RGB32)
+    buf = QBuffer(); buf.open(QIODevice.WriteOnly); im.save(buf, ext.upper(), 95)
+    return bytes(buf.data()), ext
+
+
+@check("signature pictures, both answers, both themes: the sheet is clear (never black), ink keeps its colour, seen in the list; stays so after move, resize, page turned, saved and opened again; a picture that is clear already is not asked about; WebP opens everywhere")
+def _(b):
+    from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+    from .dialogs import StampDialog
+    from .objects import image_objects, readable
+    from .pagetools import add_stamp_from_image, images_to_pdf, list_stamps
+    from .selftest_theme import SHAPE, Shot, ratio, themed
+    BAND, bad = (255, 230, 128), []; near = lambda p, q, d=30: max(abs(x - y) for x, y in zip(p[:3], q)) <= d
+    INK = {"pen": (185, 120, (70, 110, 200)), "stamp": (370, 120, (205, 45, 40)), "sheet": (20, 20, None), "inside the ring": (460, 120, None)}      # จุดในรูป 600x240
+
+    def look(page, r, tint=None):
+        """สีที่เห็นบนหน้า ณ จุดหมึกและจุดพื้น (tint = สีกระดาษของรูปที่ไม่ได้ลบพื้น)."""
+        pm = page.get_pixmap(dpi=144, alpha=False); out = []
+        for name, (x, y, ink) in INK.items():
+            q = pymupdf.Point(r.x0 + r.width * x / 600, r.y0 + r.height * y / 240) * page.rotation_matrix * 2; got = pm.pixel(int(q.x), int(q.y))
+            if not near(got, ink or tint or BAND):
+                out.append(f"{name} {got}")
+        return out
+    asked, keep = [], (QFileDialog.getOpenFileName, QInputDialog.getText, QMessageBox.question, QMessageBox.warning)
+    QMessageBox.warning = staticmethod(lambda *a, **k: bad.append(f"warning: {a[2]!r}"))
+    try:
+        for theme in ("light", "dark"):
+            with themed(b, theme):
+                d = pymupdf.open()
+                for turn in (0, 90):
+                    p = d.new_page(width=600, height=800); p.draw_rect(p.rect, color=None, fill=[v / 255 for v in BAND]); p.set_rotation(turn)
+                w = b.win(d)
+                for kind in ("clear", "clear webp", "clear with hole", "sheet", "photo"):
+                    data, ext = _signature("sheet" if kind == "clear with hole" else kind)
+                    if kind == "clear with hole":            # พื้นขาวทึบ แต่ข้างในวงใส (และมีช่องความใส)
+                        pm = pymupdf.Pixmap(pymupdf.Pixmap(data), 1); a = bytearray(b"\xff" * (600 * 240))
+                        for y in range(100, 140):
+                            a[y * 600 + 430: y * 600 + 490] = bytes(60)
+                        pm.set_alpha(bytes(a), premultiply=True); data = pm.tobytes("png")
+                    for yes in (True, False):
+                        what = f"{theme}, {kind}, {'remove white' if yes else 'keep'}"; f = b.dir / f"sig {theme} {kind} {yes}.{ext}"; f.write_bytes(data); asked.clear()
+                        QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (str(f), "")); QInputDialog.getText = staticmethod(lambda *a, **k: (f.stem, True))
+                        QMessageBox.question = staticmethod(lambda *a, **k: asked.append(1) or (QMessageBox.Yes if yes else QMessageBox.No))
+                        dlg = StampDialog(w); dlg.show(); dlg._import(); b.pump(30)
+                        clear = kind in ("clear", "clear webp")
+                        if len(asked) != (not clear) or dlg.lst.currentItem() is None or dlg.lst.currentItem().text() != f.stem:
+                            bad.append(f"{what}: asked {len(asked)} times, chosen {dlg.lst.currentItem() and dlg.lst.currentItem().text()!r}")
+                        seen = Shot(dlg.lst.viewport()); q = dlg.lst.visualItemRect(dlg.lst.currentItem()); top = [c for c, _n in seen.colors(q.adjusted(8, 8, -8, -28))]
+                        if max(ratio(c, 0xffffff) for c in top) < SHAPE or 0xffffff not in top[:2]:
+                            bad.append(f"{what}: not seen in the list")
+                        dlg._use(); dlg.deleteLater(); w.stamp_path = dlg.chosen
+                        kept, src = pymupdf.Pixmap(str(add_stamp_from_image(str(f), 'direct', remove_white=yes) if clear else dlg.chosen)), pymupdf.Pixmap(readable(data))
+                        if clear and (kept.samples[3::4] != src.samples[3::4] or max(abs(x - y) for x, y in zip(kept.samples, src.samples)) > 2):      # 2 = ปัดเศษตอนเก็บ PNG
+                            bad.append(f"{what}: a clear picture was changed")
+                        if kind in ("sheet", "photo") and yes:            # ขอบหมึก (ใสบางส่วน) ต้องเป็นสีเดิมของจุดนั้นด้วย ไม่ใช่แค่กลางเส้น
+                            k, o, soft = kept.samples, src.samples, [i for i in range(600 * 240) if 60 < kept.samples_mv[4 * i + 3] < 250]
+                            off = [i for i in soft if any(abs(k[4 * i + c] - o[src.n * i + c] * k[4 * i + 3] / 255) > 3 for c in range(3))]
+                            if len(soft) < 100 or off:
+                                bad.append(f"{what}: {len(off)} of {len(soft)} soft points have another colour")
+                        if not yes and not clear:
+                            continue
+                        for page in (0, 1):
+                            w.set_mode("stamp"); w._on_page_action("stamp", page, pymupdf.Rect(100, 100, 400, 220))
+                            o = image_objects(w.doc[page])
+                            if not o:
+                                bad.append(f"{what}: nothing placed"); break
+                            got = [look(w.doc[page], o[0].rect)]
+                            w._obj_action("objmove", page, o[0], pymupdf.Rect(200, 300, 380, 372)); got.append(look(w.doc[page], image_objects(w.doc[page])[0].rect))
+                            again = pymupdf.open("pdf", w.doc.tobytes()); got.append(look(again[page], image_objects(again[page])[0].rect))
+                            if any(got):
+                                bad.append(f"{what}, page {page + 1}: placed {got[0]}, moved {got[1]}, saved {got[2]}")
+                            while w.history:
+                                w.undo()
+                w.dirty = False
+        data, _e = _signature("clear webp"); f = b.dir / "web.webp"; f.write_bytes(data); doc, _log = images_to_pdf([str(f)], skipped=(skipped := []))
+        if skipped or doc.page_count != 1 or max(doc[0].get_pixmap(alpha=False).pixel(2, 2)) < 250:
+            bad.append(f"WebP to PDF: skipped {skipped}, {doc.page_count} pages")
+        w = b.win(pages_doc(1)); w._place_images(0, pymupdf.Point(300, 400), "แทรกรูป", [("web.webp", f.read_bytes, None)])
+        if len(w.doc[0].get_image_info()) != 1:
+            bad.append("WebP not inserted")
+    finally:
+        QFileDialog.getOpenFileName, QInputDialog.getText, QMessageBox.question, QMessageBox.warning = keep
+        for s in list_stamps():
+            s.unlink()
+    return not bad, "; ".join(bad[:6]) or "ok"
+
+
+@check("ink colour of a signature: every named colour and an own one show in the list and on the page (also turned), the shape stays the same, the file is not touched, Original brings the first colour back, kept for next time, not for a new picture of the same name; a solid picture says why not")
+def _(b):
+    import re
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QColorDialog
+    from . import i18n
+    from .dialogs import StampDialog
+    from .objects import image_objects
+    from .pagetools import INKS, add_stamp_from_image, can_tint, list_stamps, stamp_ink, stamp_png
+    from .selftest_theme import Shot
+    bad, own, pick, lang = [], (123, 45, 67), QColorDialog.getColor, i18n.LANG; d = pymupdf.open(); d.new_page(width=600, height=800); d.new_page(width=600, height=800).set_rotation(90); w = b.win(d)
+    near = lambda p, q: max(abs(x - y) for x, y in zip(p, q)) <= 6; byte = lambda c: tuple(round(v * 255) for v in c); f = b.dir / "sig.png"; f.write_bytes(_signature("sheet")[0])
+    sig = add_stamp_from_image(str(f), "me"); solid = add_stamp_from_image(str(f), "solid", remove_white=False); was = sig.read_bytes(); shape = pymupdf.Pixmap(was).samples[3::4]
+
+    def placed(page):
+        w.stamp_path = sig; w._on_page_action("stamp", page, pymupdf.Rect(100, 100, 400, 220)); r = image_objects(w.doc[page])[0].rect; pm = w.doc[page].get_pixmap(dpi=144, alpha=False); out = []
+        for x, y in ((185, 120), (370, 120), (20, 20)):              # เส้นปากกา, วงตรา, พื้น
+            q = pymupdf.Point(r.x0 + r.width * x / 600, r.y0 + r.height * y / 240) * w.doc[page].rotation_matrix * 2; out.append(pm.pixel(int(q.x), int(q.y)))
+        w.undo(); return out
+
+    def dialog(item=sig):
+        dlg = StampDialog(w); dlg.show(); dlg.lst.setCurrentRow([dlg.lst.item(i).text() for i in range(dlg.lst.count())].index(item.stem)); b.pump(20); return dlg
+
+    def choose(dlg, k):
+        dlg.ink.setCurrentIndex(k); dlg.ink.activated.emit(k); b.pump(20)
+    try:
+        QColorDialog.getColor = staticmethod(lambda *a, **k: QColor(*own)); first = [placed(0), placed(1)]
+        for i18n.LANG in ("th", "en"):
+            dlg = dialog(); words = [dlg.ink.itemText(i) for i in range(dlg.ink.count())] + [dlg.ink_note.text()]
+            if len(set(words)) != len(INKS) + 3 or any(bool(re.search("[\u0e01-\u0e5b]", t)) != (i18n.LANG == "th") for t in words):
+                bad.append(f"{i18n.LANG}: words {words}")
+            for k, (name, want) in enumerate([(n, byte(c)) for n, c in INKS] + [("own", own)], 1):
+                choose(dlg, k); q = dlg.lst.visualItemRect(dlg.lst.currentItem()).adjusted(8, 8, -8, -28); seen = [((c >> 16) & 255, (c >> 8) & 255, c & 255) for c, _n in Shot(dlg.lst.viewport()).colors(q)][:3]
+                if not any(near(c, want) for c in seen) or name == "own" and f"#{own[0]:02X}{own[1]:02X}{own[2]:02X}" not in dlg.ink.currentText():
+                    bad.append(f"{name} in the list: {seen}, box says {dlg.ink.currentText()!r}")
+                for page in (0, 1):
+                    got = placed(page)
+                    if not (near(got[0], want) and near(got[1], want) and min(got[2]) == 255):
+                        bad.append(f"{name} on page {page + 1}: {got}, should be {want}")
+                if pymupdf.Pixmap(stamp_png(sig)).samples[3::4] != shape or sig.read_bytes() != was:
+                    bad.append(f"{name}: the shape or the file changed")
+            dlg.close(); dlg.deleteLater(); dlg = dialog()
+            if "#" not in dlg.ink.currentText() or dlg.ink.count() != len(INKS) + 3:
+                bad.append(f"next time: {dlg.ink.currentText()!r}, {dlg.ink.count()} rows")
+            choose(dlg, 0)
+            if [placed(0), placed(1)] != first or stamp_ink(sig) is not None or dlg.ink.count() != len(INKS) + 2:
+                bad.append("Original does not bring the first colour back")
+            dlg.lst.setCurrentRow(1 - dlg.lst.currentRow()); b.pump(20)
+            if can_tint(solid) or dlg.ink.isEnabled() or not dlg.ink_note.text().startswith("["):
+                bad.append(f"solid picture: {dlg.ink_note.text()!r}")
+            dlg.close(); dlg.deleteLater()
+        i18n.LANG = lang; dlg = dialog(); choose(dlg, 4); sig.unlink(); again = add_stamp_from_image(str(f), "me"); dlg.close(); dlg.deleteLater()
+        if again != sig or stamp_ink(again) is not None:
+            bad.append("a new picture got the colour of the one that was deleted")
+    finally:
+        QColorDialog.getColor = pick; i18n.LANG = lang
+        for s in list_stamps():
+            s.unlink()
+    return not bad, "; ".join(bad[:6]) or "ok"
 
 
 @check("page list after every command that changes pages — rotate (top buttons, buttons on the picture twice, many pages), straighten, file dropped, copy and paste, from another window, blank, undo, redo: at once every picture has its page's shape, none overlap, a click hits the right page, the list does not jump")

@@ -381,8 +381,23 @@ def _camera_turn(data: bytes) -> int:
     return max(1, mu.fz_image_orientation(mu.fz_new_image_from_buffer(mu.fz_new_buffer_from_copied_data(data))))
 
 
+def readable(data: bytes) -> bytes:
+    """ข้อมูลรูปแบบที่ MuPDF อ่านได้. WebP (รูปที่บันทึกจากเว็บ/แชต) MuPDF ไม่รู้จัก: ให้ Qt อ่านแล้วเก็บเป็น PNG (ความใสอยู่ครบ)."""
+    try:
+        pymupdf.Pixmap(data)
+        return data
+    except Exception:
+        from PySide6.QtCore import QBuffer, QIODevice
+        from PySide6.QtGui import QImage
+        im, buf = QImage.fromData(data), QBuffer(); buf.open(QIODevice.WriteOnly)
+        if im.isNull() or not im.save(buf, "PNG"):
+            raise
+        return bytes(buf.data())
+
+
 def photo_pixmap(data: bytes) -> pymupdf.Pixmap:
     """ภาพตามที่ตาเห็นในโปรแกรมดูรูป (หมุนตาม EXIF แล้ว) ขนาดพิกเซลเท่าเดิม."""
+    data = readable(data)
     im, turn = pymupdf.Pixmap(data), _camera_turn(data)
     if turn == 1:
         return im
@@ -396,6 +411,7 @@ def photo_pixmap(data: bytes) -> pymupdf.Pixmap:
 def photo(data: bytes) -> tuple[bytes, int, int, int, int]:
     """(ข้อมูล, องศาที่ต้องหมุนตอนวาง, กว้าง, สูง, dpi) ตามที่ตาเห็น. รูปจากมือถือเก็บพิกเซลตะแคงแล้วบอกทิศไว้ใน EXIF:
     PDF ไม่รู้จัก EXIF วางตรง ๆ จะตะแคง. ข้อมูลรูปเดิมใช้ต่อทั้งก้อน (ไฟล์ไม่บวม) ยกเว้นรูปกลับซ้ายขวา (พบน้อยมาก)."""
+    data = readable(data)
     im, turn = pymupdf.Pixmap(data), _camera_turn(data)
     if turn > 4:
         im = photo_pixmap(data); data, turn = im.tobytes("jpg", jpg_quality=95), 1

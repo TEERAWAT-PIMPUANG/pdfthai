@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
 
 from .keepall import add_resource
-from .objects import photo_pixmap
+from .objects import photo_pixmap, readable
 from .pagetree import insert_pages
 from .paths import app_dir
 from .thaitext import html_escape, insert_text_box
@@ -139,7 +142,10 @@ def images_to_pdf(files: list[str], page_size: str = "image", margin: float = 0,
     for f in files:
         name, at, total = Path(f).name, out.page_count, 0
         try:
-            img = pymupdf.open(f)
+            try:
+                img = pymupdf.open(f)
+            except Exception:            # WebP
+                img = pymupdf.open("png", readable(Path(f).read_bytes()))
             total = img.page_count
             for k in range(total):       # TIFF หลายหน้า
                 pdf = pymupdf.open("pdf", img.convert_to_pdf(from_page=k, to_page=k))      # รูปเสียจะล้มตรงนี้ ไม่ใช่ตอน open
@@ -182,41 +188,126 @@ def _safe_name(name: str) -> str:
     return p.name
 
 
+def _alpha(pix) -> bytes:
+    return pix.samples[pix.n - 1::pix.n]
+
+
+def _sheet_is_clear(pix) -> bool:
+    """พื้นหลังของรูปใสอยู่แล้ว: ขอบรอบรูปส่วนใหญ่มองทะลุได้."""
+    if not pix.alpha:
+        return False
+    a, w = _alpha(pix), pix.width
+    edge = a[:w] + a[-w:] + a[::w] + a[w - 1::w]
+    return sum(v < 128 for v in edge) > len(edge) / 2
+
+
+def has_clear_background(path: str) -> bool:
+    return _sheet_is_clear(photo_pixmap(Path(path).read_bytes()))
+
+
+def _on_white(pix) -> pymupdf.Pixmap:
+    """ตัดช่องความใสโดยวางบนพื้นขาว. ห้ามใช้ Pixmap(pix, 0) เฉยๆ: จุดที่ใสเก็บสีเป็น 0 จึงกลายเป็นสีดำ."""
+    if not pix.alpha:
+        return pix
+    rgb, holes = pymupdf.Pixmap(pix, 0), _alpha(pix).translate(bytes(range(255, -1, -1)))
+    add = bytearray(len(rgb.samples)); add[0::3] = add[1::3] = add[2::3] = holes
+    # สีที่เก็บคูณความใสไว้แล้ว: สี + (255 - ความใส) ไม่เกิน 255 ทุกไบต์ จึงบวกทั้งรูปเป็นเลขตัวเดียวได้ (ไม่มีการทด)
+    both = int.from_bytes(rgb.samples, "big") + int.from_bytes(add, "big")
+    return pymupdf.Pixmap(pymupdf.csRGB, pix.width, pix.height, both.to_bytes(len(add), "big"), 0)
+
+
+def _ink_only(pix, threshold: int) -> pymupdf.Pixmap:
+    """กระดาษ (สว่างกว่าเกณฑ์) = ใส, หมึก = ทึบด้วยสีเดิม, ขอบหมึก = ค่อยๆ ใส."""
+    gray = pymupdf.Pixmap(pymupdf.csGRAY, pix).samples
+    # หมึกของรูปนี้เข้มแค่ไหน: ปากกาน้ำเงิน/ตราแดงสว่างกว่าหมึกดำ ถ้าใช้เกณฑ์ของหมึกดำ เส้นจะจางลง
+    n = Counter(gray); ink = [(v, n[v]) for v in range(160) if n[v]]; want, floor = 0.75 * sum(k for _v, k in ink), 60
+    for v, k in ink:
+        want -= k
+        if want <= 0:
+            floor = min(max(v, 60), 140); break
+    table = bytes(0 if v >= threshold else min(255, (threshold - v) * 255 // (threshold - floor)) for v in range(256))
+    out = pymupdf.Pixmap(pix, 1)
+    out.set_alpha(gray.translate(table), premultiply=True)       # False = PNG ที่ได้สีเพี้ยนตรงที่ไม่ทึบเต็ม (น้ำเงินเป็นเขียว แดงเป็นเทา)
+    return out
+
+
 def add_stamp_from_image(path: str, name: str, remove_white: bool = True, threshold: int = 225) -> Path:
-    """นำเข้ารูป (สแกนลายเซ็น/ตรายาง) -> PNG พื้นใส เก็บในคลัง."""
+    """นำเข้ารูป (สแกนลายเซ็น/ตรายาง) -> PNG เก็บในคลัง. รูปที่พื้นใสอยู่แล้วเก็บตามเดิมเสมอ."""
     pix = photo_pixmap(Path(path).read_bytes())       # ถ่ายลายเซ็นด้วยมือถือ: ตั้งตรงตามที่ตาเห็น
-    if pix.alpha:
-        pix = pymupdf.Pixmap(pix, 0)
-    if pix.colorspace and pix.colorspace.n != 3:
+    if not pix.colorspace or pix.colorspace.n != 3:
         pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-    if remove_white:
-        gray = pymupdf.Pixmap(pymupdf.csGRAY, pix)
-        # สว่างกว่าเกณฑ์ = โปร่งใส, เข้มขึ้น = ทึบขึ้นตามความเข้ม (ขอบเนียน)
-        table = bytes(0 if v >= threshold else min(255, int((threshold - v) * 255 / max(threshold - 60, 1)))
-                      for v in range(256))
-        alpha = gray.samples.translate(table)
-        pix = pymupdf.Pixmap(pix, 1)
-        pix.set_alpha(alpha, premultiply=False)
+    if remove_white and not _sheet_is_clear(pix):
+        pix = _ink_only(_on_white(pix), threshold)
     out = stamp_dir() / _safe_name(name)
-    # ตัดขอบว่างรอบรูป
-    pix.save(str(out))
+    pix.save(str(out)); set_stamp_ink(out, None)       # ชื่อนี้เคยมีสีที่เลือกไว้ของรูปเก่าที่ลบไปแล้ว
     return out
 
 
 def save_stamp_png(png_bytes: bytes, name: str) -> Path:
     out = stamp_dir() / _safe_name(name)
-    out.write_bytes(png_bytes)
+    out.write_bytes(png_bytes); set_stamp_ink(out, None)
     return out
+
+
+# สีหมึกที่เลือกให้แต่ละรูปในคลัง: จดแยกไว้ ไม่แก้ไฟล์รูป จึงกลับไปสีเดิมได้เสมอ (ทุกสีมีชื่อกำกับ)
+INKS = [("ดำ", (0.0, 0.0, 0.0)), ("น้ำเงินเข้ม", (0.04, 0.08, 0.43)), ("น้ำเงิน", (0.1, 0.2, 0.7)), ("แดง", (0.85, 0.1, 0.1)), ("เขียว", (0.1, 0.55, 0.2)), ("ม่วง", (0.5, 0.2, 0.7))]
+
+
+def _inks() -> dict:
+    try:
+        d = json.loads((stamp_dir() / "inks.json").read_text(encoding="utf-8"))
+        return {k: tuple(min(1.0, max(0.0, float(x))) for x in v) for k, v in d.items() if len(v) == 3}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def stamp_ink(stamp: Path) -> tuple | None:
+    """สีหมึกที่ผู้ใช้เลือกให้รูปนี้ (None = สีเดิมของไฟล์)."""
+    return _inks().get(Path(stamp).name)
+
+
+def set_stamp_ink(stamp: Path, rgb: tuple | None) -> None:
+    d = _inks(); had = d.pop(Path(stamp).name, None)
+    if rgb is not None:
+        d[Path(stamp).name] = [round(float(v), 4) for v in rgb]
+    if rgb is not None or had is not None:
+        tmp = stamp_dir() / "inks.json.tmp"; tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8"); os.replace(tmp, stamp_dir() / "inks.json")
+
+
+@lru_cache(maxsize=64)
+def _tintable(path: str, _mtime: int) -> bool:
+    return _sheet_is_clear(pymupdf.Pixmap(path))
+
+
+def can_tint(stamp: Path) -> bool:
+    """เปลี่ยนสีหมึกได้เฉพาะรูปที่พื้นใส: พื้นทึบไม่รู้ว่าตรงไหนคือหมึก (จะกลายเป็นสีทั้งแผ่น)."""
+    return _tintable(str(stamp), Path(stamp).stat().st_mtime_ns)
+
+
+@lru_cache(maxsize=8)
+def _tinted(path: str, _mtime: int, rgb: tuple) -> bytes:
+    pix = pymupdf.Pixmap(path); a = _alpha(pix); out = bytearray(4 * len(a)); out[3::4] = a
+    for k, c in enumerate(rgb):                 # รูปร่างและขอบนุ่มอยู่ในช่องความใส: เปลี่ยนแต่สี (เก็บแบบคูณความใสไว้แล้ว)
+        out[k::4] = a.translate(bytes(round(v * c) for v in range(256)))
+    return pymupdf.Pixmap(pymupdf.csRGB, pix.width, pix.height, bytes(out), 1).tobytes("png")
+
+
+def stamp_png(stamp: Path) -> bytes:
+    """รูปพร้อมวาง: ใช้สีหมึกที่เลือกไว้ ถ้ามี."""
+    rgb = stamp_ink(stamp)
+    if rgb is None or not can_tint(stamp):
+        return Path(stamp).read_bytes()
+    return _tinted(str(stamp), Path(stamp).stat().st_mtime_ns, rgb)
 
 
 def place_stamp(page: pymupdf.Page, stamp: Path, rect: pymupdf.Rect) -> pymupdf.Rect:
     """วางรูปตามกรอบ (คงสัดส่วน). ถ้ากรอบเป็นจุด -> กว้าง 120pt กึ่งกลางที่จุดคลิก."""
-    pix = pymupdf.Pixmap(str(stamp))
+    png = stamp_png(stamp); pix = pymupdf.Pixmap(png)
     ratio = pix.height / max(pix.width, 1)
     if rect.width < 8 or rect.height < 8:
         w = 120.0
         c = rect.tl
         rect = pymupdf.Rect(c.x - w / 2, c.y - w * ratio / 2, c.x + w / 2, c.y + w * ratio / 2)
-    page.insert_image(rect * page.derotation_matrix, filename=str(stamp), keep_proportion=True,
+    page.insert_image(rect * page.derotation_matrix, stream=png, keep_proportion=True,
                       overlay=True, rotate=page.rotation)
     return rect
