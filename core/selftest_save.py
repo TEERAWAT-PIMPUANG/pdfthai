@@ -745,3 +745,85 @@ def _(b):
     finally:
         i18n.LANG = old
     return not bad, "; ".join(bad)[:600] or "ok"
+
+
+@check("update: while someone else has the program open from the same folder nothing is replaced, the program opens with a clear message and the rest is installed next time; it never tries again and again by itself")
+def _(b):
+    import sys
+    from . import i18n, updater as U
+    main, bad, ran, argv, old = b.main, [], [], sys.argv[:], i18n.LANG; base = b.dir / "program"; stage = base / U.UPDATE_DIR
+    keep = [(o, n, getattr(o, n)) for o, n in ((U, "app_dir"), (main, "app_dir"), (U, "can_self_update"), (U, "apply_and_restart"))]
+
+    def start(version, left, *args):
+        """เปิดโปรแกรมตอนที่ _update มีไฟล์เหลืออยู่ left ไฟล์ -> (เปิดต่อไหม, ข้อความ, สั่งติดตั้งไหม)."""
+        stage.mkdir(parents=True, exist_ok=True); (stage / "_version.txt").write_text(version)
+        for k in range(left):
+            (stage / f"{k}.dll").write_bytes(b"x")
+        ran.clear(); sys.argv = ["PDFThai.exe", *args]; go, told = main._startup_update([])
+        return go, told, len(ran)
+    try:
+        U.app_dir = main.app_dir = lambda: base; U.can_self_update = lambda: True; U.apply_and_restart = lambda restart=True: ran.append(restart)
+        for name, version, args in (("downloaded, not installed", "999.0.0", ()), ("half installed: the program itself is new already", main.VERSION, ())):
+            if (got := start(version, 2, *args)) != (False, None, 1):
+                bad.append(f"{name}: {got}")
+        go, told, n = start("999.0.0", 2, "--updated", "a.pdf"); i18n.LANG = "en"; said = i18n.tr("[เตือน] " + (told or "")); i18n.LANG = old
+        if not go or n or "999.0.0" not in (told or "") or i18n._THAI.search(said) or "[Warning]" not in said or sys.argv != ["PDFThai.exe", "a.pdf"] or not (stage / "1.dll").exists():
+            bad.append(f"just tried: opens {go}, installs {n}, says {said!r}, {sys.argv}")
+        for p in stage.glob("*.dll"):
+            p.unlink()
+        if (got := start(main.VERSION, 0, "--updated")) != (True, None, 0) or stage.exists():
+            bad.append(f"all files are in place, only the empty folder was left: {got}, still there: {stage.exists()}")
+        w = b.win(); w.tell_updated(); one = w.state_label.text(); w.state_label.setText("-"); w.tell_updated()
+        if main.VERSION not in one or w.state_label.text() != "-":
+            bad.append(f"after an update: {one!r}")
+    finally:
+        i18n.LANG = old; sys.argv = argv; [setattr(o, n, f) for o, n, f in keep]
+    s = U.make_script("PDFThai.exe", True).split("\r\n"); at = lambda t: next((i for i, x in enumerate(s) if t in x), -1)
+    if not -1 < at("geq") < at("robocopy") < at("errorlevel 8") < at("rmdir") < s.index(":start") < at("--updated") or "goto start" not in s[at("errorlevel 8")] or "goto start" not in s[at("geq")]:
+        bad.append(f"script: {s}")
+    return not bad, "; ".join(bad)[:900] or f"says {said[:60]!r}"
+
+
+@check("update check: when GitHub says too many questions (a whole office behind one address) the newest version is found on the release page, same file and size; another failure is still told")
+def _(b):
+    import io, json, urllib.error
+    from . import updater as U
+    keep, asked, bad = U.urllib.request.urlopen, [], []; tag, asset = f"{U.SITE}/tag/v9.8.7", f"{U.SITE}/download/v9.8.7/{U.ASSET}"
+
+    class Answer(io.BytesIO):
+        def __init__(self, url, body=b"", status=200, **head):
+            super().__init__(body); self.url, self.status, self.headers = url, status, {k.replace("_", "-"): v for k, v in head.items()}
+
+        def geturl(self):
+            return self.url
+
+    def web(code, page=tag, part=True):
+        def urlopen(req, timeout=None, context=None):
+            asked.append(req.full_url)
+            if req.full_url == U.API:
+                if code != 200:
+                    raise urllib.error.HTTPError(U.API, code, "rate limit exceeded", {}, None)
+                return Answer(U.API, json.dumps({"tag_name": "v9.8.7", "assets": [{"name": U.ASSET, "browser_download_url": asset, "size": 4321}], "html_url": tag}).encode())
+            if req.full_url == f"{U.SITE}/latest":
+                return Answer(page)
+            if req.full_url != asset or req.get_header("Range") != "bytes=0-0":
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+            return Answer("https://store/x", b"x", 206, Content_Range="bytes 0-0/4321") if part else Answer("https://store/x", b"x" * 9, Content_Length="4321")
+        return urlopen
+    try:
+        for code, part in ((200, True), (403, True), (429, True), (503, False)):
+            asked.clear(); U.urllib.request.urlopen = web(code, part=part); r = U.latest_release()
+            if r is None or (r.version, r.url, r.size, r.page) != ("9.8.7", asset, 4321, tag) or (code == 200) != (asked == [U.API]):
+                bad.append(f"{code}: {r}, asked {asked}")
+        U.urllib.request.urlopen = web(403, page=U.SITE); r = U.latest_release()       # ยังไม่มีรุ่นไหนปล่อยเลย
+        if r is not None:
+            bad.append(f"no release: {r}")
+        U.urllib.request.urlopen = web(403, page=f"{U.SITE}/tag/v1.2.3")               # มีรุ่นแต่ไม่มีไฟล์
+        try:
+            bad.append(f"no file: {U.latest_release()}")
+        except OSError as e:
+            if "404" not in str(e):
+                bad.append(f"no file: {e}")
+    finally:
+        U.urllib.request.urlopen = keep
+    return not bad, "; ".join(bad)[:700] or "asked the API, then the release page"

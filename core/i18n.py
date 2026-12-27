@@ -804,6 +804,8 @@ EN: dict[str, str] = {
         "Could not check for updates ({}) — running the current v{} for now; will check again next start",
     "อัปเดตเป็น v{} ไม่สำเร็จ ({}) — เปิดใช้งานเวอร์ชันเดิมไปก่อน จะลองใหม่ตอนเปิดครั้งถัดไป":
         "Update to v{} failed ({}) — running the current version; will retry next start",
+    "ยังติดตั้ง v{} ไม่ได้ เพราะไฟล์ของโปรแกรมถูกใช้อยู่ (ผู้ใช้อื่นหรือเครื่องอื่นเปิดจากโฟลเดอร์เดียวกัน) — เปิดใช้งาน v{} ไปก่อน จะลองใหม่ตอนเปิดครั้งถัดไป":
+        "v{} could not be installed yet because the program files are in use (another user or PC has it open from the same folder) — running v{} for now; will retry next start",
     "หมดเวลา": "timed out",
     # ---- หน้าตาแบบ D (v0.6.34)
     "เครื่องมือทั้งหมด": "All tools", "ทั้งหมด": "All tools", "ค้นหาเครื่องมือ… (Ctrl+K)": "Search tools… (Ctrl+K)",

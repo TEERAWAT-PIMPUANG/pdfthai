@@ -101,12 +101,12 @@ def _(b):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QWidget
     d = _written(fontdb.bundled_dir() / "THKrub-Regular.ttf", "กรมศุลกากร เลขที่ นำเข้า 2569"); w = b.win(d, mode="edittext", size=(1280, 720)); w._start_inline(0, w.viewer.paras_on(0)[0]); ie = w.viewer.inline; bad, lines = [], []
+    squeezed = lambda: [f"{type(x).__name__} {x.height()} px high, needs {x.minimumSizeHint().height()}" for x in ie.bar.findChildren(QWidget)
+                        if x.isVisible() and isinstance(x, (QAbstractButton, QAbstractSpinBox, QComboBox)) and x.height() < x.minimumSizeHint().height() - 1]
     for name in ("ฟอนต์: THKrub-Regular.ttf (ฟอนต์ในโปรแกรม) + Sarabun เฉพาะคำไทย (ไทย 95%)", "ฟอนต์: a.ttf"):
-        ie.font_label.setText(name); ie.status.setText(name); b.until(lambda: ie.font_label.isVisible() and ie.status.isVisible(), 5); b.pump(60)
-        bad += ["the edit panel is not shown"] * (not ie.font_label.isVisible())
-        for x in ie.bar.findChildren(QWidget):
-            if x.isVisible() and isinstance(x, (QAbstractButton, QAbstractSpinBox, QComboBox)) and x.height() < x.minimumSizeHint().height() - 1:
-                bad.append(f"{type(x).__name__} {x.height()} px high, needs {x.minimumSizeHint().height()}")
+        ie.font_label.setText(name); ie.status.setText(name); b.until(lambda: ie.font_label.isVisible() and ie.status.isVisible(), 5)
+        b.until(lambda: not squeezed(), 3); b.pump(60)          # Qt จัดแผงหลายรอบ เครื่องที่ยุ่งใช้เวลานานกว่า 60 ms: ดูผลสุดท้าย
+        bad += ["the edit panel is not shown"] * (not ie.font_label.isVisible()) + squeezed()
         for x in (ie.font_label, ie.status):
             line = x.fontMetrics().height(); need = x.fontMetrics().boundingRect(0, 0, x.width(), 9999, Qt.TextWordWrap, x.text()).height(); lines.append(round(x.height() / line, 1))
             if not need - 2 <= x.height() <= need + line * 0.8:
@@ -158,12 +158,37 @@ def _(b):
             and {n: r for n, r, _b in font_choices()}["TH Krub"] == str(mine / "my krub.ttf")
         out["long name, PostScript name"] = dict(fontdb.font_list()).get(LONG + " Bold") == fontdb.by_name().get("zqpsmtbold") == str(mine / "zq.ttf")
         ok = lambda: len(fontdb.database()) == ALL + 2 and fontdb.by_name().get("thsarabunit", "").endswith("THSarabunIT9-Regular.ttf")
-        fontdb._DB = None; out["list kept between starts"] = ok()
+        fontdb._DB = None; fontdb._READ.clear(); out["list kept between starts"] = ok() and not fontdb._READ
         old = {p: {"name": "TH Krub Regular", **{k: e[k] for k in ("mtime", "size", "bold", "italic", "w")}} for p, e in fontdb.database().items()}       # รายการที่รุ่นก่อน v0.6.91 จดไว้
-        fontdb._cache_file().write_text(json.dumps(old), encoding="utf-8"); fontdb._DB = None; out["list of an older version is read again"] = ok()
+        fontdb._cache_file().write_text(json.dumps(old), encoding="utf-8"); fontdb._DB = None; fontdb._READ.clear(); out["list of an older version is read again"] = ok()
     finally:
         fontdb._DB, fontdb._system_dirs, fontdb._cache_file = kept
     return all(out.values()), ", ".join(f"{k}: {'ok' if v else 'NO'}" for k, v in out.items())
+
+
+@check("the first start on a PC reads every font of Windows in the background: the window keeps answering however slow the disk is, and what is read already is not read twice")
+def _(b):
+    import threading, time
+    kept, real, by_file, read = (fontdb._DB, fontdb._cache_file, fontdb._system_dirs), fontdb.pymupdf.Font, [], []; gate = threading.Event(); slow = Path.read_bytes
+
+    def font(*a, **k):
+        by_file.extend([1] if a or "fontfile" in k else []); return real(*a, **k)
+
+    def disk(p):
+        if p.suffix == ".ttf":
+            read.append(p.name)
+            if threading.current_thread() is not threading.main_thread() and len(read) == 5:
+                gate.wait(10)                # ดิสก์ช้า: เบื้องหลังรออยู่ที่ไฟล์นี้
+        return slow(p)
+    try:
+        fontdb._DB, fontdb._cache_file, fontdb._system_dirs = None, lambda: b.dir / "first start.json", lambda: []; fontdb._READ.clear(); fontdb.pymupdf.Font, Path.read_bytes = font, disk
+        t = threading.Thread(target=fontdb.database); t.start(); b.until(lambda: len(read) == 5, 10); n = 0; end = time.monotonic() + 0.3
+        while time.monotonic() < end:
+            b.pump(5); n += 1
+        got = len(fontdb.database()); again = len(read) - len(set(read)); gate.set(); t.join(20)
+    finally:
+        gate.set(); fontdb.pymupdf.Font, Path.read_bytes = real, slow; fontdb._DB, fontdb._cache_file, fontdb._system_dirs = kept
+    return not by_file and n > 10 and got == ALL and again <= 1, f"opened by MuPDF itself {len(by_file)}, window went on {n} times, {got} fonts, read twice {again}"
 
 
 @check("font list of the window that turns a picture into text: a PC with Tahoma shows Tahoma first under its own name, Sarabun of the program second, in both languages")

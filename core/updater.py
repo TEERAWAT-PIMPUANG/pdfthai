@@ -16,6 +16,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 import zlib
@@ -28,6 +29,7 @@ from .paths import app_dir
 REPO = "TEERAWAT-PIMPUANG/pdfthai"
 ASSET = "PDFThai-windows.zip"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
+SITE = f"https://github.com/{REPO}/releases"
 UA = {"User-Agent": "PDFThai-updater"}
 UPDATE_DIR = "_update"
 SKIP = {"selftest.txt", "_apply_update.cmd"}
@@ -58,13 +60,28 @@ class Release:
 
 def latest_release(timeout: float = 10) -> Release | None:
     req = urllib.request.Request(API, headers={**UA, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as r:
-        d = json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as r:
+            d = json.load(r)
+    except urllib.error.HTTPError:       # ช่องทางนี้ให้ถามได้ 60 ครั้ง/ชั่วโมงต่อ IP: ทั้งออฟฟิศออกเน็ตด้วย IP เดียวกัน = หมดโควตา
+        return _latest_on_site(timeout)
     for a in d.get("assets", []):
         if a["name"] == ASSET:
             return Release(d["tag_name"].lstrip("v"), d.get("body") or "", a["browser_download_url"],
                            a["size"], d.get("html_url", ""))
     return None
+
+
+def _latest_on_site(timeout: float) -> Release | None:
+    """รุ่นล่าสุดจากหน้าเว็บ: /releases/latest ส่งต่อไป /releases/tag/v…, ขนาดไฟล์จากการขอไบต์แรก."""
+    with urllib.request.urlopen(urllib.request.Request(f"{SITE}/latest", headers=UA), timeout=timeout, context=_ctx()) as r:
+        page = r.geturl()
+    if "/tag/v" not in page:
+        return None
+    version = page.rsplit("/tag/v", 1)[1]; url = f"{SITE}/download/v{version}/{ASSET}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={**UA, "Range": "bytes=0-0"}), timeout=timeout, context=_ctx()) as r:
+        size = int(r.headers["Content-Range"].rsplit("/", 1)[1]) if r.status == 206 else int(r.headers["Content-Length"])
+    return Release(version, "", url, size, page)
 
 
 class HttpRangeFile(io.RawIOBase):
@@ -181,11 +198,18 @@ def download_update(rel: Release, progress: Callable[[str, int, int], bool] | No
 
 
 def pending_version(base: Path | None = None) -> str | None:
-    f = (base or app_dir()) / UPDATE_DIR / "_version.txt"
-    return f.read_text("ascii").strip() if f.exists() else None
+    """รุ่นที่โหลดครบแล้วแต่ยังย้ายเข้าที่ไม่หมด."""
+    stage = (base or app_dir()) / UPDATE_DIR; f = stage / "_version.txt"
+    if not f.exists():
+        return None
+    if not any(p.is_file() and p != f for p in stage.rglob("*")):      # ย้ายหมดแล้ว เหลือแต่โฟลเดอร์ที่ลบไม่ได้ตอนนั้น
+        shutil.rmtree(stage, ignore_errors=True)
+        return None
+    return f.read_text("ascii").strip()
 
 
 SCRIPT = "_apply_update.cmd"
+WAIT = 8                       # รอไฟล์โปรแกรมว่างกี่วินาที (ไม่ว่าง = เปิดรุ่นเดิมให้ใช้ก่อน จึงไม่ต้องรอนาน)
 
 
 def make_script(exe: str, restart: bool) -> str:
@@ -195,8 +219,20 @@ def make_script(exe: str, restart: bool) -> str:
         "@echo off",
         'cd /d "%~dp0"',
         "ping -n 3 127.0.0.1 >nul",  # รอโปรแกรมปิด
+        "set n=0",
+        # ตัวโปรแกรมยังเปิดอยู่ (ผู้ใช้อื่น/เครื่องอื่นเปิดจากโฟลเดอร์เดียวกัน) = Windows ล็อกไฟล์ไว้: ห้ามเริ่มย้าย ไม่งั้นได้สองรุ่นปนกัน
+        ":wait",
+        f'if not exist "{exe}" goto move',
+        f'2>nul (>>"{exe}" (call )) && goto move',
+        "set /a n+=1",
+        f"if %n% geq {WAIT} goto start",
+        "ping -n 2 127.0.0.1 >nul",
+        "goto wait",
+        ":move",
         f'robocopy "{UPDATE_DIR}" . /E /MOV /IS /IT /R:30 /W:1 /XF _version.txt /NFL /NDL /NJH /NJS >nul',
+        "if errorlevel 8 goto start",  # 8 ขึ้นไป = บางไฟล์ย้ายไม่ได้: เก็บส่วนที่เหลือไว้ย้ายต่อครั้งหน้า
         f'rmdir /s /q "{UPDATE_DIR}" 2>nul',
+        ":start",
     ]
     if restart:
         lines.append(f'start "" "%~dp0{exe}" --updated')

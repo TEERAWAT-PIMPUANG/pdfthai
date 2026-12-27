@@ -662,6 +662,35 @@ def _(b):
     return not bad, str(bad[:4] or "ok")
 
 
+@check("a drag ends where the button is let go, even if the last move never came or one from somewhere else slipped in: select an area or words, move and resize text, comments and pictures")
+def _(b):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    bad, done = [], 0
+
+    def look(w):
+        v = w.viewer; s = v.sel and (len(v.sel["idx"]), v.sel["area"] and [round(x) for x in v.sel["area"]])
+        return s, _words(w.doc[0]), [m[:3] for m in marks(w.doc[0])], [[round(x) for x in i["bbox"]] for i in w.doc[0].get_image_info()], [round(x) for p in v.paras_on(0) for x in p.frame], len(w.history)
+    for k, (name, mode, at, by) in enumerate((("area", "area", (300, 300), (120, 90)), ("words", "select", (62, 98), (60, 0)), ("text", "edittext", "frame", (90, 120)), ("text box size", "edittext", "side", (80, 0)),
+                               ("comment", "select", (110, 430), (90, 60)), ("picture", "edittext", (330, 480), (-60, 50)), ("line", "line", (300, 300), (120, 90)))):
+        got = []; odd = ("no last move", "a move from somewhere else")[k % 2]
+        for how in ("as usual", odd):
+            d = pymupdf.open(); p = d.new_page(width=W, height=H); _text(p, 60, 100, "Normal text here"); p.add_freetext_annot(pymupdf.Rect(60, 400, 180, 460), "BOX")
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20)); pix.set_rect(pix.irect, (10, 90, 200)); p.insert_image(pymupdf.Rect(300, 450, 360, 510), pixmap=pix)
+            w = b.win(pymupdf.open("pdf", d.tobytes()), size=(1100, 900)); h = Hand(b, w); h.mode(mode); v = w.viewer; pw = v.pages[0]; f = v.paras_on(0)[0].frame
+            s = h.at(*({"frame": (f.x0 + 20, f.y0), "side": (f.x1, (f.y0 + f.y1) / 2)}.get(at) if isinstance(at, str) else at)); e = s + h.at(*by); was = look(w)
+            QTest.mouseMove(pw, s); b.pump(8); QTest.mousePress(pw, Qt.LeftButton, Qt.NoModifier, s); QTest.mouseMove(pw, s + (e - s) * 0.4)
+            if how != "no last move":
+                QTest.mouseMove(pw, e)
+            if how.startswith("a move"):
+                QTest.mouseMove(pw, s + QPoint(1, 1))
+            QTest.mouseRelease(pw, Qt.LeftButton, Qt.NoModifier, e); b.pump(40); got.append(look(w)); b.close()
+        done += got[0] != was
+        if got[0] == was or got[1] != got[0]:
+            bad.append(f"{name}: does something {got[0] != was}, the same with {odd}: {got[1] == got[0]}")
+    return not bad, "; ".join(bad)[:700] or f"{done} kinds of drag"
+
+
 @check("text that lies sideways: told how to edit it, page and file untouched; after turning the page it can be edited, and a cancelled edit never asks to save")
 def _(b):
     bad = []; d = pymupdf.open(); p = d.new_page(width=W, height=H); _text(p, 60, 100, "Normal text here"); p.insert_text((200, 400), "SIDEWAYS label", rotate=90, fontname="ar", fontfile=latin_font(), fontsize=14)

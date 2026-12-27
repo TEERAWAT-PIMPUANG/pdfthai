@@ -31,4 +31,21 @@ ok = ((base / "old.txt").read_text() == "new" and (base / "_internal" / "lib.dll
       and (base / "keep.txt").exists() and not (base / updater.UPDATE_DIR).exists()
       and not (base / "_version.txt").exists() and not script.exists())
 print("apply script:", "PASS" if ok else "FAIL", sorted(str(p.relative_to(base)) for p in base.rglob("*")))
-sys.exit(0 if ok and rules else 1)
+
+
+# ไฟล์หนึ่งถูกโปรแกรมอื่นล็อกไว้ (แอนตี้ไวรัสกำลังสแกน): ต้องเก็บส่วนที่ย้ายไม่ได้ไว้ แล้วย้ายต่อครั้งหน้าจนครบ
+import ctypes
+from ctypes import wintypes
+k32 = ctypes.WinDLL("kernel32"); k32.CreateFileW.restype = wintypes.HANDLE; k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+stage = base / updater.UPDATE_DIR; stage.mkdir()
+for n in ("a.dll", "b.dll", "c.dll"):
+    (base / n).write_text("old"); (stage / n).write_text("newer")
+(stage / "_version.txt").write_text("9.9.9"); (base / "Other.exe").write_text("x")
+h = k32.CreateFileW(str(base / "b.dll"), 0x80000000, 0, None, 3, 0, None)       # เปิดแบบไม่ให้ใครแตะ
+run = lambda: (script.write_text(updater.make_script("Other.exe", restart=False).replace("/R:30", "/R:2"), encoding="ascii"), subprocess.run(["cmd", "/c", str(script)], check=False, timeout=90))
+state = lambda: ([(base / n).read_text() if n != "b.dll" or not held else "locked" for n in ("a.dll", "b.dll", "c.dll")], updater.pending_version(base))
+held = True; run(); first = state(); k32.CloseHandle(h); held = False; middle = state(); run(); last = state()
+kept = h not in (None, ctypes.c_void_p(-1).value) and first == (["newer", "locked", "newer"], "9.9.9") and middle[0][1] == "old" and last == (["newer"] * 3, None) and not stage.exists() and (base / "Other.exe").read_text() == "x"
+print("a locked file is replaced next time, not forgotten:", "PASS" if kept else "FAIL", first, middle, last)
+sys.exit(0 if ok and rules and kept else 1)

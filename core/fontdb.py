@@ -21,6 +21,7 @@ from .paths import app_dir
 # ตัวอักษรที่เก็บความกว้างไว้เทียบ: ASCII + ไทย
 _CPS = list(range(32, 127)) + list(range(0x0E01, 0x0E5C))
 _DB: dict | None = None
+_READ: dict = {}                    # ฟอนต์ที่อ่านแล้วในการเปิดครั้งนี้: หน้าจอต้องใช้ก่อนสแกนเบื้องหลังเสร็จ ไม่ต้องอ่านซ้ำ
 _NAMES: tuple = (None, {})          # (ฐานข้อมูลที่ใช้สร้าง, ชื่อ -> ไฟล์)
 _BASE14 = {"helv": "Helvetica (ฟอนต์มาตรฐาน PDF)", "hebo": "Helvetica Bold (ฟอนต์มาตรฐาน PDF)",
            "tiro": "Times (ฟอนต์มาตรฐาน PDF)", "tibo": "Times Bold (ฟอนต์มาตรฐาน PDF)",
@@ -137,15 +138,15 @@ def database() -> dict[str, dict]:
             except OSError:
                 continue
             key = str(f)
-            ent = cache.get(key)
+            ent = _READ.get(key) or cache.get(key)
             if ent and "mu" in ent and ent.get("mtime") == int(st.st_mtime) and ent.get("size") == st.st_size:
                 db[key] = ent
                 continue
             if st.st_size > 25 * 2**20:  # ฟอนต์จีน/ญี่ปุ่นขนาดใหญ่ ไม่ใช่เป้าหมาย
                 continue
             try:
-                fo = pymupdf.Font(fontfile=key); names = sfnt_names(key)
-                db[key] = {"name": true_name(fo.name, names), "mu": fo.name, "ps": names.get(6, ""), "mtime": int(st.st_mtime), "size": st.st_size,
+                fo = pymupdf.Font(fontbuffer=f.read_bytes()); names = sfnt_names(key)     # ห้าม fontfile=: MuPDF อ่านดิสก์โดยไม่ปล่อย GIL หน้าจอค้างจนอ่านจบ
+                db[key] = _READ[key] = {"name": true_name(fo.name, names), "mu": fo.name, "ps": names.get(6, ""), "mtime": int(st.st_mtime), "size": st.st_size,
                            "bold": bool(fo.is_bold), "italic": bool(fo.is_italic), "w": _widths(fo)}
                 changed = True
             except Exception:

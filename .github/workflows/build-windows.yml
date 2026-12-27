@@ -107,6 +107,12 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path dist\PDFThai -DestinationPath PDFThai-windows.zip
 
+      # ด่านสุดท้ายก่อนปล่อย: ตัวที่แจกอยู่ตอนนี้ต้องอัปเดตตัวเองเป็น zip ก้อนนี้ได้ และตัวใหม่ต้องพาไปรุ่นถัดไปได้
+      - name: Test the real update (published program -> this zip -> following version)
+        shell: pwsh
+        timeout-minutes: 20
+        run: python tests\ci_real_update_check.py PDFThai-windows.zip $env:APP_VERSION
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -120,3 +126,9 @@ jobs:
       - name: Check that the fixed download link gives this version
         shell: pwsh
         run: python tests\ci_link_check.py $env:APP_VERSION PDFThai-windows.zip
+
+      # ของจริงทั้งเส้นทาง: รุ่นที่แจกอยู่ก่อนหน้านี้ถาม GitHub จริง โหลด ติดตั้ง และเปิดใหม่เป็นรุ่นที่เพิ่งปล่อย
+      - name: Test that the previous version updates itself through the real GitHub
+        shell: pwsh
+        timeout-minutes: 15
+        run: python tests\ci_real_update_check.py --github $env:OLD_VERSION $env:APP_VERSION

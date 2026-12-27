@@ -302,6 +302,7 @@ class PageWidget(QLabel):
         self.para_size: dict | None = None           # กำลังลากลูกศรปรับขนาดกรอบข้อความ: {"para", "side", "start", "live": BoxDrag | None}
         self._grip = None                            # เมาส์ชี้ลูกศรด้านไหนของกรอบ (l r t b)
         self.para_drag: dict | None = None           # กำลังลากขอบกรอบข้อความ (โหมดแก้ไข): {"para", "start", "orig", "cur", "pix"}
+        self._mouse_at = None                        # ตำแหน่งเมาส์ล่าสุดที่คิดไปแล้ว
         self.setAlignment(Qt.AlignCenter)
         self.setFocusPolicy(Qt.ClickFocus)
         self.setMouseTracking(True)
@@ -317,7 +318,7 @@ class PageWidget(QLabel):
         return pymupdf.Rect(a, b).normalize()
 
     def mousePressEvent(self, e):
-        mode = self.viewer.mode
+        mode = self.viewer.mode; self._mouse_at = e.position()
         if e.button() == Qt.MiddleButton:   # กดล้อเมาส์ค้างแล้วลาก = มือจับเลื่อนหน้า
             self.viewer.pan_start(e.globalPosition(), self); e.accept(); return
         typing = self._typing()
@@ -426,6 +427,7 @@ class PageWidget(QLabel):
         self.drag_path = [self.drag_start]
 
     def mouseMoveEvent(self, e):
+        self._mouse_at = e.position()
         if self.viewer.panning:
             self.viewer.pan_move(e.globalPosition()); return
         mode = self.viewer.mode
@@ -569,6 +571,8 @@ class PageWidget(QLabel):
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MiddleButton and self.viewer.panning:
             self.viewer.pan_end(); return
+        if e.button() == Qt.LeftButton and e.position() != self._mouse_at:     # การลากจบตรงจุดที่ปล่อย ไม่ใช่จุดสุดท้ายที่ได้ข่าวการขยับ
+            self.mouseMoveEvent(e)
         if self.para_size is not None:
             if e.button() == Qt.LeftButton:
                 self._size_done()
@@ -2559,7 +2563,10 @@ def _startup_update(files: list[str]) -> tuple[bool, str | None]:
         return True, None
     reopen = app_dir() / REOPEN_FILE
     pend = pending_version()
-    if pend and parse_version(pend) > parse_version(VERSION):   # โหลดค้างไว้จากครั้งก่อน -> ติดตั้งเลย
+    if pend and parse_version(pend) >= parse_version(VERSION):  # โหลดค้างไว้จากครั้งก่อน หรือย้ายไฟล์ไม่ครบ -> ติดตั้งเลย
+        if "--updated" in sys.argv:        # เพิ่งลองแล้วไม่สำเร็จ: เปิดให้ใช้ก่อน ไม่วนติดตั้งซ้ำ
+            sys.argv.remove("--updated")
+            return True, f"ยังติดตั้ง v{pend} ไม่ได้ เพราะไฟล์ของโปรแกรมถูกใช้อยู่ (ผู้ใช้อื่นหรือเครื่องอื่นเปิดจากโฟลเดอร์เดียวกัน) — เปิดใช้งาน v{VERSION} ไปก่อน จะลองใหม่ตอนเปิดครั้งถัดไป"
         restart = True
     elif "--updated" in sys.argv:          # เพิ่งอัปเดตเสร็จ ไม่ต้องตรวจซ้ำ
         return True, None
@@ -6964,11 +6971,14 @@ class MainWindow(QMainWindow):
         bar.hide()
         self.upd_bar, self.upd_rel = bar, None
 
-    def check_update(self, manual: bool):
-        if "--updated" in sys.argv and not manual:
+    def tell_updated(self):
+        """เปิดมาหลังติดตั้งรุ่นใหม่เสร็จ."""
+        if "--updated" in sys.argv:
             sys.argv.remove("--updated")
             self.log(TAG_OK, f"อัปเดตเป็น v{VERSION} เรียบร้อย")
             self.state_label.setText(tr(f"[สำเร็จ] อัปเดตเป็น v{VERSION} แล้ว"))
+
+    def check_update(self, manual: bool):
         if manual and getattr(self, "_install_on_exit", False) and self.upd_rel:
             QMessageBox.information(self, APP_NAME, tr(f"โหลด v{self.upd_rel.version} ไว้แล้ว — จะติดตั้งตอนปิดโปรแกรม\n(ตอนนี้ v{VERSION})"))
             return
@@ -7396,6 +7406,8 @@ def main():
     onscreen.open_window(w)
     if upd_warn:
         w.log(TAG_WARN, upd_warn); w.state_label.setText(tr("[เตือน] " + upd_warn))
+    else:
+        w.tell_updated()
     w.ipc = door.hand_over(w._ipc_receive)
     try:
         from core import winassoc
