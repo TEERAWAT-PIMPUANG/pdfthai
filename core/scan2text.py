@@ -153,7 +153,8 @@ FONT_PREF = ["Tahoma", "Leelawadee UI", "Microsoft Sans Serif", "Arial", "TH Sar
 
 def font_choices() -> list[tuple[str, str, str]]:
     """[(ชื่อ, ไฟล์ตัวธรรมดา, ไฟล์ตัวหนา)] ฟอนต์ในเครื่องที่น่าจะใช้กับเอกสาร + Sarabun ในตัวโปรแกรม."""
-    out = [("Sarabun (ในโปรแกรม)", str(app_dir() / "fonts" / "Sarabun-Regular.ttf"),
+    from .i18n import tr
+    out = [(tr("Sarabun (ในโปรแกรม)"), str(app_dir() / "fonts" / "Sarabun-Regular.ttf"),
             str(app_dir() / "fonts" / "Sarabun-Bold.ttf"))]
     try:
         from . import fontdb
@@ -164,7 +165,7 @@ def font_choices() -> list[tuple[str, str, str]]:
             name = ent["name"]
             base = name.replace(" Bold", "").replace(" Regular", "").strip()
             d = fam.setdefault(base, {})
-            d["b" if ent.get("bold") or name.endswith("Bold") else "r"] = path
+            d.setdefault("b" if ent.get("bold") or name.endswith("Bold") else "r", path)      # ของในเครื่องมาก่อนของที่มากับโปรแกรม
         pref = [f for f in FONT_PREF if f in fam] + sorted(f for f in fam if f not in FONT_PREF)
         for f in pref:
             d = fam[f]

@@ -766,9 +766,6 @@ def _(b):
             if max(sizes) - min(sizes) > 2:             # คอลัมน์ไม่สมดุล
                 bad.append((lang, sizes))
             blank = [c.label for c in tools if c.action_.icon().isNull()] + [c.label for c, _a in t.chips if c.chip and c.right_text()]     # แถบล่าง: คีย์ลัดเคยทับชื่อ
-            r = w.mode_actions["rect"].icon(); on = r.pixmap(18, 18, r.Mode.Normal, r.State.On).toImage()      # เครื่องมือที่เลือกอยู่: ไอคอนในเมนู (พื้นขาว) ต้องไม่เป็นสีขาว
-            if on != r.pixmap(18, 18, r.Mode.Normal, r.State.Off).toImage():
-                blank.append("white icon in menus")
             seen = [id(a) for _c, a in t.chips]
             if blank or len(seen) != len(set(seen)):
                 bad.append((lang, "no icon", blank))
@@ -2075,7 +2072,11 @@ def _(b):
         w._snapshot(); w.doc[0].insert_text((60, 300), "ADDED LATER"); w._changed("x", rebuild=False, pages=[0])
         w._snapshot(); st.doc = b.main.remove_pages(st.doc, [1], w.history[-1]["data"])[0]; w._changed("del")
         fk.out(".txt"); w.export_text(); t = Path(fk.save_to).read_text(encoding="utf-8-sig")
-    return done == ("ok", 2) and "SCANNED1" in t and "ADDED LATER" in t and "SCANNED2" not in t, repr(t)
+        from . import fontdb        # ฟอนต์ TH: วรรณยุกต์เหนือตัวสูงเป็นรหัสเฉพาะของฟอนต์ (U+F70B) เปิดใน Notepad แล้วเป็นกล่องเปล่า
+        e = pymupdf.open(); a = pymupdf.Archive(); a.add((fontdb.bundled_dir() / "THKrub-Regular.ttf").read_bytes(), "q.ttf")
+        e.new_page().insert_htmlbox((40, 40, 500, 90), "นำเข้า ปีนี้", css="@font-face{font-family:q;src:url(q.ttf)} *{font-family:q}", archive=a)
+        fk.out(".txt"); b.win(e).export_text(); th = Path(fk.save_to).read_text(encoding="utf-8-sig").strip()
+    return done == ("ok", 2) and "SCANNED1" in t and "ADDED LATER" in t and "SCANNED2" not in t and th == "นำเข้า ปีนี้", f"{t!r}, Thai: {th!r}"
 
 
 @check("recovery copy keeps the text being typed in any kind of box, and shows the box that is being edited")
@@ -2364,10 +2365,10 @@ def _(b):
     from PySide6.QtWidgets import QCheckBox, QLabel, QStyle, QStyleOptionButton
     from .dialogs import HeaderFooterDialog
     C, low, n = b.main.chrome, [], 0
-    keep = dict(C.P)
+    was = C.THEME
     try:
         for theme in ("light", "dark"):
-            C.P.update(C.THEMES[theme] if C.P is not C.THEMES[theme] else keep); C.apply_palette(b.qa)
+            C.use(theme, b.qa)
             w = b.win(pages_doc(2), size=(1280, 900))
             w._on_update_found(SimpleNamespace(version="99.0", notes="", page=""), False)
             for k in range(3):
@@ -2397,7 +2398,7 @@ def _(b):
                 low.append(f"{theme}: undone steps not shown {rows}")
             dlg.close(); b.close()
     finally:
-        C.P.update(keep); C.apply_palette(b.qa)
+        C.use(was, b.qa)
     return not low, str(low or f"{n} texts")
 
 
@@ -2486,7 +2487,7 @@ def _(b):
 
 
 def run_all() -> list[tuple[str, bool, str]]:
-    from . import selftest_basic, selftest_box, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
+    from . import selftest_basic, selftest_box, selftest_font, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text, selftest_theme  # noqa: F401  (ลงทะเบียนเทสต์ของที่อยู่บนหน้า / การแก้ข้อความ / บทเรียนเก่า)
     main = sys.modules["__main__"]
     if not hasattr(main, "MainWindow"):
         return [("window checks", True, "skipped (not run from app.py)")]
@@ -2495,7 +2496,7 @@ def run_all() -> list[tuple[str, bool, str]]:
     from . import chrome, onscreen
     onscreen.WATCH = False
     qa = QApplication.instance() or QApplication([])
-    qa.setStyle("Fusion"); chrome.apply_palette(qa)
+    qa.setStyle("Fusion"); chrome.apply(qa)
     out, keep, keep_local = [], os.environ.get("APPDATA"), os.environ.pop("LOCALAPPDATA", None)      # งานค้างของผู้ใช้จริงต้องไม่ถูกแตะ
     main.MainWindow.startup_checked = True
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
@@ -2511,6 +2512,7 @@ def run_all() -> list[tuple[str, bool, str]]:
                     b.close()
                 except Exception:
                     ok, diag = False, f"{diag} | close: {traceback.format_exc()}"
+                main._CLOSED.clear()             # แท็บที่เทสต์นี้ปิดไว้ ต้องไม่ถูก "เปิดแท็บคืน" ในเทสต์ถัดไป
                 out.append((name, bool(ok), f"{diag} ({time.monotonic() - t:.1f}s)"))
             app_mime = main.QMimeData(); app_mime.setData(main.PAGES_MIME, b"{}\n"); app_mime.setText("kept")
             cb = qa.clipboard(); cb.setMimeData(app_mime); main.release_clipboard()      # ปล่อยไว้ = โปรแกรมล้มตอนปิด

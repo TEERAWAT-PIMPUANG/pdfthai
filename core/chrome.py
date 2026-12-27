@@ -10,20 +10,34 @@ import re
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QTextLayout, QTextOption
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QComboBox, QCheckBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QScrollArea,
-                               QSizePolicy, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QAbstractButton, QComboBox, QCheckBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QScrollArea,
+                               QSizePolicy, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from .i18n import DIGITS, _load, _settings_path, tr
 
 # ---------------------------------------------------------------- ธีม
+# สีทุกสีของโปรแกรมอยู่ในสองตารางนี้เท่านั้น (LESSONS กฎ 25; ตัวตรวจใน core/selftest.py ไม่ให้เขียนสีที่ไฟล์อื่น):
+#   THEMES = หน้าต่าง ปุ่ม ไอคอน เมนู: ทุกชื่อมีค่าครบทั้งธีมสว่างและมืด อ่านผ่าน P["ชื่อ"] / color("ชื่อ")
+#   PAPER  = สิ่งที่วาดทับหน้ากระดาษ: กระดาษขาวเสมอไม่ว่าธีมไหน จึงใช้ค่าเดียว อ่านผ่าน paper("ชื่อ")
 THEMES = {
-    "light": dict(bg="#f2f2f7", bar="#ffffff", line="#d8d8dd", ink="#1c1c1e", sub="#6c6c70", seg="#e3e3e8",
+    "light": dict(bg="#f2f2f7", bar="#ffffff", line="#d8d8dd", ink="#1c1c1e", sub="#636366", seg="#e3e3e8",
                   segon="#ffffff", chip="#f2f2f7", hover="#e5e5ea", stage="#e9e9ee", accent="#0066d6",
-                  soft="#dbe8fb", field="#ffffff", dis="#aeaeb2", tint="#0066d6", card="#ffffff"),
-    "dark": dict(bg="#000000", bar="#1c1c1e", line="#38383a", ink="#f2f2f7", sub="#98989f", seg="#2c2c2e",
+                  soft="#dbe8fb", field="#ffffff", dis="#aeaeb2", tint="#0066d6", card="#ffffff",
+                  onaccent="#ffffff", track="#e3e3e8", scroll="#6e6e73", scrollon="#48484a", shade="#46000000"),
+    "dark": dict(bg="#000000", bar="#1c1c1e", line="#38383a", ink="#f2f2f7", sub="#a6a6ad", seg="#2c2c2e",
                  segon="#636366", chip="#2c2c2e", hover="#3a3a3c", stage="#111113", accent="#0066d6",
-                 soft="#16314f", field="#2c2c2e", dis="#636366", tint="#6cb0ff", card="#2c2c2e"),
+                 soft="#16314f", field="#2c2c2e", dis="#636366", tint="#6cb0ff", card="#2c2c2e",
+                 onaccent="#ffffff", track="#1c1c1e", scroll="#98989f", scrollon="#d1d1d6", shade="#8c000000"),
 }
+PAPER = dict(
+    sheet="#ffffff", ink="#000000", hit="#005aff",                       # กระดาษ, เส้น/จุดจับ, กรอบของสิ่งที่ชี้หรือเลือก
+    dots="#969696", old="#6e6e6e", check="#282828",                      # กรอบย่อหน้า, ที่เดิมของสิ่งที่ลาก/กรอบรูป, คำที่ให้ตรวจ
+    fade="#aaffffff", area="#2d000000", picked="#50006eff", tag="#e6ffffff",   # จางที่เดิม, พื้นที่ที่เลือก, ข้อความที่เลือก, พื้นป้าย
+    typing="#0a64d6", guide="#8e8e93",                                   # กรอบช่องที่กำลังพิมพ์, เส้นประของกล่องที่ไม่มีกรอบ
+    note="#fffde7", noteline="#333333", words="#1c1c1e", edge="#999999", # กล่องโน้ต
+    hover="#dde6f5", desk="#6b6b6b", margin="#a0a0a0",                   # ปุ่มหมุนบนภาพย่อ, พื้นหลังตัวอย่างพิมพ์, ขอบที่พิมพ์ไม่ถึง
+    pen="#0a146e", base="#c8c8c8",                                       # หมึกลายเซ็น, เส้นบรรทัดของช่องเซ็น
+    changed="#0b57d0", gone="#1c1c1e", drawn="#6a1b9a", now="#5fffe828") # หน้าเปรียบเทียบ: แก้/เพิ่ม, หาย/ย้าย, รูปหรือเส้น, จุดที่กำลังดู
 
 
 def get_theme() -> str:
@@ -39,19 +53,38 @@ def set_theme(theme: str) -> None:
 
 
 THEME = get_theme()
-P = THEMES[THEME]
+P = dict(THEMES[THEME])          # สีของธีมที่ใช้อยู่ (ค่าเดียวที่ทั้งโปรแกรมอ่าน)
 
 
-def apply_palette(app) -> None:
-    """สีพื้นฐานของ Qt (กล่องโต้ตอบ ช่องกรอก รายการ) ให้เข้ากับธีม."""
-    pal = QPalette()
-    c = lambda k: QColor(P[k])
+def color(name: str) -> QColor:
+    """สีของหน้าต่างตามธีมที่ใช้อยู่."""
+    return QColor(P[name])
+
+
+def paper(name: str) -> QColor:
+    """สีของสิ่งที่วาดทับหน้ากระดาษ (เหมือนกันทุกธีม)."""
+    return QColor(PAPER[name])
+
+
+def use(theme: str, app=None) -> None:
+    """เปลี่ยนตารางสีของหน้าต่างที่จะเปิดต่อจากนี้ (ตัวตรวจธีมใช้; ผู้ใช้เปลี่ยนธีม = เปิดโปรแกรมใหม่)."""
+    global THEME
+    THEME = theme; P.clear(); P.update(THEMES[theme])
+    if app is not None:
+        apply(app)
+
+
+def apply(app) -> None:
+    """ใช้ธีมกับทั้งโปรแกรม ครั้งเดียวตอนเปิด: ทุกหน้าต่าง (รวมหน้าต่างที่จะเพิ่มในอนาคต) ได้ตารางสีเดียวกันโดยไม่ต้องสั่งเอง."""
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark if THEME == "dark" else Qt.ColorScheme.Light)      # แถบหัวหน้าต่างและสิ่งที่ Qt วาดเอง
+    c = color
+    pal = QPalette(c("chip"), c("bar"))           # ทุกช่องสีมาจากตาราง ไม่เหลือช่องไหนให้ Windows เลือกเอง
     pal.setColor(QPalette.Window, c("bar")); pal.setColor(QPalette.WindowText, c("ink"))
     pal.setColor(QPalette.Base, c("field")); pal.setColor(QPalette.AlternateBase, c("chip"))
     pal.setColor(QPalette.Text, c("ink")); pal.setColor(QPalette.Button, c("chip"))
     pal.setColor(QPalette.ButtonText, c("ink")); pal.setColor(QPalette.ToolTipBase, c("bar"))
     pal.setColor(QPalette.ToolTipText, c("ink")); pal.setColor(QPalette.PlaceholderText, c("sub"))
-    pal.setColor(QPalette.Highlight, c("accent")); pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+    pal.setColor(QPalette.Highlight, c("accent").darker(112)); pal.setColor(QPalette.HighlightedText, c("onaccent"))
     pal.setColor(QPalette.Link, c("tint"))
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
         pal.setColor(QPalette.Disabled, role, c("dis"))
@@ -59,6 +92,13 @@ def apply_palette(app) -> None:
     box = QPalette(pal); box.setColor(QPalette.Window, c("sub").lighter(140))     # Fusion วาดกรอบช่องติ๊กจากสี Window (เข้มลง 1.4 เท่า):
     for cls in ("QCheckBox", "QRadioButton"):                                      # ธีมมืดกรอบกลืนกับพื้นจนมองไม่เห็นช่อง
         app.setPalette(box, cls)
+    app.setStyleSheet(qss())
+
+
+def tool_bar(title: str, name: str) -> QToolBar:
+    """แถบเครื่องมือที่ใช้สไตล์ของชื่อนี้. QToolBar วัดระยะขอบตั้งแต่ถูกสร้าง (ยังไม่มีชื่อ) แล้วไม่วัดใหม่: ต้องสั่งวัดหลังตั้งชื่อ."""
+    b = QToolBar(title); b.setObjectName(name); st = b.style(); st.unpolish(b); st.polish(b)
+    QApplication.sendEvent(b, QEvent(QEvent.StyleChange)); return b
 
 
 def _arrow_files() -> dict:
@@ -69,7 +109,7 @@ def _arrow_files() -> dict:
     d = Path(tempfile.gettempdir()) / "pdfthai_ui"
     d.mkdir(parents=True, exist_ok=True)
     out = {}
-    for name, pts in (("up", "2,8 6,4 10,8"), ("down", "2,4 6,8 10,4")):
+    for name, pts in (("up", "2,8 6,4 10,8"), ("down", "2,4 6,8 10,4"), ("left", "8,2 4,6 8,10"), ("right", "4,2 8,6 4,10"), ("cross", "1.5,1.5 10.5,10.5 6,6 10.5,1.5 1.5,10.5")):
         for state, col in (("", P["ink"]), ("_dis", P["dis"])):
             f = d / f"{name}{state}_{col.lstrip('#')}.svg"
             if not f.exists():
@@ -82,7 +122,27 @@ def _arrow_files() -> dict:
 
 def qss() -> str:
     a = _arrow_files()
-    return _QSS % P + """
+    return _QSS % dict(P, **a, **{"p_" + k: v for k, v in PAPER.items()}) + """
+QScrollBar { background:%(track)s; border:none; }
+QScrollBar:vertical { width:14px; margin:14px 0; }
+QScrollBar:horizontal { height:14px; margin:0 14px; }
+QScrollBar::handle { background:%(scroll)s; border-radius:4px; }
+QScrollBar::handle:vertical { min-height:32px; margin:0 2px; }
+QScrollBar::handle:horizontal { min-width:32px; margin:2px 0; }
+QScrollBar::handle:hover, QScrollBar::handle:pressed { background:%(scrollon)s; }
+QScrollBar::add-page, QScrollBar::sub-page { background:transparent; }
+QScrollBar::add-line, QScrollBar::sub-line { background:%(track)s; border:none; subcontrol-origin:margin; }
+QScrollBar::add-line:hover, QScrollBar::sub-line:hover { background:%(hover)s; }
+QScrollBar::add-line:vertical { height:14px; subcontrol-position:bottom; }
+QScrollBar::sub-line:vertical { height:14px; subcontrol-position:top; }
+QScrollBar::add-line:horizontal { width:14px; subcontrol-position:right; }
+QScrollBar::sub-line:horizontal { width:14px; subcontrol-position:left; }
+QScrollBar::up-arrow { image:url(%(up)s); width:10px; height:10px; }
+QScrollBar::down-arrow { image:url(%(down)s); width:10px; height:10px; }
+QScrollBar::left-arrow { image:url(%(left)s); width:10px; height:10px; }
+QScrollBar::right-arrow { image:url(%(right)s); width:10px; height:10px; }
+QAbstractScrollArea::corner { background:%(track)s; border:none; }
+QFrame#selbar QToolButton::menu-arrow { image:url(%(down)s); width:10px; height:10px; }
 QSpinBox, QDoubleSpinBox { padding-right:24px; }
 QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:22px;
     border-left:1px solid %(line)s; border-bottom:1px solid %(line)s; border-top-right-radius:8px; background:%(chip)s; }
@@ -98,11 +158,11 @@ QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:center rig
 QComboBox::down-arrow { image:url(%(down)s); width:11px; height:11px; }
 QComboBox::down-arrow:disabled { image:url(%(down_dis)s); }
 QFrame#busyCard { background:%(bar)s; border:1px solid %(line)s; border-radius:14px; }
-QWidget#busyShade { background:rgba(0,0,0,70); }
+QWidget#busyShade { background:%(shade)s; }
 QLabel#busyPct { font-size:22px; font-weight:bold; color:%(ink)s; }
 QLabel#busyTitle { font-weight:bold; color:%(ink)s; }
 QProgressBar#busyBar { border:none; background:%(hover)s; border-radius:3px; }
-QProgressBar#busyBar::chunk { background:%(accent)s; border-radius:3px; }
+QProgressBar#busyBar::chunk { background:%(tint)s; border-radius:3px; }
 """ % dict(P, **a)
 
 
@@ -125,7 +185,7 @@ QToolButton#filesBtn:hover { background:%(hover)s; }
 QFrame#toolGroup { background:%(chip)s; border-radius:12px; }
 QFrame#toolGroup QToolButton { border:none; border-radius:9px; padding:1px 3px; min-width:56px; color:%(ink)s; background:transparent; }
 QFrame#toolGroup QToolButton:hover { background:%(hover)s; }
-QFrame#toolGroup QToolButton:checked { background:%(accent)s; color:#ffffff; font-weight:bold; }
+QFrame#toolGroup QToolButton:checked { background:%(accent)s; color:%(onaccent)s; font-weight:bold; }
 QFrame#toolGroup QToolButton:disabled { color:%(dis)s; background:transparent; font-weight:normal; }
 QFrame#toolGroup QToolButton[popupMode="1"] { padding-right:14px; }
 QFrame#toolGroup QToolButton::menu-button { border:none; width:14px; }
@@ -133,7 +193,7 @@ QFrame#toolSep { background:%(line)s; }
 QToolButton#flat { border:none; border-radius:8px; padding:4px 6px; color:%(ink)s; background:transparent; }
 QToolButton#flat:hover { background:%(hover)s; }
 QToolButton#flat:disabled { color:%(dis)s; }
-QPushButton#pill { background:%(accent)s; color:#ffffff; border:none; border-radius:0; border-top-left-radius:14px; border-bottom-left-radius:14px; padding:5px 12px 5px 18px; min-height:18px; font-weight:bold; }
+QPushButton#pill { background:%(accent)s; color:%(onaccent)s; border:none; border-radius:0; border-top-left-radius:14px; border-bottom-left-radius:14px; padding:5px 12px 5px 18px; min-height:18px; font-weight:bold; }
 QToolButton#pillMore { background:%(accent)s; border:none; border-radius:0; border-top-right-radius:14px; border-bottom-right-radius:14px; min-width:24px; padding:0 4px 0 0; }
 QToolButton#pillMore::menu-indicator { image:none; width:0; }
 QPushButton#pill:disabled, QToolButton#pillMore:disabled { background:%(hover)s; color:%(dis)s; }
@@ -150,7 +210,9 @@ QFrame#pill2 QComboBox { border:none; background:transparent; min-width:96px; }
 QLineEdit#searchField { background:%(seg)s; border:none; border-radius:9px; padding:5px 8px; color:%(ink)s; }
 QLineEdit#searchField:focus { border:2px solid %(accent)s; }
 QTabWidget::pane { border:none; }
-QDockWidget { color:%(ink)s; }
+QDockWidget { color:%(ink)s; titlebar-close-icon:url(%(cross)s); }
+QDockWidget::close-button { border:none; border-radius:4px; background:transparent; }
+QDockWidget::close-button:hover { background:%(hover)s; }
 QDockWidget::title { background:%(bar)s; padding:6px 8px; }
 QWidget#dockHead { background:%(bg)s; }
 QLabel#dockTitle { font-weight:bold; color:%(ink)s; }
@@ -160,12 +222,13 @@ QListWidget#thumbs::item:selected { background:transparent; border:3px solid %(a
 QStatusBar { background:%(bar)s; border-top:1px solid %(line)s; color:%(sub)s; }
 QStatusBar QLabel { color:%(ink)s; }
 QListWidget { background:%(field)s; border:1px solid %(line)s; border-radius:8px; color:%(ink)s; }
+QLineEdit, QTextEdit, QPlainTextEdit { placeholder-text-color:%(sub)s; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { border:1px solid %(line)s; border-radius:8px; padding:4px 8px; background:%(field)s; color:%(ink)s; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border:2px solid %(accent)s; }
 QPushButton { background:%(chip)s; color:%(ink)s; border:1px solid %(line)s; border-radius:9px; padding:6px 14px; }
 QPushButton:hover { background:%(hover)s; }
 QPushButton:disabled { color:%(dis)s; }
-QPushButton#okBtn { background:%(accent)s; color:#ffffff; border:none; font-weight:bold; }
+QPushButton#okBtn { background:%(accent)s; color:%(onaccent)s; border:none; font-weight:bold; }
 QPushButton#okBtn:disabled { background:%(hover)s; color:%(dis)s; }
 QFrame#card { background:%(card)s; border:1px solid %(line)s; border-radius:12px; }
 QWidget#inspector { background:%(bar)s; }
@@ -179,6 +242,7 @@ QLabel#brandName { font-size:22px; font-weight:bold; color:%(ink)s; }
 QMenu { background:%(bar)s; color:%(ink)s; border:1px solid %(line)s; padding:4px; }
 QMenu::item { padding:6px 26px 6px 22px; border:1px solid transparent; border-radius:6px; color:%(ink)s; background:transparent; }
 QMenu::item:selected { background:%(soft)s; border:1px solid %(accent)s; }
+QMenu::icon:checked { background:%(accent)s; border-radius:4px; }
 QMenu::item:disabled { color:%(dis)s; }
 QMenu::separator { height:1px; background:%(line)s; margin:4px 8px; }
 QMenuBar { background:%(bar)s; color:%(ink)s; }
@@ -187,13 +251,34 @@ QFrame#allTools QToolButton { background:transparent; border:1px solid transpare
 QFrame#toolCard { background:%(chip)s; border-radius:12px; }
 QFrame#allTools QToolButton:hover { background:%(hover)s; border-color:%(accent)s; }
 QFrame#allTools QToolButton:disabled { color:%(dis)s; background:transparent; font-weight:normal; }
-QFrame#allTools QToolButton:checked { background:%(accent)s; color:#ffffff; font-weight:bold; }
+QFrame#allTools QToolButton:checked { background:%(accent)s; color:%(onaccent)s; font-weight:bold; }
 QFrame#allTools QToolButton[chip="true"] { border:1px solid %(line)s; text-align:center; }
 QFrame#allTools QToolButton[chip="true"]:checked { background:%(hover)s; border:1px solid %(sub)s; color:%(ink)s; font-weight:bold; }
 QFrame#allTools QToolButton[first="true"], QFrame#allTools QToolButton:focus { border:2px solid %(accent)s; padding:0px 6px; }
 QLabel#grpTitle { color:%(sub)s; font-weight:bold; }
 QLabel#keyCap { background:%(bar)s; border:1px solid %(sub)s; border-radius:5px; color:%(ink)s; }
 QScrollArea#allScroll, QWidget#allBody { background:transparent; border:none; }
+QWidget#pages { background:%(stage)s; }
+QLabel#emptyHint { color:%(sub)s; font-size:18px; padding:80px; }
+QFrame#selbar { background:%(bar)s; border:1px solid %(line)s; border-radius:10px; }
+QFrame#selbar QToolButton { border:1px solid transparent; border-radius:7px; padding:4px 8px; color:%(ink)s; background:transparent; }
+QFrame#selbar QToolButton:hover { background:%(hover)s; border-color:%(accent)s; }
+QFrame#selbar QToolButton[popupMode="1"] { padding-right:22px; }
+QFrame#selbar QToolButton::menu-button { border:none; width:18px; }
+QToolBar#updbar { background:%(soft)s; border-bottom:1px solid %(line)s; }
+QDialog#card { background:%(bar)s; border:1px solid %(line)s; border-radius:14px; }
+QSlider::groove:horizontal { height:4px; background:%(hover)s; border-radius:2px; }
+QSlider::sub-page:horizontal { background:%(tint)s; border-radius:2px; }
+QSlider::handle:horizontal { background:%(scroll)s; width:16px; height:16px; margin:-6px 0; border-radius:8px; }
+QSlider::handle:horizontal:hover { background:%(scrollon)s; }
+QToolTip { background:%(bar)s; color:%(ink)s; border:1px solid %(sub)s; padding:3px 5px; }
+QFrame#noteed { background:%(p_note)s; border:2px solid %(p_noteline)s; border-radius:4px; }
+QFrame#noteed QLabel { color:%(p_words)s; }
+QFrame#noteed QPlainTextEdit { background:%(p_sheet)s; color:%(p_words)s; border:1px solid %(p_edge)s; }
+QWidget#rotBar QToolButton { background:%(p_sheet)s; color:%(p_words)s; border:1px solid %(p_noteline)s; border-radius:3px; font-size:15px; }
+QWidget#rotBar QToolButton:hover { background:%(p_hover)s; }
+QLabel#preview { background:%(p_desk)s; }
+QLabel#scanPic { background:%(p_sheet)s; border:1px solid %(p_edge)s; padding:2px; }
 """
 
 
@@ -215,7 +300,9 @@ ICONS = {
     "note": "M5 4h14v10l-6 6H5zM13 20v-6h6", "arrow": "M5 19L19 5M10 5h9v9", "line": "M5 19L19 5", "rect": "M4 6h16v12H4z",
     "ellipse": "M12 6c5 0 9 2.700 9 6s-4 6-9 6-9-2.700-9-6 4-6 9-6z", "pen": "M4 20l1.500-5L16 4.500l3.500 3.500L9 18.500zM14 6.500l3.500 3.500",
     "list": "M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01", "save": "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
-    "caret": "M6 9l6 6 6-6", "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z",
+    "caret": "M6 9l6 6 6-6", "copy": "M9 9h11v12H9zM15 9V3H4v12h5", "strikenote": "M4 5h16v11H9l-5 4zM8 10.500h8",
+    "up": "M12 20V5M6 11l6-6 6 6", "down": "M12 4v15M6 13l6 6 6-6", "fitw": "M3 5v14M21 5v14M6 12h12M9 9l-3 3 3 3M15 9l3 3-3 3",
+    "zoomin": "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4M11 8v6M8 11h6", "zoomout": "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4M8 11h6", "saveas": "M11 20H5V4h11l3 3v3M8 4v5h7V4M14 20l.8-3 4.700-4.700 2.200 2.200-4.700 4.700z",
     "saveother": "M4 4h7l3 3v9H4zM17 8h3v12H10v-1M9 8v5M6.500 10.500h5",
     "saveall": "M8 3h9l3 3v11H8zM11 3v4h5V3M11 17v-5h6v5M16 20.500H4V7", "merge": "M9 9h11v11H9zM15 9V4H4v11h5",
     "compare": "M3 4h7v16H3zM14 4h7v16h-7M5.500 9h2M16.500 9h2M16.500 13h2", "img2pdf": "M7 3h7l5 5v13H7zM14 3v5h5M9 18l3-4 2 2 1-1 2 3",
@@ -244,17 +331,29 @@ def _render(path: str, color: str, size: int) -> QPixmap:
     return pm
 
 
-def icon(name: str, size: int = 22, tint: bool = False, menu: bool = False, on_accent: bool = False) -> QIcon:
-    """ไอคอนเส้น: ปกติ = สีตัวอักษร (หรือสีเน้นถ้า tint), เลือกอยู่ = ขาว (บนพื้นทึบ), ใช้ไม่ได้ = เทา."""
+def icon(name: str, size: int = 22, tint: bool = False, on_accent: bool = False) -> QIcon:
+    """ไอคอนเส้น: ปกติ = สีตัวอักษร (หรือสีเน้นถ้า tint), เลือกอยู่ = ขาวบนพื้นทึบสีเน้น (ปุ่มและเมนูเหมือนกัน), ใช้ไม่ได้ = เทา."""
     d = ICONS[name]
     ic = QIcon()
-    base = _render(d, "#ffffff" if on_accent else P["tint"] if tint else P["ink"], size)      # on_accent: อยู่บนปุ่มสีเน้น
-    white = base if menu else _render(d, "#ffffff", size)      # menu: พื้นเมนูไม่ทึบ ไอคอนขาวจะมองไม่เห็น
+    base = _render(d, P["onaccent"] if on_accent else P["tint"] if tint else P["ink"], size)      # on_accent: อยู่บนปุ่มสีเน้น
+    white = _render(d, P["onaccent"], size)
     dis = _render(d, P["dis"], size)
     for mode in (QIcon.Normal, QIcon.Active):
         ic.addPixmap(base, mode, QIcon.Off); ic.addPixmap(white, mode, QIcon.On)
     ic.addPixmap(dis, QIcon.Disabled, QIcon.Off); ic.addPixmap(dis, QIcon.Disabled, QIcon.On)
     return ic
+
+
+def swatch(rgb, size: int = 14) -> QIcon:
+    """ช่องสีตัวอย่าง (สีของเอกสาร) มีเส้นกรอบเสมอ: สีที่ใกล้กับพื้นเมนูก็ยังเห็นว่าเป็นช่องสี. None = โปร่งใส (เส้นทแยง)."""
+    pm = QPixmap(size * 2, size * 2); pm.fill(Qt.transparent); pm.setDevicePixelRatio(2)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); p.setPen(color("sub"))
+    if rgb is None:
+        p.drawRect(1, 1, size - 3, size - 3); p.drawLine(2, size - 3, size - 3, 2)
+    else:
+        p.setBrush(QColor.fromRgbF(*rgb)); p.drawRoundedRect(1, 1, size - 3, size - 3, 3, 3)
+    p.end()
+    return QIcon(pm)
 
 
 # ---------------------------------------------------------------- หน้าต่าง "เครื่องมือทั้งหมด"
@@ -638,7 +737,7 @@ class _ToolItem(QToolButton):
         if self.right_text():
             p = QPainter(self)
             p.setFont(self._sc_font())
-            p.setPen(QColor("#ffffff") if self.isChecked() and not self.chip else QColor(P["sub"] if self.isEnabled() else P["dis"]))
+            p.setPen(color("onaccent" if self.isChecked() and not self.chip else "sub" if self.isEnabled() else "dis"))
             p.drawText(self.rect().adjusted(0, 0, -8, 0), Qt.AlignRight | Qt.AlignVCenter, self.right_text())
             p.end()
 
@@ -769,6 +868,25 @@ class StyleRow(QWidget):
         else:
             return False
         return True
+
+
+class WrapLabel(QLabel):
+    """ข้อความหลายบรรทัดในการ์ดของแผงขวา: จองความสูงครบทุกบรรทัดเอง
+    (Qt คิดความสูงการ์ดจากความกว้างของทั้งแผง ข้อความที่ขึ้นบรรทัดใหม่จึงแย่งที่ ช่องอื่นในการ์ดถูกบีบจนตัวหนังสือขาด)."""
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.setWordWrap(True)
+
+    def setText(self, t):
+        super().setText(t); self._fit()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e); self._fit()
+
+    def _fit(self):
+        self.setMinimumHeight(0)            # ค่าเก่าค้างอยู่ = ข้อความสั้นลงแล้วยังเหลือช่องว่าง
+        self.setMinimumHeight(max(0, self.heightForWidth(self.width())))
 
 
 def build_inspector(frame: QWidget, title: str, subtitle: str, font_box, font_label, size_box, style_row,

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFrame, QHBoxLayout,
     QCheckBox, QDialog, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
-    QStackedWidget, QStyle, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
+    QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
     QAbstractSpinBox, QTextEdit,
     QTableWidget, QTableWidgetItem, QHeaderView,
 )
@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from core.ocr import ocr_document, page_needs_ocr
-from core.textedit import BlockEditor, LineInfo, paragraphs_on_page
+from core.textedit import BlockEditor, LineInfo, paragraphs_on_page, shown_font
 from core import chrome
 from core.chrome import AllTools
 from core.find_ui import FindPanel
@@ -53,7 +53,7 @@ from core import onscreen, recent, recovery, safefile, start_ui
 from core import dialogs
 from core.i18n import tr, trs
 from core.keys import real_key, run_shortcut
-from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text
+from core.thaitext import FLAGS_TEXT, FLAGS_WORDS, clip_text, normalize_thai
 from core.paths import app_dir, find_tessdata, find_tesseract_exe
 from core import pagetools
 from core.blackout import LEFT, black_out
@@ -71,7 +71,7 @@ from core._version import VERSION
 # สถานะบอกด้วยข้อความเสมอ (ไม่ใช้สีอย่างเดียว)
 LAYER_TXT = {"front": "อยู่หน้าข้อความ", "back": "อยู่หลังข้อความ", None: "ไม่ทับข้อความ"}
 TAG_OK, TAG_WARN, TAG_ERR, TAG_INFO = "[สำเร็จ]", "[เตือน]", "[ผิดพลาด]", "[ข้อมูล]"
-HIT_PEN = QColor(0, 90, 255)
+HIT_PEN = chrome.paper("hit")
 COMMENT_MODES = ("highlight", "underline", "strike", "comment", "note", "arrow", "line", "rect", "ellipse", "pen")
 IMAGES_MAX = 20                                          # วาง/แทรกรูปได้ครั้งละกี่รูป
 EDIT_CONTENT = ("level", "edittext", "parmove", "pardelete", "objmove", "objdelete", "objlayer", "objreplace", "objocr", "pageocr")
@@ -89,7 +89,7 @@ ANN_TYPES = {"Highlight": "ไฮไลต์", "Underline": "ขีดเส้
              "Text": "โน้ต", "FreeText": "กล่องข้อความ", "Line": "เส้น/ลูกศร", "Square": "กรอบสี่เหลี่ยม",
              "Circle": "วงรี", "Ink": "ปากกา", "Polygon": "รูปหลายเหลี่ยม", "PolyLine": "เส้นหลายช่วง",
              "Stamp": "ตรา", "FileAttachment": "ไฟล์แนบ", "Caret": "แทรกข้อความ", "Sound": "เสียง"}        # กรอบผลค้นหา: น้ำเงิน
-SEL_PEN = QColor(0, 0, 0)           # กรอบที่กำลังลาก: ดำเส้นประ
+SEL_PEN = chrome.paper("ink")         # กรอบที่กำลังลาก: ดำเส้นประ
 MODES = {
     "pointer": "ชี้ (เครื่องมือหลัก) — ชี้ที่ตัวอักษร = เคอร์เซอร์ I ลากคลุมเพื่อเลือกข้อความ • ลากจากที่ว่าง = เลือกพื้นที่ "
                "(Ctrl+ลาก = เลือกพื้นที่ทับข้อความ) • ดับเบิลคลิก = เลือกคำ • คลิกคอมเมนต์/กล่องข้อความ = เลือก/ลากย้าย, Delete = ลบ",
@@ -114,19 +114,6 @@ MODES = {
 
 
 # หน้าตาโปรแกรม: สว่าง เรียบ ปุ่มที่เลือกอยู่ = กรอบหนา + ตัวหนา (ไม่ใช้สีอย่างเดียวบอกสถานะ)
-
-
-def glyph_icon(ch: str, size: int = 28) -> QIcon:
-    """ไอคอนจากตัวอักษร/สัญลักษณ์ — ใช้คู่กับข้อความกำกับเสมอ."""
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    f = QFont("Segoe UI Symbol"); f.setPixelSize(int(size * 0.75))
-    p.setFont(f)
-    p.setPen(QColor(40, 40, 40))
-    p.drawText(pm.rect(), Qt.AlignCenter, ch)
-    p.end()
-    return QIcon(pm)
 
 
 # ---------------------------------------------------------------- OCR worker
@@ -322,7 +309,6 @@ class PageWidget(QLabel):
         self.para_drag: dict | None = None           # กำลังลากขอบกรอบข้อความ (โหมดแก้ไข): {"para", "start", "orig", "cur", "pix"}
         self.setAlignment(Qt.AlignCenter)
         self.setFocusPolicy(Qt.ClickFocus)
-        self.setStyleSheet("background:white;")
         self.setMouseTracking(True)
 
     # พิกัดหน้าจอ -> พิกัด PDF
@@ -782,7 +768,7 @@ class PageWidget(QLabel):
     def _arrows(p: QPainter, f: QRectF, held: str | None = None):
         """ลูกศรชี้ออกกึ่งกลางขอบ 4 ด้าน (รูปทรงบอกทิศ ไม่ใช้สีบอก). held = ด้านที่กำลังชี้/ลาก: ใหญ่ขึ้น."""
         p.save(); p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor(255, 255, 255), 1.5)); p.setBrush(QBrush(HIT_PEN))
+        p.setPen(QPen(chrome.paper("sheet"), 1.5)); p.setBrush(QBrush(HIT_PEN))
         for k, (x, y) in boxsize.middle(f).items():
             n = 10.0 if k == held else 8.0
             dx, dy = {"l": (-1, 0), "r": (1, 0), "t": (0, -1), "b": (0, 1)}[k]
@@ -1052,6 +1038,7 @@ class PageWidget(QLabel):
         e.accept()
 
     def paintEvent(self, e):
+        p = QPainter(self); p.fillRect(e.rect(), chrome.paper("sheet")); p.end()     # กระดาษขาว (ห้ามใช้สไตล์: ไหลลงไปถึงเมนูคลิกขวา ตัวขาวบนพื้นขาวในธีมมืด)
         super().paintEvent(e)
         if not self.viewer.doc or self.index >= self.viewer.doc.page_count:      # หน้าถูกลบ/ย้ายแล้ว กำลังรอถูกแทนที่
             return
@@ -1075,7 +1062,7 @@ class PageWidget(QLabel):
             self._tag(p, fr, self.viewer.hit_tag)
         if self.viewer.mode == "edittext":
             # กรอบทุกกลุ่มข้อความ (เทาเส้นประ) แสดงทั้งตอนชี้และตอนกำลังแก้ (หน้าตาไม่เปลี่ยนเมื่อคลิกเข้าไป)
-            p.setPen(QPen(QColor(150, 150, 150), 1, Qt.DotLine))
+            p.setPen(QPen(chrome.paper("dots"), 1, Qt.DotLine))
             for pa in self.viewer.paras_on(self.index):
                 if ie is not None and tuple(pa.bbox) == tuple(ie.para.bbox):
                     continue
@@ -1095,7 +1082,7 @@ class PageWidget(QLabel):
                 for q in rv:
                     rr = q * page.rotation_matrix
                     qr = QRectF(rr.x0 * z - 2, rr.y0 * z - 2, rr.width * z + 4, rr.height * z + 4)
-                    p.setPen(QPen(QColor(40, 40, 40), 1.5, Qt.DashLine)); p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(chrome.paper("check"), 1.5, Qt.DashLine)); p.setBrush(Qt.NoBrush)
                     p.drawRect(qr)
                     self._tag(p, qr, "[ตรวจ]")
             d = self.para_drag
@@ -1120,8 +1107,8 @@ class PageWidget(QLabel):
                 self._arrows(p, sr, on)
             if d is not None:   # กำลังย้าย: ที่เดิมจาง + ภาพข้อความตามเมาส์ + ป้ายบอก
                 if d["cur"] != d["orig"]:
-                    p.fillRect(d["orig"], QColor(255, 255, 255, 170))
-                    p.setPen(QPen(QColor(110, 110, 110), 1, Qt.DotLine)); p.drawRect(d["orig"])
+                    p.fillRect(d["orig"], chrome.paper("fade"))
+                    p.setPen(QPen(chrome.paper("old"), 1, Qt.DotLine)); p.drawRect(d["orig"])
                     if d["pix"] is not None:
                         p.setOpacity(0.85); p.drawPixmap(d["cur"], d["pix"], QRectF(d["pix"].rect())); p.setOpacity(1)
                 p.setPen(QPen(HIT_PEN, 2, Qt.SolidLine)); p.setBrush(Qt.NoBrush)
@@ -1136,20 +1123,20 @@ class PageWidget(QLabel):
                 if ob is sel:
                     continue
                 r = self.disp_rect(ob.rect)
-                p.setPen(QPen(QColor(110, 110, 110), 1, Qt.DashDotLine)); p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(chrome.paper("old"), 1, Qt.DashDotLine)); p.setBrush(Qt.NoBrush)
                 p.drawRect(r)
                 self._tag(p, r, "รูป")
             if sel is not None:
                 d = self.obj_drag
                 r = d["cur"] if d else self.disp_rect(sel.rect)
                 if d and d["cur"] != d["orig"]:
-                    p.fillRect(d["orig"], QColor(255, 255, 255, 170))  # ตำแหน่งเดิมจางลง
-                    p.setPen(QPen(QColor(110, 110, 110), 1, Qt.DotLine)); p.drawRect(d["orig"])
+                    p.fillRect(d["orig"], chrome.paper("fade"))  # ตำแหน่งเดิมจางลง
+                    p.setPen(QPen(chrome.paper("old"), 1, Qt.DotLine)); p.drawRect(d["orig"])
                     if d["pix"] is not None:
                         p.setOpacity(0.85); p.drawPixmap(r, d["pix"], QRectF(d["pix"].rect())); p.setOpacity(1)
                 p.setPen(QPen(HIT_PEN, 2, Qt.SolidLine)); p.setBrush(Qt.NoBrush)
                 p.drawRect(r)
-                p.setPen(QPen(QColor(0, 0, 0), 1)); p.setBrush(QBrush(QColor(255, 255, 255)))
+                p.setPen(QPen(chrome.paper("ink"), 1)); p.setBrush(QBrush(chrome.paper("sheet")))
                 for c in self._corners(r).values():
                     p.drawRect(QRectF(c.x() - self.HANDLE, c.y() - self.HANDLE, self.HANDLE * 2, self.HANDLE * 2))
                 p.setBrush(Qt.NoBrush)
@@ -1169,8 +1156,8 @@ class PageWidget(QLabel):
             if rs:
                 r = rs["cur"]
             if d and d["cur"] != d["orig"]:
-                p.fillRect(d["orig"], QColor(255, 255, 255, 170))
-                p.setPen(QPen(QColor(110, 110, 110), 1, Qt.DotLine)); p.drawRect(d["orig"])
+                p.fillRect(d["orig"], chrome.paper("fade"))
+                p.setPen(QPen(chrome.paper("old"), 1, Qt.DotLine)); p.drawRect(d["orig"])
                 if d["pix"] is not None:
                     p.setOpacity(0.85); p.drawPixmap(r, d["pix"], QRectF(d["pix"].rect())); p.setOpacity(1)
             p.setPen(QPen(HIT_PEN, 2, Qt.DashLine)); p.setBrush(Qt.NoBrush)
@@ -1179,7 +1166,7 @@ class PageWidget(QLabel):
             if not it.parts:
                 p.drawRect(r if is_tb else r.adjusted(-2, -2, 2, 2))
             if is_tb and not d:   # จุดจับย่อ-ขยาย 8 จุด (มุม + กลางขอบ)
-                p.setPen(QPen(QColor(0, 0, 0), 1)); p.setBrush(QBrush(QColor(255, 255, 255)))
+                p.setPen(QPen(chrome.paper("ink"), 1)); p.setBrush(QBrush(chrome.paper("sheet")))
                 for c in self._box_handles(r).values():
                     p.drawRect(QRectF(c.x() - self.HANDLE + 1, c.y() - self.HANDLE + 1, self.HANDLE * 2 - 2, self.HANDLE * 2 - 2))
                 p.setBrush(Qt.NoBrush)
@@ -1202,10 +1189,10 @@ class PageWidget(QLabel):
         if sel and sel["page"] == self.index:
             if sel["area"] is not None:   # พื้นที่ที่เลือก: คลุมเทาเข้ม + เส้นประ + ป้ายข้อความ
                 r = self.disp_rect(sel["area"])
-                p.fillRect(r, QColor(0, 0, 0, 45))
-                p.setPen(QPen(QColor(0, 0, 0), 1, Qt.DashLine)); p.setBrush(Qt.NoBrush); p.drawRect(r)
+                p.fillRect(r, chrome.paper("area"))
+                p.setPen(QPen(SEL_PEN, 1, Qt.DashLine)); p.setBrush(Qt.NoBrush); p.drawRect(r)
             for rr in self.viewer.sel_rects():
-                p.fillRect(self.disp_rect(rr), QColor(0, 110, 255, 80))
+                p.fillRect(self.disp_rect(rr), chrome.paper("picked"))
         if self.viewer.mode in ("select", "area", "pointer", "edittext"):  # ช่องฟอร์ม: กรอบน้ำเงินเส้นประ
             fields = self.viewer.widgets_on(self.index)
             if fields:
@@ -1227,7 +1214,7 @@ class PageWidget(QLabel):
                 else:
                     p.drawRect(self.drag_rect)
             elif mode in ("area", "pointer"):
-                p.fillRect(self.drag_rect, QColor(0, 0, 0, 45))
+                p.fillRect(self.drag_rect, chrome.paper("area"))
                 p.setPen(QPen(SEL_PEN, 1, Qt.DashLine))
                 p.drawRect(self.drag_rect)
             else:
@@ -1249,8 +1236,8 @@ class PageWidget(QLabel):
         y = r.top() - up - h if r.top() - up - h >= 0 else r.top() - h if r.top() - h >= 0 else r.top()
         x = max(0.0, min(r.left(), p.window().width() - w - 1))       # กรอบชิดขอบขวาของหน้า: ป้ายไม่ถูกตัด
         box = QRectF(x, y, w, h)
-        p.fillRect(box, QColor(255, 255, 255, 230))
-        p.setPen(QPen(QColor(0, 0, 0), 1))
+        p.fillRect(box, chrome.paper("tag"))
+        p.setPen(QPen(chrome.paper("ink"), 1))
         p.drawRect(box)
         p.drawText(box, Qt.AlignCenter, text)
 
@@ -1266,17 +1253,13 @@ class SelBar(QFrame):
         super().__init__(viewer.container)
         self.viewer = viewer
         self.setObjectName("selbar")
-        P = chrome.P
-        self.setStyleSheet(f"#selbar{{background:{P['bar']}; border:1px solid {P['line']}; border-radius:10px;}}"
-                           f"QToolButton{{border:1px solid transparent; border-radius:7px; padding:4px 8px; color:{P['ink']};}}"
-                           f"QToolButton:hover{{background:{P['hover']}; border-color:{P['accent']};}}")
         h = QHBoxLayout(self); h.setContentsMargins(4, 3, 4, 3); h.setSpacing(2)
         self.buttons = {}
-        for key, glyph, text in (("sel_copy", "⧉", "คัดลอก"), ("sel_copyimg", "▣", "คัดลอกเป็นรูป"),
-                                 ("sel_highlight", "▤", "ไฮไลต์"), ("sel_underline", "U̲", "ขีดเส้นใต้"),
-                                 ("sel_strike", "S̶", "ขีดฆ่า"), ("sel_comment", "❝", "ขีดฆ่า + คอมเมนต์"),
-                                 ("sel_note", "✎", "โน้ต")):
-            b = QToolButton(); b.setText(tr(text)); b.setIcon(glyph_icon(glyph, 20))
+        for key, name, text in (("sel_copy", "copy", "คัดลอก"), ("sel_copyimg", "image", "คัดลอกเป็นรูป"),
+                                ("sel_highlight", "highlight", "ไฮไลต์"), ("sel_underline", "underline", "ขีดเส้นใต้"),
+                                ("sel_strike", "strike", "ขีดฆ่า"), ("sel_comment", "strikenote", "ขีดฆ่า + คอมเมนต์"),
+                                ("sel_note", "note", "โน้ต")):
+            b = QToolButton(); b.setText(tr(text)); b.setIcon(chrome.icon(name, 18)); b.setIconSize(QSize(18, 18))
             b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             b.clicked.connect(lambda _=False, k=key: self.run(k))
             h.addWidget(b); self.buttons[key] = b
@@ -1294,8 +1277,7 @@ class SelBar(QFrame):
     def _fill_hl(self):
         self.hl_menu.clear()
         for name, rgb in HL_COLORS:
-            pm = QPixmap(14, 14); pm.fill(QColor.fromRgbF(*rgb))
-            a = self.hl_menu.addAction(QIcon(pm), tr(("✓ " if name == HL["name"] else "    ") + name))
+            a = self.hl_menu.addAction(chrome.swatch(rgb), tr(("✓ " if name == HL["name"] else "    ") + name))
             a.triggered.connect(lambda _=False, n=name, c=rgb: self.run("sel_highlight", (n, c)))
 
     def update_labels(self):
@@ -1354,11 +1336,9 @@ class NoteEditor(QFrame):
         super().__init__(pw)
         self.closed, self.original = False, text
         self.setObjectName("noteed")
-        self.setStyleSheet("#noteed{background:#fffde7; border:2px solid #333; border-radius:4px;} #noteed QLabel{color:#1c1c1e;}")
         v = QVBoxLayout(self); v.setContentsMargins(6, 4, 6, 6); v.setSpacing(4)
         lab = QLabel(tr(title)); lab.setStyleSheet("font-weight:bold;"); v.addWidget(lab)      # แปลเดี๋ยวนี้: ความกว้างวัดก่อนกล่องโผล่
         self.edit = QPlainTextEdit(); self.edit.setPlaceholderText(tr("พิมพ์ข้อความที่นี่…"))
-        self.edit.setStyleSheet("background:white; color:#1c1c1e; border:1px solid #999;")
         self.edit.installEventFilter(self)
         if text:
             self.edit.setPlainText(text); self.edit.moveCursor(self.edit.textCursor().MoveOperation.End)
@@ -1440,7 +1420,6 @@ class DocViewer(QScrollArea):
         self._current = 0
         self.container = QWidget()
         self.container.setObjectName("pages")
-        self.container.setStyleSheet(f"#pages{{background:{chrome.P['stage']};}}")
         self.vbox = QVBoxLayout(self.container)
         self.vbox.setSpacing(14)
         self.vbox.setContentsMargins(20, 20, 20, 20)
@@ -1450,7 +1429,7 @@ class DocViewer(QScrollArea):
         self.setWidgetResizable(True)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self.placeholder = QLabel(tr("ลากไฟล์ PDF มาวาง หรือกด เปิดไฟล์ (Ctrl+O)"))
-        self.placeholder.setStyleSheet(f"color:{chrome.P['sub']}; font-size:18px; padding:80px;")
+        self.placeholder.setObjectName("emptyHint")
         self.placeholder.setAlignment(Qt.AlignCenter); self.vbox.addWidget(self.placeholder, 0, Qt.AlignHCenter)
         self.sel: dict | None = None     # {"page", "idx": ตัวอักษรที่เลือก, "area": กรอบพื้นที่ หรือ None}
         self._ptext: dict = {}
@@ -2043,13 +2022,11 @@ class ThumbList(QListWidget):
         self.setDragEnabled(True)
         self.viewport().setMouseTracking(True)
         self._hover_row = -1
-        self.rot_bar = QWidget(self.viewport())
+        self.rot_bar = QWidget(self.viewport()); self.rot_bar.setObjectName("rotBar")
         hb = QVBoxLayout(self.rot_bar); hb.setContentsMargins(0, 0, 0, 0); hb.setSpacing(4)
         for text, tip, deg in (("⟳", "หมุนขวา", 90), ("⟲", "หมุนซ้าย", -90)):   # ขวาอยู่บน ซ้ายอยู่ล่าง
             b = QToolButton(self.rot_bar); b.setText(tr(text)); b.setToolTip(tr(tip)); b.setAutoRaise(False)
             b.setFixedSize(26, 24)
-            b.setStyleSheet("QToolButton{background:white; color:#1c1c1e; border:1px solid #444; border-radius:3px; font-size:15px;}"
-                            "QToolButton:hover{background:#dde6f5;}")
             b.clicked.connect(lambda _=False, d=deg: self._rot_clicked(d))
             hb.addWidget(b)
         self.rot_bar.hide()
@@ -2208,6 +2185,16 @@ class ThumbList(QListWidget):
         if order != sorted(order):
             QTimer.singleShot(0, lambda: self.reordered.emit(order))   # หลังจบการลาก ค่อยเรียงไฟล์ใหม่
 
+    def _drop_text(self, fm, room: int) -> str:
+        """คำบนป้ายบอกที่วางหน้า: แบบเต็มถ้าที่พอ ไม่พอใช้แบบสั้น (แถบหน้าแคบเคยตัดหัวท้ายจนอ่านไม่ออก)."""
+        n = self._drop_at + 1
+        if self._drop_kind == "move":
+            sel = sorted(self.row(it) for it in self.selectedItems()); n -= sum(1 for r in sel if r < self._drop_at)
+            words = [tr(f"วางเป็นหน้า {n}") if len(sel) <= 1 else tr(f"วาง {len(sel)} หน้า เริ่มหน้า {n}"), tr(f"หน้า {n}")]
+        else:
+            words = [tr(f"แทรกที่นี่ (ก่อนหน้า {n})"), tr(f"ก่อนหน้า {n}")] if self._drop_at < self.count() else [tr("ต่อท้ายไฟล์")]
+        return next((t for t in words if fm.horizontalAdvance(t) <= room), words[-1])
+
     def paintEvent(self, e):
         super().paintEvent(e)
         if self._drop_at is None:
@@ -2224,21 +2211,17 @@ class ThumbList(QListWidget):
         p = QPainter(self.viewport())
         p.setRenderHint(QPainter.Antialiasing)
         W = self.viewport().width()
-        p.setPen(QPen(QColor(0, 0, 0), 3)); p.drawLine(8, y, W - 8, y)
-        p.setBrush(QColor(0, 0, 0)); p.setPen(Qt.NoPen)   # ลูกศรสองข้าง: เห็นตำแหน่งแทรกชัดแม้ไม่ดูสี
+        ink = chrome.color("ink")         # วาดบนพื้นของแถบหน้า (ไม่ใช่กระดาษ): สีตามธีม เดิมดำตายตัว ธีมมืดมองไม่เห็น
+        p.setPen(QPen(ink, 3)); p.drawLine(8, y, W - 8, y)
+        p.setBrush(ink); p.setPen(Qt.NoPen)   # ลูกศรสองข้าง: เห็นตำแหน่งแทรกชัดแม้ไม่ดูสี
         p.drawPolygon(QPolygon([QPoint(1, y - 6), QPoint(9, y), QPoint(1, y + 6)]))
         p.drawPolygon(QPolygon([QPoint(W - 1, y - 6), QPoint(W - 9, y), QPoint(W - 1, y + 6)]))
         f = p.font(); f.setBold(True); p.setFont(f)
-        if self._drop_kind == "move":   # แถบหน้าแคบ: บอกสั้นๆ ว่าจะกลายเป็นหน้าที่เท่าไร
-            sel = sorted(self.row(it) for it in self.selectedItems())
-            pos = self._drop_at - sum(1 for r in sel if r < self._drop_at) + 1
-            txt = tr(f"วางเป็นหน้า {pos}") if len(sel) <= 1 else tr(f"วาง {len(sel)} หน้า เริ่มหน้า {pos}")
-        else:
-            txt = tr(f"แทรกที่นี่ (ก่อนหน้า {self._drop_at + 1})") if self._drop_at < self.count() else tr("ต่อท้ายไฟล์")
+        txt = self._drop_text(p.fontMetrics(), W - 34)
         w = min(p.fontMetrics().horizontalAdvance(txt) + 10, W - 24)
         box = QRect((W - w) // 2, max(0, y - 9), w, 18)   # ป้ายคร่อมเส้น ไม่บังชื่อหน้า
         p.setBrush(Qt.NoBrush)
-        p.fillRect(box, QColor(255, 255, 255)); p.setPen(QPen(QColor(0, 0, 0), 1)); p.drawRect(box)
+        p.fillRect(box, chrome.color("bar")); p.setPen(QPen(ink, 1)); p.drawRect(box)
         p.drawText(box, Qt.AlignCenter, txt)
         p.end()
 
@@ -2255,7 +2238,7 @@ class ThumbList(QListWidget):
     def _target_icon(self) -> QSize:
         # คิดจากความกว้างของแถบเอง (เผื่อแถบเลื่อนไว้เสมอ) — ไม่ใช้ความกว้างที่เหลือหลังแถบเลื่อน
         # (เดิม: ภาพใหญ่ -> มีแถบเลื่อน -> ที่แคบลง -> ภาพเล็ก -> แถบเลื่อนหาย -> ภาพใหญ่ ... วนไปมา/ล้นแนวนอน)
-        sb = self.style().pixelMetric(QStyle.PM_ScrollBarExtent, None, self)
+        sb = self.verticalScrollBar().sizeHint().width()
         w = max(100, min(self.width() - 2 * self.frameWidth() - sb - 2 * self.spacing() - 22, 520))
         return QSize(w, int(w * 4 / 3))
 
@@ -2298,7 +2281,7 @@ class ThumbList(QListWidget):
             if key not in self._blank:
                 if len(self._blank) > 40:
                     self._blank.clear()
-                pm = QPixmap(max(1, q.width), max(1, q.height)); pm.fill(Qt.white); pm.setDevicePixelRatio(d); self._blank[key] = QIcon(pm)
+                pm = QPixmap(max(1, q.width), max(1, q.height)); pm.fill(chrome.paper("sheet")); pm.setDevicePixelRatio(d); self._blank[key] = QIcon(pm)
             self.item(i).setIcon(self._blank[key]); self._todo.add(i)
         except Exception:                # หน้าเสีย: ยังต้องมีช่องของมัน (เลขหน้าอื่นไม่เลื่อน)
             self.item(i).setIcon(QIcon()); self._todo.discard(i)
@@ -2509,8 +2492,6 @@ class StartupUpdate(QDialog):
     def __init__(self):
         super().__init__(None, Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setObjectName("card"); self.setFixedWidth(420)
-        self.setStyleSheet(f"QDialog#card{{background:{chrome.P['bar']}; border:1px solid {chrome.P['line']}; border-radius:14px;}}"
-                           f"QLabel{{color:{chrome.P['ink']};}} QLabel#sub{{color:{chrome.P['sub']};}}")
         v = QVBoxLayout(self); v.setContentsMargins(24, 20, 24, 20); v.setSpacing(10)
         t = QLabel(tr(f"PDFThai v{VERSION}")); t.setStyleSheet("font-size:17px; font-weight:bold;")
         self.msg = QLabel(tr("[กำลังตรวจ] ตรวจสอบอัปเดตก่อนเปิดโปรแกรม…")); self.msg.setWordWrap(True)
@@ -2726,7 +2707,6 @@ class MainWindow(QMainWindow):
         _WINDOWS.append(self)
         onscreen.guard(self)
         self.resize(onscreen.WIDTH, onscreen.HEIGHT)
-        self.setStyleSheet(chrome.qss())
         self.setAcceptDrops(True)
         self.stamp_path: Path | None = None
         self.mode = "pointer"           # เครื่องมือหลัก: ชี้ = เลือกข้อความ/พื้นที่/คอมเมนต์ได้ในตัวเดียว
@@ -3045,7 +3025,7 @@ class MainWindow(QMainWindow):
         a = QAction(tr(text), self)
         if icon is not None:
             a.setIcon(icon if isinstance(icon, QIcon) else
-                      (self.style().standardIcon(icon) if isinstance(icon, QStyle.StandardPixmap) else glyph_icon(icon)))
+                      chrome.icon(icon, 18))
         if shortcut:
             a.setShortcut(QKeySequence(shortcut))
         a.setToolTip(tr(tr(tip or text) + (f"  ({shortcut})" if shortcut else "")))
@@ -3055,9 +3035,8 @@ class MainWindow(QMainWindow):
         return a
 
     def _build_actions(self):
-        S = QStyle.StandardPixmap
-        self.a_open = self._act("เปิด", self.open_dialog, "Ctrl+O", S.SP_DialogOpenButton)
-        self.a_save = self._act("บันทึก", self.save, "Ctrl+S", S.SP_DialogSaveButton)
+        self.a_open = self._act("เปิด", self.open_dialog, "Ctrl+O", "open")
+        self.a_save = self._act("บันทึก", self.save, "Ctrl+S", "save")
         self.a_saveas = self._act("บันทึกเป็น…", self.save_as, "Ctrl+Shift+S")
         self.a_saveother = self._act("บันทึกเป็นอีกไฟล์…", self.save_another, "F12", None, "เก็บงานที่แก้เป็นไฟล์ใหม่ แล้วเปิดคู่กับต้นฉบับที่ยังไม่ถูกแก้")
         self.a_saveall = self._act("บันทึกทุกแท็บ", self.save_all, None, None, "บันทึกทุกไฟล์ที่แก้ไว้ในครั้งเดียว")
@@ -3070,35 +3049,35 @@ class MainWindow(QMainWindow):
         self.a_reopen = self._act("เปิดแท็บที่เพิ่งปิด", self.reopen_tab, "Ctrl+Shift+T")
         self.a_next_tab = self._act("แท็บถัดไป", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % max(self.tabs.count(), 1)), "Ctrl+Tab")
         self.a_prev_tab = self._act("แท็บก่อนหน้า", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() - 1) % max(self.tabs.count(), 1)), "Ctrl+Shift+Tab")
-        self.a_print = self._act("พิมพ์…", self.print_doc, "Ctrl+P", "⎙", "พิมพ์เอกสาร")
-        self.a_stamp = self._act("ลายเซ็น/ตรายาง", self.choose_stamp, "S", "✍", "วางลายเซ็นหรือตรายางจากคลัง")
-        self.a_security = self._act("รหัสผ่าน/สิทธิ์…", self.set_security, None, "🔒", "ตั้งรหัสเปิดไฟล์ / จำกัดการพิมพ์-คัดลอก-แก้ไข")
-        self.a_watermark = self._act("ลายน้ำ…", self.add_watermark, None, "◈")
-        self.a_hf = self._act("หัว-ท้ายกระดาษ / เลขหน้า…", self.add_header_footer, None, "#", "หัว-ท้ายกระดาษ, เลขหน้า, เลข Bates")
-        self.a_img2pdf = self._act("สร้าง PDF จากรูปภาพ…", self.images_to_pdf, None, "▨")
-        self.a_clearform = self._act("ล้างค่าในฟอร์ม", self.clear_form, None, "⌫")
-        self.a_merge = self._act("รวมไฟล์", self.merge_files, None, "⧉", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้ (ยังไม่เปิดไฟล์ = รวมเป็นไฟล์ใหม่)")
-        self.a_compare = self._act("เปรียบเทียบไฟล์…", lambda: self.compare_files(), "Ctrl+Shift+D", "⇆", "เทียบ 2 ไฟล์วางคู่กัน บอกคำ/ตัวเลข/ภาพที่ต่างกันทุกจุด")
-        self.a_insert = self._act("แทรกหน้าจากไฟล์…", self.insert_from_file, None, "⤓")
-        self.a_extract = self._act("แยกหน้าที่เลือก…", self.extract_pages, None, "⤴")
-        self.a_rot_l = self._act("หมุนซ้าย", lambda: self.rotate(-90), "Ctrl+Shift+-", "↺")
-        self.a_rot_r = self._act("หมุนขวา", lambda: self.rotate(90), "Ctrl+Shift+=", "↻")
-        self.a_delete = self._act("ลบหน้า", self.delete_pages, None, "✕", "ลบหน้าที่เลือกในแถบหน้า (หรือหน้าปัจจุบัน)")
-        self.a_blank = self._act("แทรกหน้าว่าง", self.insert_blank, None, "▭")
-        self.a_ocr = self._act("OCR ภาษาไทย", self.run_ocr, "Ctrl+R", "◎", "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้")
+        self.a_print = self._act("พิมพ์…", self.print_doc, "Ctrl+P", "print", "พิมพ์เอกสาร")
+        self.a_stamp = self._act("ลายเซ็น/ตรายาง", self.choose_stamp, "S", "sign", "วางลายเซ็นหรือตรายางจากคลัง")
+        self.a_security = self._act("รหัสผ่าน/สิทธิ์…", self.set_security, None, "lock", "ตั้งรหัสเปิดไฟล์ / จำกัดการพิมพ์-คัดลอก-แก้ไข")
+        self.a_watermark = self._act("ลายน้ำ…", self.add_watermark, None, "drop")
+        self.a_hf = self._act("หัว-ท้ายกระดาษ / เลขหน้า…", self.add_header_footer, None, "hf", "หัว-ท้ายกระดาษ, เลขหน้า, เลข Bates")
+        self.a_img2pdf = self._act("สร้าง PDF จากรูปภาพ…", self.images_to_pdf, None, "img2pdf")
+        self.a_clearform = self._act("ล้างค่าในฟอร์ม", self.clear_form, None, "clear")
+        self.a_merge = self._act("รวมไฟล์", self.merge_files, None, "merge", "รวม PDF หลายไฟล์ต่อท้ายเอกสารนี้ (ยังไม่เปิดไฟล์ = รวมเป็นไฟล์ใหม่)")
+        self.a_compare = self._act("เปรียบเทียบไฟล์…", lambda: self.compare_files(), "Ctrl+Shift+D", "compare", "เทียบ 2 ไฟล์วางคู่กัน บอกคำ/ตัวเลข/ภาพที่ต่างกันทุกจุด")
+        self.a_insert = self._act("แทรกหน้าจากไฟล์…", self.insert_from_file, None, "insert")
+        self.a_extract = self._act("แยกหน้าที่เลือก…", self.extract_pages, None, "extract")
+        self.a_rot_l = self._act("หมุนซ้าย", lambda: self.rotate(-90), "Ctrl+Shift+-", "rotl")
+        self.a_rot_r = self._act("หมุนขวา", lambda: self.rotate(90), "Ctrl+Shift+=", "rotr")
+        self.a_delete = self._act("ลบหน้า", self.delete_pages, None, "trash", "ลบหน้าที่เลือกในแถบหน้า (หรือหน้าปัจจุบัน)")
+        self.a_blank = self._act("แทรกหน้าว่าง", self.insert_blank, None, "blank")
+        self.a_ocr = self._act("OCR ภาษาไทย", self.run_ocr, "Ctrl+R", "ocr", "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้")
         self.a_ocr_all = self._act("OCR ทุกแท็บที่เปิดอยู่", self.run_ocr_all, "Ctrl+Shift+R", None,
                                    "อ่านทุกไฟล์ที่เปิดอยู่ในหน้าต่างนี้ในครั้งเดียว — หน้าที่มีข้อความแล้วข้าม")
-        self.a_compress = self._act("ลดขนาดไฟล์", self.compress, None, "⇲")
-        self.a_repair = self._act("ซ่อมและบันทึก", self.save_as, None, "✚", "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง")
-        self.a_txt = self._act("ส่งออกข้อความ…", self.export_text, "Ctrl+E", "≡")
-        self.a_comments = self._act("รายการคอมเมนต์", lambda: self._show_comments(), "Ctrl+Shift+M", "☰",
+        self.a_compress = self._act("ลดขนาดไฟล์", self.compress, None, "shrink")
+        self.a_repair = self._act("ซ่อมและบันทึก", self.save_as, None, "repair", "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง")
+        self.a_txt = self._act("ส่งออกข้อความ…", self.export_text, "Ctrl+E", "txt")
+        self.a_comments = self._act("รายการคอมเมนต์", lambda: self._show_comments(), "Ctrl+Shift+M", "list",
                                     "ดูคอมเมนต์ทั้งหมดในไฟล์ — ไปที่หน้า, แก้ข้อความ, ลบ")
-        self.a_img = self._act("ส่งออกเป็นรูปภาพ…", self.export_images, None, "▣")
-        self.a_undo = self._act("เลิกทำ", self.undo, "Ctrl+Z", "↶", "ย้อนกลับ 1 ขั้น")
-        self.a_redo = self._act("ทำซ้ำ", self.redo, "Ctrl+Y", "↷", "ทำซ้ำขั้นที่ย้อนไป")
+        self.a_img = self._act("ส่งออกเป็นรูปภาพ…", self.export_images, None, "image")
+        self.a_undo = self._act("เลิกทำ", self.undo, "Ctrl+Z", "undo", "ย้อนกลับ 1 ขั้น")
+        self.a_redo = self._act("ทำซ้ำ", self.redo, "Ctrl+Y", "redo", "ทำซ้ำขั้นที่ย้อนไป")
         self.a_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         self.a_history = self._act("ประวัติการแก้ไข", lambda: (self.dock_history.show(), self.dock_history.raise_()),
-                                   "Ctrl+H", "☷", "ดูทุกขั้นที่แก้ไข แล้วคลิกเพื่อย้อนกลับ")
+                                   "Ctrl+H", "history", "ดูทุกขั้นที่แก้ไข แล้วคลิกเพื่อย้อนกลับ")
         self.a_replace = self._act("ค้นหา/แทนที่", lambda: self._show_find(True), "Ctrl+Shift+F", None,
                                    "ค้นหาในทุกไฟล์ที่เปิดอยู่ และแทนที่คำในไฟล์นี้หลายแห่งในครั้งเดียว")
         self.a_props = self._act("คุณสมบัติเอกสาร", self.show_props, "Ctrl+D")
@@ -3106,35 +3085,35 @@ class MainWindow(QMainWindow):
                                   "เปิด File Explorer ที่โฟลเดอร์ของไฟล์นี้ (เลือกไฟล์ไว้ให้)")
         self.a_detach = self._act("เปิดในหน้าต่างใหม่", lambda: self.detach_tab(self.tabs.currentIndex()), None, None,
                                   "ย้ายไฟล์นี้ไปเปิดอีกหน้าต่าง (หรือลากแท็บออกนอกแถบ)")
-        self.a_insert_img = self._act("แทรกรูป…", lambda: self.insert_image_file(), "Ctrl+Shift+I", "▣",
+        self.a_insert_img = self._act("แทรกรูป…", lambda: self.insert_image_file(), "Ctrl+Shift+I", "image",
                                       "แทรกรูปจากไฟล์ (PNG, JPG ฯลฯ) ลงหน้านี้ แล้วลาก/ปรับขนาดได้")
         self.a_paste = self._act("วางรูป", lambda: self.paste_image_clipboard(), "Ctrl+V", None,
                                  "วางรูปที่คัดลอกไว้ (จากโปรแกรมอื่น หรือไฟล์รูปที่กด Ctrl+C ใน File Explorer)")
 
-        self.a_prev = self._act("หน้าก่อน", lambda: self._step_page(-1), "PgUp", S.SP_ArrowUp)
-        self.a_next = self._act("หน้าถัดไป", lambda: self._step_page(1), "PgDown", S.SP_ArrowDown)
+        self.a_prev = self._act("หน้าก่อน", lambda: self._step_page(-1), "PgUp", "up")
+        self.a_next = self._act("หน้าถัดไป", lambda: self._step_page(1), "PgDown", "down")
         self.a_first = self._act("หน้าแรก", lambda: self._go_page(0), "Home"); self.a_last = self._act("หน้าสุดท้าย", lambda: self._go_page(self.doc.page_count - 1), "End")
         for a, k in ((self.a_first, "Home"), (self.a_last, "End")):      # ช่องพิมพ์และรายการต่างๆ ใช้ Home / End เองก่อน: ไม่มีใครใช้จึงถึง keyPressEvent ของหน้าต่าง
             a.setShortcuts([QKeySequence(k), QKeySequence("Ctrl+" + k)]); a.setShortcutContext(Qt.WidgetShortcut)
         self.a_goto = self._act("ไปหน้าที่…", self.ask_page, "Ctrl+G")
-        self.a_zin = self._act("ขยาย", lambda: self._zoom_to(self.viewer.zoom * 1.2), "Ctrl+=", "+", "ซูมเข้า")
-        self.a_zout = self._act("ย่อ", lambda: self._zoom_to(self.viewer.zoom / 1.2), "Ctrl+-", "−", "ซูมออก")
-        self.a_fit = self._act("กว้างพอดี", lambda: self._zoom_to("width"), "Ctrl+0", "↔", "ซูมให้กว้างพอดีจอ")
+        self.a_zin = self._act("ขยาย", lambda: self._zoom_to(self.viewer.zoom * 1.2), "Ctrl+=", "zoomin", "ซูมเข้า")
+        self.a_zout = self._act("ย่อ", lambda: self._zoom_to(self.viewer.zoom / 1.2), "Ctrl+-", "zoomout", "ซูมออก")
+        self.a_fit = self._act("กว้างพอดี", lambda: self._zoom_to("width"), "Ctrl+0", "fitw", "ซูมให้กว้างพอดีจอ")
         self.a_fit_page = self._act("เห็นทั้งหน้า", lambda: self._zoom_to("page"), "Ctrl+2", None, "ซูมให้เห็นทั้งหน้า")
         self.a_actual = self._act("ขนาดจริง (100%)", lambda: self._zoom_to(96 / 72), "Ctrl+1", None, "ซูม 100% เท่าขนาดจริง")
 
         self.mode_group = QActionGroup(self)
         self.mode_actions = {}
-        for key, (label, glyph, sc) in {
-            "pointer": ("ชี้", "➚", "Shift+V"), "area": ("เลือกพื้นที่", "⬚", "M"), "select": ("เลือกข้อความ", "Ɪ", "V"),
-            "edittext": ("แก้ข้อความ", "✐", "E"), "highlight": ("ไฮไลต์", "▤", "H"), "comment": ("คอมเมนต์", "❝", "C"),
-            "note": ("โน้ต", "✎", "N"), "textbox": ("เพิ่มข้อความ", "T", "T"),
-            "underline": ("ขีดเส้นใต้", "U̲", "U"), "strike": ("ขีดฆ่า", "S̶", "K"), "arrow": ("ลูกศร", "↗", "A"),
-            "line": ("เส้นตรง", "╱", "L"), "rect": ("กรอบสี่เหลี่ยม", "▭", "R"), "ellipse": ("วงรี", "◯", "O"),
-            "pen": ("ปากกา", "✍", "P"),
-            "redact": ("ปิดทับข้อมูล", "■", None),
+        for key, (label, pic, sc) in {
+            "pointer": ("ชี้", "pointer", "Shift+V"), "area": ("เลือกพื้นที่", "area", "M"), "select": ("เลือกข้อความ", "select", "V"),
+            "edittext": ("แก้ข้อความ", "edittext", "E"), "highlight": ("ไฮไลต์", "highlight", "H"), "comment": ("คอมเมนต์", "comment", "C"),
+            "note": ("โน้ต", "note", "N"), "textbox": ("เพิ่มข้อความ", "textbox", "T"),
+            "underline": ("ขีดเส้นใต้", "underline", "U"), "strike": ("ขีดฆ่า", "strike", "K"), "arrow": ("ลูกศร", "arrow", "A"),
+            "line": ("เส้นตรง", "line", "L"), "rect": ("กรอบสี่เหลี่ยม", "rect", "R"), "ellipse": ("วงรี", "ellipse", "O"),
+            "pen": ("ปากกา", "pen", "P"),
+            "redact": ("ปิดทับข้อมูล", "redact", None),
         }.items():
-            a = self._act(label, lambda _=False, k=key: self.set_mode(k), sc, glyph, MODES[key], checkable=True)
+            a = self._act(label, lambda _=False, k=key: self.set_mode(k), sc, pic, MODES[key], checkable=True)
             self.mode_group.addAction(a)
             self.mode_actions[key] = a
         self.mode_actions["pointer"].setChecked(True)
@@ -3165,8 +3144,7 @@ class MainWindow(QMainWindow):
         self.color_menu = QMenu(tr("สีเส้น"), self)
         g1 = QActionGroup(self)
         for i, (name, rgb) in enumerate(ANN_COLORS):
-            pm = QPixmap(14, 14); pm.fill(QColor.fromRgbF(*rgb))
-            a = QAction(QIcon(pm), tr(name), self, checkable=True); a.setChecked(i == 0)
+            a = QAction(chrome.swatch(rgb), tr(name), self, checkable=True); a.setChecked(i == 0)
             a.triggered.connect(lambda _=False, c=rgb: self._set_ann_style(color=c))
             g1.addAction(a); self.color_menu.addAction(a)
         self.width_menu = QMenu(tr("ความหนาเส้น"), self)
@@ -3280,7 +3258,7 @@ class MainWindow(QMainWindow):
         self.doc_title = QLabel(APP_NAME)   # ชื่อไฟล์อยู่ที่แท็บด้านบน + ชื่อหน้าต่าง
         self.doc_sub = QLabel(""); self.doc_sub.setObjectName("docSub")
         # ---- แถวเครื่องมือ
-        tb = QToolBar(tr("เครื่องมือ")); tb.setObjectName("tooltb"); tb.setMovable(False); tb.setFloatable(False)
+        tb = chrome.tool_bar(tr("เครื่องมือ"), "tooltb"); tb.setMovable(False); tb.setFloatable(False)
         tb.toggleViewAction().setVisible(False)
         self.addToolBar(Qt.TopToolBarArea, tb)
         tb.addWidget(flat(self.a_side))
@@ -3390,7 +3368,7 @@ class MainWindow(QMainWindow):
 
         # ---- แท็บไฟล์บนสุด (เครื่องมืออยู่ใต้แท็บ แบบเบราว์เซอร์/Acrobat): กว้างเท่ากันทุกแท็บ,
         #      เปิดเยอะจนล้น = ปุ่ม ◀ ▶ เลื่อนดู + ปุ่มรายชื่อไฟล์ทั้งหมด, ลากแท็บออก = แยกหน้าต่าง
-        bt = QToolBar(tr("ไฟล์ที่เปิด")); bt.setObjectName("tabtb"); bt.setMovable(False); bt.setFloatable(False)
+        bt = chrome.tool_bar(tr("ไฟล์ที่เปิด"), "tabtb"); bt.setMovable(False); bt.setFloatable(False)
         bt.toggleViewAction().setVisible(False)
         self.insertToolBar(tb, bt); self.insertToolBarBreak(tb)
         self.files_btn = QToolButton(); self.files_btn.setObjectName("filesBtn")
@@ -3447,7 +3425,7 @@ class MainWindow(QMainWindow):
                         (self.a_rot_l, "rotl"), (self.a_rot_r, "rotr"), (self.a_insert, "insert"), (self.a_blank, "blank"), (self.a_extract, "extract"),
                         (self.a_delete, "trash"), (self.a_watermark, "drop"), (self.a_hf, "hf"), (self.a_clearform, "clear"), (self.a_security, "lock"),
                         (self.a_ocr_all, "ocrall"), (self.a_compress, "shrink"), (self.a_repair, "repair"), (self.a_txt, "txt"), (self.a_img, "imgout")):
-            a.setIcon(chrome.icon(name, 18, menu=True)); a.setProperty("toolIcon", name)
+            a.setIcon(chrome.icon(name, 18)); a.setProperty("toolIcon", name)
         for a, name in ((self.a_open, "open"), (self.a_print, "print"), (self.a_undo, "undo"), (self.a_redo, "redo")):
             a.setProperty("toolIcon", name)
         self.dock_log.toggleViewAction().setText(tr("บันทึกการทำงาน"))
@@ -3535,8 +3513,7 @@ class MainWindow(QMainWindow):
     def _fill_hl_menu(self):
         self.hl_menu.clear()
         for name, rgb in HL_COLORS:
-            pm = QPixmap(14, 14); pm.fill(QColor.fromRgbF(*rgb))
-            a = self.hl_menu.addAction(QIcon(pm), tr(("✓ " if name == HL["name"] else "    ") + name))
+            a = self.hl_menu.addAction(chrome.swatch(rgb), tr(("✓ " if name == HL["name"] else "    ") + name))
             a.triggered.connect(lambda _=False, n=name, c=rgb: self._set_hl(n, c))
 
     def _set_hl(self, name, rgb):
@@ -4052,7 +4029,7 @@ class MainWindow(QMainWindow):
     def _placed_notes(self, para, r):
         """ผลที่ผู้ใช้ต้องรู้หลังวางข้อความ: ฟอนต์ถูกแทน / ล้นกระดาษ / ทับของอื่น."""
         if r.font_kind in ("fallback", "substitute"):
-            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {para.first.font} ในเครื่อง — ใช้ {r.font_label} "
+            self.log(TAG_WARN, f"ฟอนต์ถูกแทนที่: ไม่พบฟอนต์ {shown_font(para.first.font)} ในเครื่อง — ใช้ {r.font_label} "
                      "(ติดตั้งฟอนต์นั้นใน Windows หรือเลือกฟอนต์เองในแถบแก้ข้อความ)")
             self.state_label.setText(tr(f"[เตือน] ฟอนต์ถูกแทนที่ด้วย {r.font_label}"))
         elif r.font_kind == "mixed":
@@ -4872,7 +4849,7 @@ class MainWindow(QMainWindow):
             if i == now:
                 it.setFont(bold)
             elif kind == "undone":
-                it.setFont(ital); it.setForeground(QColor(chrome.P["sub"]))
+                it.setFont(ital); it.setForeground(chrome.color("sub"))
             self.hist_list.addItem(it)
         self.hist_list.scrollToItem(self.hist_list.item(now))
 
@@ -6974,10 +6951,9 @@ class MainWindow(QMainWindow):
         self._set_inspector(f)
 
     def _build_update_bar(self):
-        bar = QToolBar(tr("อัปเดต")); bar.setMovable(False)
+        bar = chrome.tool_bar(tr("อัปเดต"), "updbar"); bar.setMovable(False)
         bar.toggleViewAction().setVisible(False)       # ไม่ให้เมนูคลิกขวาของแถบเปิดแถบเปล่าขึ้นมา
         self.addToolBarBreak(); self.addToolBar(Qt.TopToolBarArea, bar)
-        bar.setStyleSheet(f"QToolBar{{background:{chrome.P['soft']}; border-bottom:1px solid {chrome.P['line']};}}")
         self.upd_label = QLabel(""); self.upd_label.setStyleSheet("padding:4px 8px;")
         bar.addWidget(self.upd_label)
         b1 = QPushButton(tr("อัปเดตเลย")); b1.clicked.connect(self.start_update)
@@ -7363,7 +7339,7 @@ class MainWindow(QMainWindow):
 
     def export_text(self):
         self.viewer.finish_inline()
-        text = "\n\n".join(p.get_text(flags=FLAGS_TEXT) for p in self.doc)      # อ่านจากไฟล์ตอนนี้เสมอ (รวมชั้นข้อความ OCR และที่แก้หลัง OCR)
+        text = "\n\n".join(normalize_thai(p.get_text(flags=FLAGS_TEXT)) for p in self.doc)      # อ่านจากไฟล์ตอนนี้เสมอ (รวมชั้นข้อความ OCR และที่แก้หลัง OCR)
         if not text.strip():
             QMessageBox.information(self, APP_NAME, tr("ไม่มีข้อความ — ถ้าเป็นไฟล์สแกน ให้ทำ OCR ก่อน")); return
         default = str(self.path.with_suffix(".txt")) if self.path else ""
@@ -7400,7 +7376,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
-    chrome.apply_palette(app)
+    chrome.apply(app)
     ico = app_dir() / "assets" / "icon.png"
     if ico.exists():
         app.setWindowIcon(QIcon(str(ico)))

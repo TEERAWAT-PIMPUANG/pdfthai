@@ -92,6 +92,55 @@ def _lessons_rules(root) -> list[str]:
     return out + [f"docs/LESSONS.md names a test that does not exist: {n}" for n in dict.fromkeys(names) if n not in code]
 
 
+_PAIRS = (          # (ตัวหนังสือ/รูปทรง, พื้นที่มันไปอยู่, ความชัดขั้นต่ำ) ต้องผ่านทั้งธีมสว่างและมืด
+    ("ink", ("bar", "bg", "stage", "chip", "field", "seg", "segon", "hover", "soft", "card"), 4.5), ("sub", ("bar", "bg", "stage", "chip", "field", "seg", "card", "hover"), 4.5),
+    ("onaccent", ("accent",), 4.5), ("tint", ("bar", "chip", "hover"), 3), ("accent", ("bar", "bg"), 3), ("scroll", ("track", "bar", "hover"), 3), ("scrollon", ("track", "hover"), 3), ("dis", ("bar", "chip"), 1.8))
+
+
+def _colour_rules(root) -> list[str]:
+    """LESSONS กฎ 25: สีของหน้าต่างอยู่ใน core/chrome.py ที่เดียว (THEMES สองธีมครบทุกชื่อ, PAPER สำหรับสิ่งที่วาดบนกระดาษ).
+    สีที่เขียนไว้ที่อื่นถูกเพียงธีมเดียว: ไอคอนเทาเข้มมองไม่เห็นในธีมมืด."""
+    import ast
+    import re
+    hexa = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b(?!\s*[{:#])|\brgba?\(\s*\d")
+    words = re.compile(r"(?:background|color|border)[\w-]*\s*:[^;{}]*\b(?:white|black|gr[ae]y|red|green|blue|yellow|orange|pink|purple|navy|silver)\b")
+    names = {"white", "black", "red", "green", "blue", "cyan", "magenta", "yellow", "gray", "darkGray", "lightGray", "darkRed", "darkGreen", "darkBlue", "darkCyan", "darkMagenta", "darkYellow"}
+    hits = []
+
+    def scan(f, tree, skip=()):
+        for n in ast.walk(tree):
+            if n in skip:
+                continue
+            at, name = f"{f.name}:{getattr(n, 'lineno', 0)}", getattr(getattr(n, "func", None), "attr", getattr(getattr(n, "func", None), "id", ""))
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and (m := hexa.search(n.value) or words.search(n.value)):
+                hits.append(f"{at} {m[0][:30]}")
+            elif isinstance(n, ast.Attribute) and (n.attr in names and ast.unparse(n.value) in ("Qt", "Qt.GlobalColor") or n.attr in ("standardIcon", "standardPixmap")):
+                hits.append(f"{at} {ast.unparse(n)}")
+            elif name == "QColor" and n.args and all(isinstance(a, ast.Constant) for a in n.args) or name == "QPalette" and f.name != "chrome.py":
+                hits.append(f"{at} {ast.unparse(n)}")
+            elif name == "setStyleSheet":          # สีที่ไม่มีชื่อตัวรับ ไหลลงไปถึงเมนูและปุ่มลูกทุกตัว (เมนูคลิกขวาขาวบนขาว)
+                css = "".join(c.value for c in ast.walk(n) if isinstance(c, ast.Constant) and isinstance(c.value, str))
+                if re.search(r"background|color", css) and "{" not in css:
+                    hits.append(f"{at} a colour without a selector reaches every menu and button inside")
+    for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]:
+        src = f.read_text(encoding="utf-8")
+        if f.name.startswith("selftest") or f.name in ("chrome.py", "printjob.py", "printvec.py") or "PySide6" not in src:      # printjob/printvec วาดลงกระดาษของเครื่องพิมพ์ ไม่ใช่หน้าต่าง
+            continue
+        scan(f, ast.parse(src))
+    f = root / "core" / "chrome.py"; tree = ast.parse(f.read_text(encoding="utf-8"))
+    table = {t.targets[0].id: t for t in tree.body if isinstance(t, ast.Assign) and getattr(t.targets[0], "id", "") in ("THEMES", "PAPER")}
+    scan(f, tree, {n for t in table.values() for n in ast.walk(t)})
+    from . import chrome
+    from .selftest_theme import ratio
+    light, dark = chrome.THEMES["light"], chrome.THEMES["dark"]
+    if one := sorted(set(light) ^ set(dark)):
+        return hits + [f"{k!r} is missing in one theme" for k in one]
+    num = lambda c: int(c[-6:], 16)
+    for theme, t in chrome.THEMES.items():
+        hits += [f"{theme} theme: {a} on {b} is only {c:.1f}, needs {want}" for a, backs, want in _PAIRS for b in backs if (c := ratio(num(t[a]), num(t[b]))) < want]
+    return hits
+
+
 def _source_rules() -> tuple[bool, str]:
     """กฎใน docs/LESSONS.md: คำสั่ง PyMuPDF ที่เคยทำไฟล์เสีย ต้องเรียกผ่าน core/pagetree.py เท่านั้น."""
     import ast
@@ -167,6 +216,9 @@ def _source_rules() -> tuple[bool, str]:
     hits = _text_rules(root)
     if hits:
         return False, "translate where the text is made, tr(\"…\"), and never touch Qt windows from the translator (LESSONS rule 22): " + "; ".join(hits[:12])
+    hits = _colour_rules(root)
+    if hits:
+        return False, "colours belong in THEMES / PAPER of core/chrome.py, read them with color(name) / paper(name) (LESSONS rule 25): " + "; ".join(hits[:12])
     from .selftest_lessons import untranslated
     left = untranslated(root)
     if left:

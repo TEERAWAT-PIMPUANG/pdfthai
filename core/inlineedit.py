@@ -15,11 +15,11 @@ from itertools import accumulate
 import pymupdf
 from PySide6.QtCore import QMimeData, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap, QTextCharFormat, QTextCursor
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QLabel, QPushButton,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QPushButton,
                                QSizePolicy, QTextEdit)
 
-from . import boxsize, reflow
-from .chrome import NumBox, StyleRow, build_inspector
+from . import boxsize, chrome, reflow
+from .chrome import NumBox, StyleRow, WrapLabel, build_inspector
 from .i18n import tr
 from .keys import real_key
 from .textedit import BlockEditor, BlockOptions, BlockResult, Paragraph, clean_text, draw_underlines
@@ -61,7 +61,7 @@ class _Edit(QTextEdit):
     def __init__(self, parent):
         super().__init__(parent)
         self.rows: list[_Line] = []
-        self.ink = QColor("black")
+        self.ink = chrome.paper("ink")
         self.words = str                              # ข้อความในกล่อง (ตั้งโดย InlineTextEditor)
         self._wide: list | None = None                # มีอักษรนอก BMP (อีโมจิ): Qt นับ 2 ตำแหน่ง
         self._on, self._tail, self._want, self._drag, self._twice = True, -1, None, None, -10**9
@@ -617,7 +617,7 @@ class InlineTextEditor(LiveText):
         self.font_box.setEditable(True)
         self.font_box.setInsertPolicy(QComboBox.NoInsert)
         self.font_box.setMinimumWidth(170)
-        self.font_box.setToolTip(tr("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun"))
+        self.font_box.setToolTip(tr("ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่องหรือในโปรแกรม → ฟอนต์ที่กว้างเท่ากัน → Sarabun"))
         self.font_box.addItem(tr("ฟอนต์: อัตโนมัติ (แนะนำ)"), None)
         try:
             from .fontdb import font_list
@@ -638,16 +638,16 @@ class InlineTextEditor(LiveText):
         self.size_box.setToolTip(tr("ขนาดตัวอักษร (ทั้งย่อหน้า) — Ctrl+] ขยาย, Ctrl+[ ย่อ"))
         self.size_box.setMinimumWidth(120)
         self.size_box.valueChanged.connect(self._on_size)
-        self.status = QLabel("")
+        self.status = WrapLabel()
         self.status.setStyleSheet("font-weight:bold;")
         self.status.setMaximumWidth(380)   # ข้อความยาว (เช่นภาษาอังกฤษ) ไม่ดันแถบทั้งแถบไปซ่อน
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # จอแคบ: ตัดข้อความแทน (ดูเต็มที่ tooltip)
         self.status.setMinimumWidth(0)
-        self.font_label = QLabel(tr(f"ฟอนต์: {_label(editor.fonts_for(self.original).label)}"))
+        self.font_label = WrapLabel(tr(f"ฟอนต์: {_label(editor.fonts_for(self.original).label)}"))
         self.font_label.setMaximumWidth(320)
         self.font_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.font_label.setMinimumWidth(0)
-        hint = QLabel(tr("หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากลูกศรกึ่งกลางขอบกรอบ = ปรับขนาดกรอบ • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร"))
+        hint = WrapLabel(tr("หนา/เอียง/ขีดเส้นใต้: คลุมคำก่อน = เฉพาะคำนั้น, ไม่คลุม = ทั้งย่อหน้า • ลากลูกศรกึ่งกลางขอบกรอบ = ปรับขนาดกรอบ • ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร"))
         scan = any(getattr(ln, "ocr", False) for ln in para.lines)
         build_inspector(self.bar, "ข้อความ", f"{'ข้อความจากภาพสแกน' if scan else 'ย่อหน้า'} หน้า {para.page_no + 1}",
                         self.font_box, self.font_label, self.size_box, self.style_row, self.ck_push, self.ck_fit, self.status, hint,

@@ -8,13 +8,14 @@ import pymupdf
 
 from .i18n import keep, tr, trs
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
+from . import chrome
 from . import pagetools as pt
 from .chrome import IntBox, NumBox, StatusLabel
 from .printjob import parse_range
@@ -57,7 +58,7 @@ class ColorButton(QPushButton):
     def _paint(self):
         r, g, b = (int(c * 255) for c in self.color)
         self.setText(f"  #{r:02X}{g:02X}{b:02X}")  # บอกรหัสสีเป็นข้อความด้วย ไม่ใช้สีอย่างเดียว
-        pm = QPixmap(18, 18); pm.fill(QColor(r, g, b)); self.setIcon(QIcon(pm))
+        self.setIcon(chrome.swatch(self.color, 18))
 
     def _pick(self):
         c = QColorDialog.getColor(QColor(*(int(v * 255) for v in self.color)), self, tr("เลือกสี"))
@@ -73,7 +74,6 @@ class SignaturePad(QWidget):
         self.paths: list[QPainterPath] = []
         self.pen_w = 3.0
         self.setCursor(Qt.CrossCursor)
-        self.setStyleSheet("background:white;")
 
     def mousePressEvent(self, e):
         p = QPainterPath(e.position()); self.paths.append(p); self.update()
@@ -83,11 +83,11 @@ class SignaturePad(QWidget):
             self.paths[-1].lineTo(e.position()); self.update()
 
     def paintEvent(self, e):
-        p = QPainter(self); p.fillRect(self.rect(), Qt.white)
-        p.setPen(QPen(QColor(200, 200, 200), 1, Qt.DashLine))
+        p = QPainter(self); p.fillRect(self.rect(), chrome.paper("sheet"))
+        p.setPen(QPen(chrome.paper("base"), 1, Qt.DashLine))
         y = int(self.height() * 0.75); p.drawLine(20, y, self.width() - 20, y)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor(10, 20, 110), self.pen_w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(chrome.paper("pen"), self.pen_w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         for path in self.paths:
             p.drawPath(path)
 
@@ -103,7 +103,7 @@ class SignaturePad(QWidget):
         img.fill(Qt.transparent)
         p = QPainter(img); p.setRenderHint(QPainter.Antialiasing)
         p.scale(scale, scale); p.translate(-box.topLeft())
-        p.setPen(QPen(QColor(10, 20, 110), self.pen_w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(chrome.paper("pen"), self.pen_w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         for path in self.paths:
             p.drawPath(path)
         p.end()

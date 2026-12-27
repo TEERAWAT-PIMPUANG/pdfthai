@@ -381,6 +381,11 @@ def _chars_used_with_font(doc: pymupdf.Document, font: str) -> set[str]:
     return used
 
 
+def _glyph_ids(page, font: str) -> dict[int, int]:
+    """รหัสตัวอักษร -> เลขรูปอักษรที่หน้านี้ใช้จริงกับฟอนต์นี้ (ไฟล์ที่ตัดฟอนต์มักไม่เก็บตารางรหัสไว้ในฟอนต์)."""
+    return {c[0]: c[1] for t in page.get_texttrace() if _base_font_name(t["font"]) == font for c in t["chars"]}
+
+
 def _symbols(doc, x: int) -> list[tuple[int, int]]:
     """(รหัส, เลขรูปอักษร) ของสัญลักษณ์ (U+E000–F8FF) ตามที่ไฟล์จดไว้กับฟอนต์นี้."""
     t, v = doc.xref_get_key(x, "ToUnicode")
@@ -399,8 +404,27 @@ def _inner_name(doc, x: int) -> str:
     return _base_font_name(re.sub(r"#([0-9A-Fa-f]{2})", lambda m: chr(int(m[1], 16)), name.lstrip("/")))
 
 
+def _full_name(doc, page, font: str) -> str:
+    """MuPDF ตัดชื่อฟอนต์ที่ 31 ตัวอักษร ("ABCDEF+TimesNewRomanPS-BoldItal"): หาชื่อเต็มจากรายการฟอนต์ของหน้า."""
+    if len(font) >= 24:
+        for f in page.get_fonts(full=True):
+            for n in (_base_font_name(f[3]), _inner_name(doc, f[0])):
+                if len(n) > len(font) and n.startswith(font):
+                    return n
+    return font
+
+
+def shown_font(name: str) -> str:
+    """ชื่อฟอนต์ที่ผู้ใช้อ่านได้: Word เขียน "TH SarabunIT๙" เป็น UTF-8 แต่ MuPDF อ่านทีละไบต์ได้ "TH SarabunITà¹"."""
+    try:
+        s = name.encode("latin-1").decode("utf-8", "ignore")
+    except UnicodeError:
+        return name
+    return s if _THAI.search(s) else name
+
+
 def _embedded_font(doc, page, font: str) -> tuple[bytes, str] | None:
-    plain = lambda n: re.sub(r"regular$", "", _norm(n))
+    font = _full_name(doc, page, font); plain = lambda n: re.sub(r"regular$", "", _norm(n))
 
     def named(pg) -> list[tuple[int, str]]:
         fonts = [(f[0], f[1], _base_font_name(f[3])) for f in pg.get_fonts(full=True) if f[1] not in ("n/a", "")]
@@ -509,9 +533,9 @@ def choose_font(doc, page, line: LineInfo, text: str, pre=None) -> tuple[bytes, 
     used = (pre[1] if pre else _chars_used_with_font(doc, line.font)) if emb else set()
     thai_marks = bool(_THAI_MARKS.search(text))
     if emb and (need <= used or _drawable(emb[0], need - used)) and _has_all(emb[0], need) and (not thai_marks or _can_shape_thai(emb[0])):
-        return emb[0], emb[1], f"{line.font} (ฟอนต์เดิมในไฟล์)", "embedded"
+        return emb[0], emb[1], f"{shown_font(line.font)} (ฟอนต์เดิมในไฟล์)", "embedded"
     sysf = _system_fonts()
-    base = _norm(line.font)
+    base = _norm(_full_name(doc, page, line.font))
     style_free = re.sub(r"(bold|italic|regular|oblique|mt|psmt)+$", "", base)
     cands = [base]
     if line.bold:
@@ -520,9 +544,12 @@ def choose_font(doc, page, line: LineInfo, text: str, pre=None) -> tuple[bytes, 
         cands += [style_free + "italic"]
     cands += [style_free, style_free + "regular", style_free + "mt"]
     for c in cands:
-        if c in sysf and _has_all(sysf[c], need):
-            return Path(sysf[c]).read_bytes(), Path(sysf[c]).suffix[1:], \
-                f"{Path(sysf[c]).name} (ฟอนต์ในเครื่อง)", "system"
+        path = sysf.get(c)
+        if path and emb and (also := fontdb.twins(path)):
+            path = fontdb.closest([path, *also], emb[0], _glyph_ids(page, line.font))
+        if path and _has_all(path, need):
+            return Path(path).read_bytes(), Path(path).suffix[1:], \
+                f"{Path(path).name} (ฟอนต์ในโปรแกรม)" if fontdb.is_bundled(path) else f"{Path(path).name} (ฟอนต์ในเครื่อง)", "system"
     if any("\uf000" <= c <= "\uf0ff" for c in need):          # Wingdings/Symbol ที่ไม่ได้ฝัง: ใช้ของเครื่อง
         for c in cands:
             data = fontstyle.whole((Path(sysf[c]).read_bytes(),)) if c in sysf else None
@@ -535,13 +562,13 @@ def choose_font(doc, page, line: LineInfo, text: str, pre=None) -> tuple[bytes, 
             if hit[0].startswith("base14:"):
                 return pymupdf.Font(hit[0][7:]).buffer, "otf", f"{hit[1]} — ความกว้างตรงกับฟอนต์เดิม", "system"
             return Path(hit[0]).read_bytes(), Path(hit[0]).suffix[1:], \
-                f"{hit[1]} (ฟอนต์ในเครื่อง — ความกว้างตรงกับ {line.font})", "system"
+                f"{hit[1]} (ฟอนต์ในโปรแกรม — ความกว้างตรงกับ {shown_font(line.font)})" if fontdb.is_bundled(hit[0]) else f"{hit[1]} (ฟอนต์ในเครื่อง — ความกว้างตรงกับ {shown_font(line.font)})", "system"
     if not _THAI.search(text):
         b14 = _base14(line)
         if b14:
-            return pymupdf.Font(b14).buffer, "otf", f"{pymupdf.Font(b14).name} (แทน {line.font} — ไม่มีในเครื่อง)", "substitute"
+            return pymupdf.Font(b14).buffer, "otf", f"{pymupdf.Font(b14).name} (แทน {shown_font(line.font)} — ไม่มีในเครื่อง)", "substitute"
     fb = app_dir() / "fonts" / ("Sarabun-Bold.ttf" if line.bold else "Sarabun-Regular.ttf")
-    return fb.read_bytes(), "ttf", f"Sarabun{' Bold' if line.bold else ''} (แทน {line.font} — ไม่มีในเครื่อง)", "fallback"
+    return fb.read_bytes(), "ttf", f"Sarabun{' Bold' if line.bold else ''} (แทน {shown_font(line.font)} — ไม่มีในเครื่อง)", "fallback"
 
 
 # ------------------------------------------------------------------ write
@@ -1118,7 +1145,7 @@ class BlockEditor:
         thai_fb = Path(_sarabun(b, i)).read_bytes() if base[4] else None
         k, kt = base[5], base[6] if len(base) > 6 else 1.0
         sysf = _system_fonts()
-        n = _norm(name)
+        n = _norm(_full_name(self.doc, self.doc[self.para.page_no], name))
         free = re.sub(r"(bold|italic|regular|oblique|mt|psmt)+$", "", n)
         path = next((sysf[c] for c in (n, free, free + "regular", free + "mt") if c in sysf), None)
         if path is None and base[3] != "substitute":
@@ -1142,7 +1169,7 @@ class BlockEditor:
         if not (orig and (orig[1] and not b or orig[2] and not i)):      # ทำให้หนา/เอียงขึ้น: สร้างจากฟอนต์ที่ใช้อยู่
             data = fontstyle.synth(base[0], b and not (orig and orig[1]), i and not (orig and orig[2]))
             if data and _has_all(data, main) and (not th or base[4] or _can_shape_thai(data)):
-                return data, "ttf", f"{name} (สร้างตัว{word}จากฟอนต์เดิม)", "synth", thai_fb, k, kt
+                return data, "ttf", f"{shown_font(name)} (สร้างตัว{word}จากฟอนต์เดิม)", "synth", thai_fb, k, kt
         v = _sarabun(b, i) if th else (_scan_font_files() or [[_sarabun(0, 0), _sarabun(0, 1)], [_sarabun(1, 0), _sarabun(1, 1)]])[b][i]
         fb = Path(v).read_bytes()
         return fb, "ttf", f"{pymupdf.Font(fontbuffer=fb).name} (แทนตัว{word}ของ {name})", "fallback", None, 1.0, 1.0
@@ -1192,7 +1219,7 @@ class BlockEditor:
         sub = choose_font(self.doc, self.doc[self.para.page_no], line, "".join(miss), pre=(None, set()))
         k = self._width_factor(sub[0], thai=True) if sub[3] in ("substitute", "fallback") else 1.0
         few = "".join(sorted(miss))[:8] + ("…" if len(miss) > 8 else "")
-        return emb[0], emb[1], f"{line.font} (ฟอนต์เดิมในไฟล์) + {pymupdf.Font(fontbuffer=sub[0]).name} เฉพาะ {few}", "part", sub[0], 1.0, k, frozenset(miss)
+        return emb[0], emb[1], f"{shown_font(line.font)} (ฟอนต์เดิมในไฟล์) + {pymupdf.Font(fontbuffer=sub[0]).name} เฉพาะ {few}", "part", sub[0], 1.0, k, frozenset(miss)
 
     def font_for(self, text: str, key=None, part: bool = True):
         """(ฟอนต์หลัก, ext, ป้ายชื่อ, ชนิด, ฟอนต์ไทยเสริม|None, ตัวคูณขนาด) สำหรับข้อความในรูปแบบ key."""

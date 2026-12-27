@@ -29,8 +29,9 @@ def _info(path: str) -> tuple[str, bool, bool]:
     """(ชื่อตระกูล, หนา, เอียง) ของไฟล์ฟอนต์."""
     if path not in _INFO:
         try:
+            from .fontdb import sfnt_names, true_name
             f = pymupdf.Font(fontfile=path)
-            n = f.name
+            n = true_name(f.name, sfnt_names(path))
             b = bool(f.is_bold) or bool(re.search(r"\bbold\b", n, re.I))
             i = bool(f.is_italic) or bool(re.search(r"\b(italic|oblique)\b", n, re.I))
             _INFO[path] = (re.sub(r"[^a-z0-9ก-๙]", "", _STYLE.sub("", n).lower()), b, i)

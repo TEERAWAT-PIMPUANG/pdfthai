@@ -588,8 +588,8 @@ EN: dict[str, str] = {
     "[ย่อ {}] {} บรรทัด": "[Shrunk {}] {} lines", "[พอดี] {} บรรทัด": "[Fits] {} lines", "✓ ตกลง": "✓ OK",
     "Ctrl+Enter หรือคลิกที่อื่นบนหน้า": "Ctrl+Enter or click elsewhere on the page", "✕ ยกเลิก": "✕ Cancel",
     "ลบย่อหน้า": "Delete paragraph", "ดันเนื้อหาด้านล่างลง": "Push content below down", "ย่อให้พอดีที่เดิม": "Shrink to fit",
-    "ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่อง → ฟอนต์ที่กว้างเท่ากัน → Sarabun":
-        "Font: Auto = font embedded in the file → same font on this PC → font with matching widths → Sarabun",
+    "ฟอนต์ที่ใช้: อัตโนมัติ = ฟอนต์เดิมในไฟล์ → ฟอนต์เดียวกันในเครื่องหรือในโปรแกรม → ฟอนต์ที่กว้างเท่ากัน → Sarabun":
+        "Font: Auto = font embedded in the file → same font on this PC or in the program → font with matching widths → Sarabun",
     "ฟอนต์: อัตโนมัติ (แนะนำ)": "Font: Auto (recommended)",
     "[แก้ไข] พิมพ์ได้เลย — หน้าจะแสดงผลจริงขณะพิมพ์": "[Editing] Type — the page updates live",
     "[ฟอนต์แทน] ": "[Substitute font] ",
@@ -618,6 +618,7 @@ EN: dict[str, str] = {
     "ข้อความยาวกว่าที่ว่าง — ย่อตัวอักษรเหลือ {}": "Text is longer than the space — shrunk to {}",
     "{} (ฟอนต์เดิมในไฟล์)": "{} (font in the file)", "ย่อตัวอักษรเหลือ {}": "text shrunk to {}",
     "ดันเนื้อหาด้านล่างลง {} pt": "pushed content below down {} pt", "ล้นขอบกระดาษ {} มม.": "{} mm off the page",
+    "{} (ฟอนต์ในโปรแกรม)": "{} (bundled font)", "{} (ฟอนต์ในโปรแกรม — ความกว้างตรงกับ {})": "{} (bundled font — widths match {})",
     "{} (ฟอนต์ในเครื่อง)": "{} (installed font)", "{} (ฟอนต์ในเครื่อง — ความกว้างตรงกับ {})": "{} (installed font — widths match {})",
     "{} (แทน {} — ไม่มีในเครื่อง)": "{} (instead of {} — not installed)", "{} (เลือกเอง)": "{} (chosen)",
     "{} — ความกว้างตรงกับฟอนต์เดิม": "{} — widths match the original font", " ปรับขนาด {} ให้กว้างเท่าเดิม": " scaled {} to keep the original width",
@@ -646,7 +647,7 @@ EN: dict[str, str] = {
     "ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\nลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า":
         "Drop PDF/image files here = combine into one file (inserted where you drop)\n"
         "Drag thumbnails = reorder pages • ⟲ ⟳ buttons on a thumbnail = rotate • right-click = page menu",
-    "แทรกที่นี่ (ก่อนหน้า {})": "Insert here (before page {})", "ต่อท้ายไฟล์": "Append to end", "{}: {} หน้า": "{}: {} pages",
+    "แทรกที่นี่ (ก่อนหน้า {})": "Insert here (before page {})", "ก่อนหน้า {}": "Before page {}", "ต่อท้ายไฟล์": "Append to end", "{}: {} หน้า": "{}: {} pages",
     "ข้ามไฟล์ {}: เปิดไม่ได้ ({})": "Skipped {}: cannot open ({})",
     # ---- เลือกข้อความ / แถบคำสั่ง / คอมเมนต์ / ประวัติ (v0.7)
     "เลือกพื้นที่ — ลากกรอบคลุมส่วนที่ต้องการ แล้วเลือกคำสั่งจากแถบที่ขึ้นมา (Ctrl+C = คัดลอก)":
@@ -696,7 +697,7 @@ EN: dict[str, str] = {
     "คอมเมนต์ (กล่องข้อความ) — คลิกบนหน้าแล้วพิมพ์ได้เลย (ลากกรอบ = กำหนดความกว้าง) • ลากกล่อง = ย้าย • ฟอนต์/ขนาด/เส้นกรอบ/พื้นหลัง ปรับที่แผงขวา":
         "Comment (text box) — click on the page and type (drag a frame = set width) • drag a box = move • font/size/border/background in the right panel",
     "ขีดฆ่า + คอมเมนต์": "Strike + comment", "พิมพ์ข้อความ…": "Type here…", "กล่องข้อความ": "Text box",
-    "ฟอนต์ในเครื่อง (พิมพ์ชื่อเพื่อค้นหา)": "Installed fonts (type a name to search)", "Sarabun (มากับโปรแกรม)": "Sarabun (bundled)",
+    "ฟอนต์ในเครื่องและที่มากับโปรแกรม (พิมพ์ชื่อเพื่อค้นหา)": "Installed and bundled fonts (type a name to search)", "Sarabun (มากับโปรแกรม)": "Sarabun (bundled)",
     "ตัวอักษร:": "Text:", "เส้นกรอบ:": "Border:", "สีกรอบ:": "Border colour:", "พื้นหลัง:": "Background:",
     "ไม่มีเส้นกรอบ": "No border", "บาง 0.5 pt": "Thin 0.5 pt", "หนา 2 pt": "Thick 2 pt", "หนามาก 3 pt": "Extra thick 3 pt",
     "ไม่มีพื้น (โปร่งใส)": "None", "เหลืองอ่อน": "Light yellow", "ฟ้าอ่อน": "Light blue", "เขียวอ่อน": "Light green",

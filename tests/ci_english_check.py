@@ -68,7 +68,7 @@ def part(which: str):
     sys.modules["__main__"] = app
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import QAbstractButton, QLabel, QListWidgetItem, QMessageBox, QPlainTextEdit
-    from core import chrome, selftest_basic, selftest_box, selftest_gui as G, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_save, selftest_text  # noqa: F401
+    from core import chrome, selftest_basic, selftest_box, selftest_font, selftest_gui as G, selftest_keep, selftest_lessons, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_text, selftest_theme  # noqa: F401
     for cls, name in ((chrome.StatusLabel, "text"), (QLabel, "text"), (QAbstractButton, "text"), (QListWidgetItem, "text"), (QMessageBox, "text"), (QAction, "text"), (QPlainTextEdit, "toPlainText")):
         setattr(cls, name, lambda self, _f=getattr(cls, name): both(_f(self)))
     box, ask, rows = G.Fakes._box, G.Fakes._text, G.rows
@@ -89,6 +89,7 @@ def part(which: str):
 def main():
     if len(sys.argv) > 1:
         return part(sys.argv[1])
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # ข้อผิดพลาดมีคำไทย จอของ Windows เป็น cp1252
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", OMP_THREAD_LIMIT="1", PYTHONIOENCODING="utf-8")
     if os.name == "nt":
         env.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
