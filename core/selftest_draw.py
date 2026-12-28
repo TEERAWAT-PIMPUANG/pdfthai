@@ -131,7 +131,7 @@ def _(b):
             return False, f"{rot}: Esc must only let go of the drawing: {got()} {w.mode}"
         v.select_ann(0, next(it.xref for it in v.annots_on(0) if it.look.what == "rect")); g = look().frame
         n = len(w.history); c = m.pw.disp_rect(g).center(); span(c, c + QPointF(30, 25)); q = look()      # ในกรอบใหญ่ที่เพิ่งวาด: วาดชิ้นใหม่ ไม่ใช่ย้ายกรอบ
-        if len(v.annots_on(0)) != 5 or len(w.history) != n + 1 or q.frame.width > 40:
+        if len(v.annots_on(0)) != 5 or len(w.history) != n + 1 or max(q.frame.width, q.frame.height) > 30 / v.zoom + 4:
             return False, f"{rot}: drawing inside a large frame: {q}"
         w.undo(); b.pump(40)
         w.set_mode("arrow"); span(at(330, 380), at(420, 350)); a0, a1 = look().ends; h = m.pw._ann_handles(got())
@@ -161,6 +161,24 @@ def _(b):
         if w.doc[0].get_pixmap(dpi=80).samples != first:
             return False, f"{rot}: undo to the start does not give the first page"
     return True, "check mark, cross, frame, arrow on straight and turned pages"
+
+
+@check("the same frame dragged from any of its four corners is the same size, with every tool that takes a frame (black-out, drawings, comment, text box) and at a small zoom")
+def _(b):
+    from PySide6.QtCore import QPointF
+    bad = []
+    for rot in (0, 90):
+        w = b.win(_page(rot), size=(1000, 700)); v = w.viewer; m = _Mouse(b, w); got = []
+        v.request_action.disconnect(); v.request_action.connect(lambda mode, i, what: got.append(R(what)))
+        for mode in ("redact", "rect", "comment", "textbox"):
+            for zoom in (0.5, 1.3):
+                got.clear(); v.set_zoom(zoom); w.set_mode(mode); b.pump(30); x0, y0, x1, y1 = (40, 60, 120, 100) if rot else (60, 40, 140, 80)
+                for p, q in (((x0, y0), (x1, y1)), ((x1, y1), (x0, y0)), ((x1, y0), (x0, y1)), ((x0, y1), (x1, y0))):
+                    m.drag(QPointF(*p), q[0] - p[0], q[1] - p[1])
+                want = (R(x0, y0, x1, y1) * pymupdf.Matrix(1 / v.zoom, 1 / v.zoom) * w.doc[0].derotation_matrix).normalize()
+                bad += [(rot, mode, zoom, len(got), [tuple(round(k, 1) for k in g) for g in got], "want", want)] * (len(got) != 4 or any(not _near(g, want, 0.01) for g in got))
+        b.close()
+    return not bad, str(bad[:3] or "ok")
 
 
 @check("drawings while editing text: a large frame over a paragraph does not block it, a click on its line takes the frame; the pointer takes the drawing under the mouse, not the big one around it")

@@ -656,7 +656,8 @@ class PageWidget(QLabel):
         if self.drag_start is not None:
             q = e.position().toPoint()                 # ลากเลยขอบกระดาษ = หยุดที่ขอบ (ของที่อยู่นอกหน้าจับด้วยเมาส์ไม่ได้อีก)
             self.drag_end = QPoint(min(max(q.x(), 0), self.width() - 1), min(max(q.y(), 0), self.height() - 1))
-            self.drag_rect = QRect(self.drag_start, self.drag_end).normalized()
+            a, b = self.drag_start, self.drag_end      # ไม่ใช้ QRect.normalized(): ลากย้อน (ขวาไปซ้าย/ล่างขึ้นบน) แล้วกรอบหดข้างละ 1 จุดจอ
+            self.drag_rect = QRect(QPoint(min(a.x(), b.x()), min(a.y(), b.y())), QPoint(max(a.x(), b.x()), max(a.y(), b.y())))
             if self.viewer.mode == "pen":
                 self.drag_path.append(self.drag_end)
             self.update()
