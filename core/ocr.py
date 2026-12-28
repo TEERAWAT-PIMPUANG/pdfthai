@@ -25,7 +25,7 @@ from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect
 from PySide6.QtGui import QImage, QPainter
 
 from . import ocrlang, widefont
-from .pagetree import content_only, erase_rects, flat_rect
+from .pagetree import content_only, erase_rects, flat_rect, insert_pages
 from .paths import app_dir
 from .upright import seen, upright
 
@@ -394,11 +394,51 @@ def is_scanned_page(page: pymupdf.Page) -> bool:
         return False
 
 
-def page_scan_png(page: pymupdf.Page, dpi: int = 300) -> bytes:
-    """ภาพหน้าสำหรับ OCR (ทำในเธรดหลัก — เอกสาร MuPDF ใช้ข้ามเธรดไม่ได้)."""
-    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
+def _erase_text(page: pymupdf.Page) -> None:
+    erase_rects(page, [flat_rect(page)], images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+
+
+def _picture_of(page: pymupdf.Page) -> pymupdf.Page:
+    """หน้าตามที่ตาเห็น เหลือแต่ภาพกับเส้น: ข้อความจริงบนหน้าสแกน (พิมพ์ทับไว้) ห้ามเข้า OCR ไม่งั้นได้ซ้ำ 2 ชุด.
+    หน้าที่ไม่มีข้อความ = ตัวมันเอง, มี = สำเนาที่ลบข้อความแล้ว."""
+    with content_only(page):
+        if not page.get_text("text").strip():
+            return page
+    if not page.rotation % 360:
+        tmp = pymupdf.open(); insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number)
+        page = tmp[0]; page._keep = tmp
+    else:
+        page = seen(page)
+    keep = page._keep; _erase_text(page)
+    page = keep[0]; page._keep = keep
+    return page
+
+
+def page_scan(page: pymupdf.Page, dpi: int = 300) -> pymupdf.Pixmap:
+    """ภาพหน้าสำหรับ OCR (ทำในเธรดหลัก — เอกสาร MuPDF ใช้ข้ามเธรดไม่ได้). ไม่มีคอมเมนต์ ช่องฟอร์ม และข้อความจริง."""
+    pix = _picture_of(page).get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
     pix.set_dpi(dpi, dpi)
-    return pix.tobytes("png")
+    return pix
+
+
+def page_scan_png(page: pymupdf.Page, dpi: int = 300) -> bytes:
+    return page_scan(page, dpi).tobytes("png")
+
+
+def still_there(lines: list[dict], was: pymupdf.Pixmap, now: pymupdf.Pixmap | None, at=(0.0, 0.0)) -> bool:
+    """ภาพตรงบรรทัดที่อ่านได้ยังเหมือนตอนที่อ่านทุกบรรทัดไหม (at = มุมซ้ายบนของภาพในพิกัดของบรรทัด).
+    ไม่เหมือน = ถูกปิดทับ ลบ ย้าย หรือหมุนไประหว่างอ่าน: วางผลลงไป = ข้อความลับที่ปิดทับแล้วกลับมาในไฟล์."""
+    if now is None or (was.width, was.height, was.n) != (now.width, now.height, now.n):
+        return False
+    a, b, n, st = was.samples_mv, now.samples_mv, was.n, was.stride
+    for ln in lines:
+        x0, y0, x1, y1 = (int(v - at[k % 2]) + (k > 1) for k, v in enumerate(ln["bbox"]))
+        x0, x1 = max(x0, 0) * n, min(x1, was.width) * n
+        for y in range(max(y0, 0) * st, min(y1, was.height) * st, st):
+            p, q = a[y + x0:y + x1], b[y + x0:y + x1]
+            if p != q and max(abs(i - j) for i, j in zip(p, q)) > 24:
+                return False
+    return True
 
 
 def ocr_png_lines(png: bytes, tessdata: str, exe: str, language: str = ocrlang.AUTO,
@@ -450,7 +490,7 @@ def _picture_only(page: pymupdf.Page) -> bool:
     seen_, hid = (sum(len(t["chars"]) for t in trace if (t.get("type") == 3) is k) for k in (False, True))
     whole = big > BIG * area or drawn_text(page) and (hid >= seen_ or seen_ < 20)       # ตัวหนังสือเป็นลายเส้น (Print to PDF) ที่เคยอ่านแล้ว
     if trace:
-        erase_rects(page, [flat_rect(page)], images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+        _erase_text(page)
     return whole
 
 
@@ -636,8 +676,7 @@ def read_pages(docs: list, tessdata: str, exe: str, language=ocrlang.AUTO, dpi: 
     def prepare(d, p, scan):
         page = docs[d][p]
         if scan:                       # ไม่วาดคอมเมนต์/ช่องฟอร์มลงภาพ: ข้อความในนั้นค้นเจออยู่แล้ว ไม่ใช่เนื้อหน้า
-            pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
-            pix.set_dpi(dpi, dpi)
+            pix = page_scan(page, dpi)
             return [] if pix.is_unicolor else [(None, pool.submit(read, pix.tobytes("png"), d))]
         jobs, page = [], seen(page)
         for ob in image_ocr_targets(page):
@@ -656,8 +695,7 @@ def read_pages(docs: list, tessdata: str, exe: str, language=ocrlang.AUTO, dpi: 
                     got = _group_lines(words, min_conf) if rect is None else _image_lines(words, rect, min_conf, dpi)
                     lines += got
                     rects += [rect] if got and rect is not None else []
-                if not scan:
-                    lines = lines_clear_of_text(seen(docs[d][p]), lines, dpi)
+                lines = lines_clear_of_text(seen(docs[d][p]), lines, dpi)
                 return PageRead(p, "scan" if scan else "images" if lines else "skip", lines, rects=rects)
             except Exception as e:
                 err = str(e)
@@ -730,7 +768,7 @@ def reads_text(doc: pymupdf.Document, reads: list[PageRead]) -> str:
             if prev is not None and ln["block"] != prev and r.kind == "scan":
                 rows.append("")
             rows.append(ln["text"]); prev = ln["block"]
-        own = doc[r.page].get_text("text") if r.kind != "scan" else ""
+        own = doc[r.page].get_text("text")
         texts.append("\n".join(t for t in (own, "\n".join(rows)) if t))
     return PAGE_SEP.join(texts)
 

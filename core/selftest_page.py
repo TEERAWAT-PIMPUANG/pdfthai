@@ -357,7 +357,7 @@ def _(b):
     if len(group(dots)) != 1:
         bad.append(f"dotted line broke the words: {group(dots)}")
     # อ่านซ้ำของจริง: ผลรอบแรกที่ผิดใส่เอง ภาพและรอบสองเป็นของจริง
-    d = _bl_page(); png = ocr.page_scan_png(d[0]); k = 300 / 72; calls = []
+    d = _bl_page(); pix = d[0].get_pixmap(dpi=300, alpha=False); pix.set_dpi(300, 300); png = pix.tobytes("png"); k = 300 / 72; calls = []
 
     def at(t, line, conf, say=None):
         r = d[0].search_for(t)[0] * k; return word(line, round(r.x0), round(r.y0 + r.height * .2), round(r.width), round(r.height * .6), conf, say or t)
@@ -684,7 +684,7 @@ def _(b):
             QTest.mouseRelease(pw, Qt.LeftButton, Qt.NoModifier, e); b.pump(40); got.append(look(w)); b.close()
         done += got[0] != was
         if got[0] == was or got[1] != got[0]:
-            bad.append(f"{name}: does something {got[0] != was}, the same with {odd}: {got[1] == got[0]}")
+            bad.append(f"{name}: does something {got[0] != was}, the same with {odd}: {got[1] == got[0]} {[(x, y) for x, y in zip(*got) if x != y]}")
     return not bad, "; ".join(bad)[:700] or f"{done} kinds of drag"
 
 

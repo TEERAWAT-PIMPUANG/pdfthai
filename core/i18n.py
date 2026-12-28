@@ -502,6 +502,9 @@ EN: dict[str, str] = {
         "Repaired {} garbled glyph mappings (e.g. Thai tone marks/digits) — search and copy now work",
     "ปรับรูปแบบข้อความ {} หน้า ให้แก้ข้อความได้โดยคำอื่นไม่ขยับ (หน้าตาเหมือนเดิม)":
         "Normalized text on {} pages so editing won't shift other words (appearance unchanged)",
+    "ไฟล์นี้จดสระ/วรรณยุกต์ไทยไว้ผิด โปรแกรมอ่านจากรูปให้แล้ว แต่ยังไม่แน่ใจ: {} — ตรวจข้อความที่คัดลอกกับหน้าเอกสาร":
+        "This file lists Thai vowels/tone marks wrongly. They were read from their shapes; not certain: {} — check copied text against the page",
+    "[ตรวจ] สระ/วรรณยุกต์ที่อ่านไม่แน่ใจ: {} — ตรวจข้อความที่คัดลอก": "[Check] Thai marks read with doubt: {} — check the text you copy",
     "ซ่อมชั้นข้อความไม่สำเร็จ: {}": "Text-layer repair failed: {}", "ฟอนต์ ({}): ": "Font ({}): ",
     "เพิ่มโน้ต หน้า {}": "Added note, page {}", " (ย่อตัวอักษรเหลือ {} ให้พอดีกรอบ)": " (text shrunk to {} to fit the box)",
     "เพิ่มข้อความ หน้า {}{}": "Added text, page {}{}", "กรอก '{}' = {}": "Filled '{}' = {}", "กำลัง OCR {}": "Running OCR on {}",
@@ -677,6 +680,7 @@ EN: dict[str, str] = {
     "ไฟล์มีรหัสผ่าน — ต้องใส่รหัสก่อน": "The file has a password — enter it first",
     "ไฟล์เสีย — MuPDF สร้างโครงสร้างใหม่ให้แล้ว": "File was damaged — MuPDF rebuilt its structure",
     "เครื่องยนต์ OCR: {}": "OCR engine: {}", "หน้า {}: OCR แล้ว ({} ตัวอักษร)": "Page {}: OCR done ({} characters)",
+    "[ไม่ใช้ผล OCR] หน้า {} ถูกแก้ระหว่างที่กำลังอ่าน — จะอ่านใหม่จากหน้าปัจจุบัน": "[OCR result not used] Page {} was changed while it was being read — it will be read again",
     "หน้า {}: มีข้อความอยู่แล้ว — ข้าม": "Page {}: already has text — skipped", "หน้า {}/{}": "Page {}/{}",
     "หน้า {}: OCR ล้มเหลว ({}) — คงหน้าเดิมไว้": "Page {}: OCR failed ({}) — page kept as is", "เสร็จ": "Done",
     "ฝังใน MuPDF (สำรอง)": "built into MuPDF (fallback)",

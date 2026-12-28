@@ -19,7 +19,7 @@ from . import compare as C, onscreen, safefile
 from .dialogs import ask_pdf_name, pick_file
 from .i18n import keep, tr
 from .upright import upright
-from .ocr import OcrJob, _group_lines, read_words, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
+from .ocr import OcrJob, _group_lines, lines_clear_of_text, read_words, add_ocr_layer, ocr_workers, page_needs_ocr, page_scan_png
 
 GAP, HEAD = 14, 22
 STYLE = {   # ชนิด: (ชื่อสีใน chrome.PAPER, ลายเส้น) — ใช้คู่กับป้ายข้อความเสมอ
@@ -512,8 +512,11 @@ class CompareWindow(QMainWindow):
                     lines = fut.result()
                 except Exception:
                     lines = []
-                if lines:
-                    add_ocr_layer(docs[s][i], lines); sets[s].add(i)
+                page = docs[s][i]; new = lines_clear_of_text(page, lines) if lines else []
+                if new:
+                    add_ocr_layer(page, new); sets[s].add(i)
+                elif lines or page.get_text("text").strip():
+                    pass                       # ภาพไม่มีอะไรเพิ่มจากข้อความที่หน้ามีอยู่แล้ว
                 elif docs[s][i].get_images() or docs[s][i].get_drawings():
                     unread[s].add(i)
         g = C.compare_steps(*docs, ocr_a=sets[0], ocr_b=sets[1], unread_a=unread[0], unread_b=unread[1])

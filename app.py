@@ -165,7 +165,7 @@ class PageOcrWorker(QThread):
     def __init__(self, st, index, png, tessdata, exe):
         super().__init__()
         self.st, self.index, self.png, self.tessdata, self.exe = st, index, png, tessdata, exe
-        self.lang = st.language
+        self.lang, self.step = st.language, st.step
         from core.ocr import OcrJob
         self.job = OcrJob()
 
@@ -210,7 +210,7 @@ class ImageOcrWorker(QThread):
     def __init__(self, st, index, jobs, tessdata, exe):
         super().__init__()
         self.st, self.index, self.jobs, self.tessdata, self.exe = st, index, jobs, tessdata, exe
-        self.cancelled, self.lang = False, st.language
+        self.cancelled, self.lang, self.step = False, st.language, st.step
         from core.ocr import OcrJob
         self.job = OcrJob()
 
@@ -2385,6 +2385,11 @@ class DocTab:
         return "+".join(self.ocr_langs) if self.ocr_langs else ocrlang.AUTO
 
     @property
+    def step(self) -> tuple:
+        """ไฟล์อยู่ขั้นไหน: ค่าเดิม = ไม่มีใครแก้ ย้อน หรือทำซ้ำตั้งแต่ดูครั้งก่อน."""
+        return self.rev, len(self.history), len(self.redo)
+
+    @property
     def dirty(self) -> bool:
         return self._dirty
 
@@ -3839,6 +3844,8 @@ class MainWindow(QMainWindow):
             self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
         elif i < 0:
             self.log(TAG_INFO, "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
+        elif st in self._states() and self._ocr_stale(w, st, i, found=found):
+            self._ocr_reread(st, i)
         elif found:
             self._apply_image_ocr(st, i, found)
         else:
@@ -3872,6 +3879,31 @@ class MainWindow(QMainWindow):
                       rebuild=False, pages=[i], st=st)
         self.log(TAG_WARN, f"ตรวจทานผลเสมอ — คำที่อ่านไม่ชัด {len(rv)} จุด มีป้าย [ตรวจ] กำกับบนหน้า", show=False)
 
+    @staticmethod
+    def _ocr_stale(w, st, i, lines=(), found=None) -> bool:
+        """ไฟล์ถูกแก้ระหว่างที่ OCR อ่าน และตรงที่อ่านได้ไม่เหมือนเดิมแล้ว (ปิดทับ ลบ ย้าย หมุน): ห้ามวางผล.
+        วางลงไป = ข้อความลับที่เพิ่งปิดทับกลับมาซ่อนอยู่ในไฟล์."""
+        from core.ocr import image_ocr_targets, page_scan, still_there
+        if getattr(w, "step", None) in (None, st.step) or st.doc is None or i >= st.doc.page_count:
+            return False
+        page = st.doc[i]
+        whole = lambda px: [{"bbox": (0, 0, px.width, px.height)}]          # อ่านไม่ได้อะไรเลย: ดูทั้งภาพ (หน้าตะแคงที่เพิ่งหมุนให้ตรง)
+        if found is None:
+            was = pymupdf.Pixmap(w.png)
+            return not still_there(lines or whole(was), was, page_scan(page))
+        page = seen(page); now, k = image_ocr_targets(page), 300 / 72
+        for rect, ls in found or [(r, []) for _px, r in w.jobs]:
+            was = next(px for px, r in w.jobs if r == rect)
+            ob = next((o for o in now if max(abs(a - b) for a, b in zip(rect, o.rect)) < 1), None)
+            at = (rect.x0 * k, rect.y0 * k) if ls else (0, 0)
+            if ob is None or not still_there(ls or whole(was), was, render_object(page, ob, 300, alpha=False), at):
+                return True
+        return False
+
+    def _ocr_reread(self, st, i):
+        st.auto_ocr_tried.discard(i)          # อ่านใหม่จากหน้าที่เป็นอยู่ตอนนี้ (เมื่ออยู่โหมดแก้ไขหน้านี้)
+        self.log(TAG_INFO, f"[ไม่ใช้ผล OCR] หน้า {i + 1} ถูกแก้ระหว่างที่กำลังอ่าน — จะอ่านใหม่จากหน้าปัจจุบัน", show=True)
+
     def _stop_ocr(self, w):
         w.cancelled = True
         w.job.stop()
@@ -3889,7 +3921,7 @@ class MainWindow(QMainWindow):
             st.auto_ocr_tried.discard(w.index); self._stop_ocr(w)
 
     def _auto_ocr_done(self, st, i, lines, err):
-        from core.ocr import add_ocr_layer, is_scanned_page
+        from core.ocr import add_ocr_layer, lines_clear_of_text
         if self._auto_ocr_late() or self._auto_ocr_hold(st, lambda: self._auto_ocr_done(st, i, lines, err)):
             return
         w, self._auto_ocr_worker = self._auto_ocr_worker, None
@@ -3908,8 +3940,15 @@ class MainWindow(QMainWindow):
             self.log(TAG_ERR, f"OCR อัตโนมัติไม่สำเร็จ หน้า {i + 1}: {err}")
         elif i < 0:
             self.log(TAG_INFO, "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
-        elif st in self._states() and st.doc and i < st.doc.page_count and is_scanned_page(st.doc[i]):
-            if not lines:
+        elif st in self._states() and st.doc and i < st.doc.page_count and self._ocr_stale(w, st, i, lines):
+            self._ocr_reread(st, i)
+        elif st in self._states() and st.doc and i < st.doc.page_count:
+            read, lines = len(lines), lines_clear_of_text(seen(st.doc[i]), lines)      # ข้อความที่มีอยู่แล้วไม่วางซ้ำ
+            if read and not lines:
+                self.log(TAG_INFO, f"หน้า {i + 1}: มีข้อความอยู่แล้ว — ข้าม", show=True)
+            elif not lines and st.doc[i].get_text("text").strip():
+                self.log(TAG_INFO, f"หน้า {i + 1}: รูปในหน้านี้ไม่มีตัวหนังสือที่อ่านได้ชัด — คงเป็นรูป (ต้องการแปลงเอง: ดับเบิลคลิกที่รูป)", show=True)
+            elif not lines:
                 self.log(TAG_WARN, f"หน้า {i + 1}: ไม่พบตัวอักษรในภาพสแกน")
             else:
                 self._snapshot(st, auto=st.viewer.page_keys[i])
@@ -4956,11 +4995,12 @@ class MainWindow(QMainWindow):
             guard = self._security_of(res.doc, pw); unlock(res)
         else:
             pw = ""; guard = self._security_of(res.doc, "") if res.doc is not None else None      # อ่านก่อนซ่อม: สำเนาที่ซ่อมไม่มีรหัสแล้ว
+        unsure = ""                                  # สระ/วรรณยุกต์ที่ไฟล์จดผิด และอ่านจากรูปแล้วยังไม่แน่ใจ
         if res.doc is not None and not res.doc.is_encrypted and res.doc.page_count:
             try:  # ซ่อมสิ่งที่มองไม่เห็น: ตัวอักษรที่ถอดเพี้ยน, รูปแบบข้อความที่ทำให้แก้แล้วคำอื่นขยับ
                 from core.textfix import fix_document
-                g, pg = fix_document(res.doc)
-                if g or pg:
+                fixed = fix_document(res.doc); g, pg = fixed; unsure = " ".join("◌" + u if "\u0e31" <= u != "\u0e32" else u for u in fixed.unsure)
+                if g or pg or fixed.named:
                     res.doc = pymupdf.open("pdf", res.doc.tobytes())
                 if g:
                     self.log(TAG_INFO, f"ซ่อมการอ่านตัวอักษรที่เพี้ยน {g} รูปอักษร (เช่น วรรณยุกต์/ตัวเลข) — ค้นหา/คัดลอกได้ถูกต้องแล้ว")
@@ -5005,6 +5045,10 @@ class MainWindow(QMainWindow):
             self.log(TAG_INFO, "ไฟล์นี้มีลายเซ็นดิจิทัล — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้ (โปรแกรมจะถามก่อนบันทึกทับ)")
             if not (res.repaired or res.converted):
                 self.state_label.setText(tr("[มีลายเซ็นดิจิทัล] เปิดไฟล์แล้ว — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้"))
+        if unsure:
+            self.log(TAG_WARN, f"ไฟล์นี้จดสระ/วรรณยุกต์ไทยไว้ผิด โปรแกรมอ่านจากรูปให้แล้ว แต่ยังไม่แน่ใจ: {unsure} — ตรวจข้อความที่คัดลอกกับหน้าเอกสาร")
+            if not (res.repaired or res.converted or res.healed or res.signed):
+                self.state_label.setText(tr(f"[ตรวจ] สระ/วรรณยุกต์ที่อ่านไม่แน่ใจ: {unsure} — ตรวจข้อความที่คัดลอก"))
         scanned = sum(1 for p in self.doc if page_needs_ocr(p))
         if scanned:
             self.log(TAG_INFO, f"มี {scanned} หน้าที่เป็นภาพ — ใช้ 'OCR' เพื่อให้ค้นหาได้")

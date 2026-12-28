@@ -75,7 +75,7 @@ def untranslated(root) -> list[str]:
     i18n.LANG = "en"
     try:
         for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]:
-            if f.name.startswith("selftest") or f.name in ("i18n.py", "thaitext.py", "thaifix.py"):
+            if f.name.startswith("selftest") or f.name in ("i18n.py", "thaitext.py", "thaifix.py", "thaimarks.py"):
                 continue
             for s, line in _thai_texts(ast.parse(f.read_text(encoding="utf-8"))).items():
                 tries = [[w] for w in PIECES[s]] if s in PIECES else [[s.replace("{}", v).replace("%d", v).replace("%s", v) for v in ("5", "x")]]

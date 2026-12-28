@@ -5,6 +5,7 @@
 
 วิธีซ่อม: วาดรูปอักษรที่ไม่รู้ค่า เทียบรูปร่างกับรูปอักษรที่รู้ค่าในฟอนต์เดียวกัน
 (วรรณยุกต์ที่ถูกยกขึ้นมีรูปเหมือนตัวปกติ แค่ตำแหน่งต่าง) แล้วเติมลงตาราง ToUnicode.
+ไฟล์ที่จดสระ/วรรณยุกต์เป็นพยัญชนะ (Crystal Reports) ดู thaimarks.py.
 """
 from __future__ import annotations
 
@@ -453,11 +454,19 @@ def letters_apart(page: pymupdf.Page):
                 heavy.put(doc, x, data) if data is old else doc.update_stream(x, data, compress=False)
 
 
-def fix_document(doc: pymupdf.Document) -> tuple[int, int]:
+class Fixed(tuple):
+    """(รูปอักษรที่ซ่อม, หน้าที่ปรับรูปแบบ) + unsure = สระ/วรรณยุกต์ที่อ่านจากรูปแล้วยังไม่แน่ใจ, named = ฟอนต์ที่แก้ชื่อ."""
+    unsure, named = "", 0
+
+
+def fix_document(doc: pymupdf.Document) -> Fixed:
     """ซ่อมสิ่งที่มองไม่เห็นแต่ทำให้แก้/ค้นหาไม่ได้. คืน (รูปอักษรที่เติมค่า, หน้าที่ปรับรูปแบบ)."""
-    glyphs = repair_text_layer(doc)
+    from . import thaimarks
+    named = thaimarks.rename(doc); marks, unsure = thaimarks.cure(doc)
+    glyphs = marks + repair_text_layer(doc)
     pages = 0
     for page in doc:
         if _BIG_TF.search(page.read_contents()) and normalize_text_scale(page):      # Tz: ปรับตอนจะลบ (steady) ไม่ใช่ทุกหน้าตอนเปิด
             pages += 1
-    return glyphs, pages
+    out = Fixed((glyphs, pages)); out.unsure, out.named = unsure, named
+    return out

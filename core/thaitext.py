@@ -165,8 +165,8 @@ def _parse_cmap(data: bytes) -> dict[int, str]:
     return m
 
 
-def _fix_tounicode(doc: pymupdf.Document, cmap_xref: int, gmap: dict[int, str]) -> int:
-    """เขียน ToUnicode ใหม่: ค่าจากฟอนต์ (รวมรูปอักษรทดแทน) ทับค่าที่ MuPDF เดาไว้."""
+def _fix_tounicode(doc: pymupdf.Document, cmap_xref: int, gmap: dict[int, str], two: bool = True) -> int:
+    """เขียน ToUnicode ใหม่: ค่าจากฟอนต์ (รวมรูปอักษรทดแทน) ทับค่าที่ MuPDF เดาไว้. two = รหัสละ 2 ไบต์ (Type0)."""
     old = _parse_cmap(doc.xref_stream(cmap_xref))
     merged = {**old, **gmap}
     changed = sum(1 for g, t in gmap.items() if old.get(g) != t)
@@ -177,9 +177,9 @@ def _fix_tounicode(doc: pymupdf.Document, cmap_xref: int, gmap: dict[int, str]) 
     for i in range(0, len(items), 100):
         chunk = items[i:i + 100]
         body += b"%d beginbfchar\n" % len(chunk)
-        body += b"".join(b"<%04X> <%s>\n" % (g, t.encode("utf-16-be").hex().upper().encode()) for g, t in chunk)
+        body += b"".join((b"<%04X> <%s>\n" if two else b"<%02X> <%s>\n") % (g, t.encode("utf-16-be").hex().upper().encode()) for g, t in chunk)
         body += b"endbfchar\n"
-    doc.update_stream(cmap_xref, _CMAP_HEAD + body + _CMAP_TAIL)
+    doc.update_stream(cmap_xref, (_CMAP_HEAD if two else _CMAP_HEAD.replace(b"<0000> <FFFF>", b"<00> <FF>")) + body + _CMAP_TAIL)
     return changed
 
 
