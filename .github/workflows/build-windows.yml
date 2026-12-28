@@ -99,6 +99,13 @@ jobs:
         shell: pwsh
         run: python tests\ci_print_check.py
 
+      - name: Test the print window opens at once when network printers are slow or do not answer
+        shell: pwsh
+        run: |
+          Add-PrinterDriver -Name "Microsoft PS Class Driver"
+          foreach ($n in "Office1", "Office2", "Office3", "Dead1") { Add-Printer -Name $n -DriverName "Microsoft PS Class Driver" -PortName "FILE:" }
+          python tests\ci_printer_wait_check.py
+
       - name: Test PDF file icon / open-with registration
         shell: pwsh
         run: python tests\ci_assoc_check.py dist\PDFThai

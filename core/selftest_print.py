@@ -162,14 +162,13 @@ def _(b):
 def _(b):
     from PySide6.QtGui import QPageSize as S
     from . import printdialog as D
-    name = type("P", (), {"printerName": lambda self: "Office"})()
-    real = D.QPrinterInfo; D.QPrinterInfo = type("I", (), {"availablePrinters": staticmethod(lambda: [name]), "defaultPrinterName": staticmethod(lambda: "Office")})
+    real = D.printers.names; D.printers.names = lambda: (["Office"], "Office")
     tr = D.tr; D.tr = lambda s: "<" + tr(s) + ">"
     try:
         doc = sample(); w = D.PrintDialog(None, doc, 0, []); label = w.cb_printer.itemText(0); k = w.devicePixelRatioF()
         im = w._preview_pixmap(0).toImage().convertToFormat(QImage.Format_Grayscale8); im.setDevicePixelRatio(1); w.deleteLater()
     finally:
-        D.QPrinterInfo, D.tr = real, tr
+        D.printers.names, D.tr = real, tr
     paper = S(S.A4).size(S.Point); z = im.width() / paper.width(); area = QRectF(12 * z, 12 * z, im.width() - 24 * z, im.height() - 24 * z)
     want = QImage(im.size(), QImage.Format_Grayscale8); want.fill(255); p = QPainter(want); p.setRenderHint(QPainter.SmoothPixmapTransform)
     t = J.place(595, 842, area, 72 * z, J.PrintOptions([0]), False); big = J.render_page(doc[0], round(72 * t.width() / 595 * 8), True, True)
@@ -178,3 +177,74 @@ def _(b):
     pts = [(im.pixelColor(x, y).lightness(), want.pixelColor(x, y).lightness()) for y in range(y0, y1) for x in range(x0, x1)]
     off = sum(abs(a - c) for a, c in pts) / max(1, sum(255 - c for _, c in pts))
     return off < .5 and label.startswith("Office<"), f"difference from a perfect small picture: {off:.2f} of the ink, printer: {label}"
+
+
+@check("network printers: the print window opens at once and never stands still, only the chosen printer is contacted; Print waits, goes on by itself, can be cancelled; no answer is told in words; settings made in the printer's own window are kept")
+def _(b):
+    import threading
+    import time
+    from PySide6.QtWidgets import QDialog, QMessageBox
+    from . import printdialog as D
+    gate, ready, seen, said, bad, opened = {n: threading.Event() for n in "ABC"}, threading.Event(), [], [], [], []
+    here = threading.get_ident(); answer = {"A": "", "B": "1722", "C": ""}
+
+    def knock(name):
+        seen.append((name, threading.get_ident() != here)); gate[name].wait(5); return answer[name]
+
+    class Fake(QPrinter):
+        def __init__(self, name):
+            super().__init__(QPrinter.HighResolution); self.setOutputFormat(QPrinter.PdfFormat); self.of = name; opened.append(name)
+
+        def printerName(self):
+            return self.of
+
+        def setDuplex(self, d):                      # เครื่องพิมพ์ PDF ของ Qt ไม่จำค่านี้
+            self.two = d
+
+        def duplex(self):
+            return getattr(self, "two", QPrinter.DuplexNone)
+
+    class Own:                                       # หน้าต่างตั้งค่าของ Windows: ผู้ใช้เลือก A3 สองหน้า
+        def __init__(self, printer, _):
+            self.p = printer
+
+        def setWindowTitle(self, _):
+            pass
+
+        def exec(self):
+            self.p.setPageSize(QPageSize(QPageSize.A3)); self.p.setDuplex(QPrinter.DuplexLongSide); self.p.tray = "3"; return QDialog.Accepted
+    keep = [(D.printers, n, getattr(D.printers, n)) for n in ("names", "pick", "knock", "open_printer")] + [(D, "QPrintDialog", D.QPrintDialog), (QMessageBox, "warning", QMessageBox.warning)]
+    D.printers.names, D.printers.knock, D.printers.open_printer, D.QPrintDialog = lambda: (list("ABC"), "A"), knock, Fake, Own
+    QMessageBox.warning = staticmethod(lambda *a, **k: said.append(a[2]))
+    doc = pymupdf.open(); doc.new_page(); doc.new_page()
+    need = lambda ok, what: bad.extend([] if ok else [what])
+
+    def fresh():
+        t = time.monotonic(); w = D.PrintDialog(None, doc, 0, []); w.show(); b.pump(30); need(time.monotonic() - t < 1.5, "slow to open"); return w
+    try:
+        w = fresh(); need(not opened, "a printer was opened before the window was shown"); b.until(lambda: seen); spot = w.lb_wait.geometry()
+        need(b.until(lambda: "[" in w.lb_wait.text()), "does not say it is waiting"); need(w.lb_wait.geometry() == spot, "the window moved")
+        w.btn_print.click(); b.pump(50); need(w.isVisible() and not w.btn_print.isEnabled(), "Print did not wait"); one = w.lb_wait.text()
+        w.ed_range.setText("2"); w.rb_custom.setChecked(True); need(not w.btn_print.isEnabled(), "Print twice while waiting"); gate["A"].set()
+        need(b.until(lambda: not w.isVisible()) and w.result() == QDialog.Accepted and w.opts.pages == [1] and opened == ["A"], f"did not go on: {opened}")
+        need(seen == [("A", True)], f"contacted {seen}"); w.deleteLater()
+        gate["A"].clear(); w = fresh(); w.btn_print.click(); b.pump(30); w.reject(); gate["A"].set(); b.pump(300); need(w.result() == QDialog.Rejected and opened == ["A"] and not said, "printed after Cancel"); w.deleteLater()
+        gate["A"].clear(); w = fresh(); w.btn_print.click(); w.cb_printer.setCurrentIndex(1); need(w.btn_print.isEnabled(), "still waiting for the printer that was left"); b.pump(30); gate["A"].set(); b.pump(300)      # เปลี่ยนใจไปตัวอื่นระหว่างรอ
+        need(w.isVisible() and opened == ["A"], "printed on the printer that was left"); w.btn_print.click(); gate["B"].set()
+        need(b.until(lambda: said) and w.isVisible() and w.btn_print.isEnabled() and "1722" in w.lb_wait.text(), f"no answer: {said}, {w.lb_wait.text()}")
+        w.cb_printer.setCurrentIndex(2); gate["C"].set(); w.btn_props.click(); need(b.until(lambda: opened[-1] == "C" and w.cb_paper.currentText() == "A3"), "paper chosen in the printer's window is not taken over")
+        w.btn_print.click(); need(b.until(lambda: not w.isVisible()) and opened == ["A", "C"] and w.printer.tray == "3" and w.printer.duplex() == QPrinter.DuplexLongSide and w.printer.pageLayout().pageSize().id() == QPageSize.A3,
+                                  f"settings of the printer's window lost: {opened}"); w.deleteLater()
+        answer["A"] = D.printers.OFFLINE; w = fresh(); need(b.until(lambda: "[" in w.lb_wait.text()), "offline is not told"); two = w.lb_wait.text(); w.btn_print.click()
+        need(b.until(lambda: not w.isVisible()) and w.result() == QDialog.Accepted, "an offline printer must still take the job (it waits in the queue)"); w.deleteLater()
+        D.printers.names = lambda: (list("ABC"), ""); D.printers.pick = lambda: (seen.append(("?", threading.get_ident() != here)), ready.wait(5), "C")[2]      # ไม่มีค่าเริ่มต้น
+        w = fresh(); need(w.cb_printer.currentIndex() == -1 and not w.btn_print.isEnabled() and b.until(lambda: "[" in w.lb_wait.text()), "no default printer: not told"); ready.set()
+        need(b.until(lambda: w.cb_printer.currentData() == "C") and w.btn_print.isEnabled() and w.lb_wait.text() == "", "the printer Windows chose is not selected"); w.deleteLater()
+        ready.clear(); w = fresh(); w.cb_printer.setCurrentIndex(0); b.pump(30); ready.set(); b.pump(200); need(w.cb_printer.currentData() == "A", "own choice was changed"); w.deleteLater()
+        need(all(t for _, t in seen), "a printer was contacted on the main thread")
+    finally:
+        for g in (*gate.values(), ready):
+            g.set()
+        for o, n, v in keep:
+            setattr(o, n, v)
+    return not bad, f"{bad[:4]} | {one} | {two}"

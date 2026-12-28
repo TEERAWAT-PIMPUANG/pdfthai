@@ -170,6 +170,11 @@ def _source_rules() -> tuple[bool, str]:
             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "save" and any(k.arg in ("garbage", "deflate") for k in n.keywords)]
     if hits:
         return False, "use safefile.put(path, doc.tobytes(...)): " + ", ".join(hits)
+    slow = re.compile(r"QPrinterInfo\b|QPrinter\(QPrinter\.HighResolution\)")      # ติดต่อเครื่องพิมพ์ในวงแลนจากเธรดหลัก: หน้าต่างค้างเป็นนาทีเมื่อเครื่องที่แชร์ปิดอยู่
+    hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "printers.py" and not f.name.startswith("selftest")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if slow.search(line)]
+    if hits:
+        return False, "contact printers only through core/printers.py: " + ", ".join(hits)
     hits = [f.name for f in sorted((root / "core").glob("*.py")) if f.name not in ("repair.py", "compare_ui.py") and not f.name.startswith("selftest") and ".needs_pass" in f.read_text(encoding="utf-8")]
     if hits:                                                # อ่าน needs_pass หลังใส่รหัส = กุญแจถอดรหัสหาย หน้าว่างทั้งไฟล์
         return False, "use doc.is_encrypted, never needs_pass after a password: " + ", ".join(hits)

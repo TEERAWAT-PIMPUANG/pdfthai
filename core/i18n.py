@@ -650,6 +650,13 @@ EN: dict[str, str] = {
     "พิมพ์ไฮไลต์ / โน้ต / คอมเมนต์": "Print highlights / notes / comments", "พิมพ์ขาวดำ (ประหยัดหมึกสี)": "Print in black and white (saves colour ink)",
     "พิมพ์เป็นภาพ (ใช้เมื่อตัวหนังสือหายหรือเพี้ยนบนกระดาษ)": "Print as a picture (only if text is missing or wrong on paper)",
     "◀ ก่อนหน้า": "◀ Previous", "ถัดไป ▶": "Next ▶", "ตั้งค่าเครื่องพิมพ์": "Printer settings",
+    "[กำลังติดต่อ] เครื่องพิมพ์นี้ตอบช้า รอสักครู่": "[Connecting] This printer is slow to answer, please wait",
+    "[รอเครื่องพิมพ์ตอบ] ตอบแล้วจะพิมพ์ให้ทันที": "[Waiting for the printer] Prints as soon as it answers",
+    "[ยังไม่ได้เลือกเครื่องพิมพ์] เลือกชื่อเครื่องพิมพ์ก่อน": "[No printer chosen] Choose a printer name first",
+    "[ออฟไลน์] Windows แจ้งว่าเครื่องพิมพ์นี้ไม่ได้ต่ออยู่": "[Offline] Windows says this printer is not connected",
+    "[ติดต่อไม่ได้] เครื่องพิมพ์นี้ไม่ตอบ (รหัส {})": "[No answer] This printer does not answer (code {})",
+    "ติดต่อเครื่องพิมพ์นี้ไม่ได้ จึงยังไม่ได้พิมพ์\nเลือกเครื่องพิมพ์อื่น หรือตรวจว่าเครื่องพิมพ์และเครื่องที่แชร์เปิดอยู่ แล้วกดพิมพ์ใหม่":
+        "This printer does not answer, so nothing was printed.\nChoose another printer, or check that the printer and the computer sharing it are on, then print again.",
     "ไม่พบเครื่องพิมพ์ในเครื่องนี้": "No printer found on this computer", "เช่น 1-3, 5, 8": "e.g. 1-3, 5, 8",
     "ตัวอย่างก่อนพิมพ์": "Print preview", "ไม่มีหน้าที่จะพิมพ์": "No pages to print", "  (ค่าเริ่มต้น)": "  (default)",
     "รูปแบบไม่ถูกต้อง: '{}' (ตัวอย่าง: 1-3, 5, 8)": "Invalid format: '{}' (example: 1-3, 5, 8)",

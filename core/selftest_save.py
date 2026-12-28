@@ -261,11 +261,12 @@ def _(b):
     def scan(name, pages=1):
         d = pymupdf.open(); pic = pages_doc(1)[0].get_pixmap(dpi=40); [d.new_page() for _k in range(pages)]; [p.insert_image(p.rect, pixmap=pic) for p in d]; return b.file(d, name)
     says = lambda w: w.busy.detail.text() if w.busy_active() else ""
+    begun = lambda w, name, n: b.until(lambda: name in says(w) and len(read) > n, 4)      # การ์ดขึ้นก่อนเธรดเริ่มเสมอ: เครื่องช้าต้องรอทั้งสองอย่าง
     ocr.ocr_png_lines, main.OcrEta.learn = slow, staticmethod(lambda *a: None)
     try:
         w = b.win(); w.tessdata = w.tess_exe = "x"
         for case in ("the only tab", "one of two", "moved"):
-            w.load(scan("first.pdf")); w.set_mode("edittext"); b.until(lambda: "first.pdf" in says(w), 4)
+            n = len(read); w.load(scan("first.pdf")); w.set_mode("edittext"); begun(w, "first.pdf", n)
             if case != "the only tab":
                 w.load(scan("second.pdf")); w.tabs.setCurrentIndex(0); b.pump(50)
             if "first.pdf" not in says(w):
@@ -276,12 +277,12 @@ def _(b):
             if case == "the only tab":
                 b.pump(700); bad += [f"{case}: card on the start page {says(w)!r}"] * bool(says(w))
                 continue
-            b.until(lambda: "second.pdf" in says(w), 4); bad += [f"{case}: the next tab waits, {says(w)!r} after {time.monotonic() - t:.1f}s"] * ("second.pdf" not in says(w))
+            begun(w, "second.pdf", n); bad += [f"{case}: the next tab waits, {says(w)!r} after {time.monotonic() - t:.1f}s"] * ("second.pdf" not in says(w))
             if case == "moved":
-                nw.tessdata = nw.tess_exe = "x"; nw.set_mode("edittext"); b.until(lambda: "first.pdf" in says(nw), 4)
+                n = len(read); nw.tessdata = nw.tess_exe = "x"; nw.set_mode("edittext"); begun(nw, "first.pdf", n)
                 bad += [f"moved: not read in its own window, {says(nw)!r}, tried {nw.cur.auto_ocr_tried}"] * ("first.pdf" not in says(nw)); nw.close()
             w.close_tab(0); b.pump(50)
-        w.load(scan("two.pdf", 2)); w.set_mode("edittext"); b.until(lambda: "two.pdf" in says(w), 4)
+        n = len(read); w.load(scan("two.pdf", 2)); w.set_mode("edittext"); begun(w, "two.pdf", n)
         n, was = len(read), says(w); _answers(w, [], "ลบหน้า")      # ลบหน้าที่กำลังอ่าน: หน้าถัดไปไม่ต้องรอ
         w.viewer.finish_inline(); w.thumbs.setCurrentRow(0); w.delete_pages(); left = w.doc.page_count; b.until(lambda: len(read) > n, 4); b.pump(50)
         bad += [f"page deleted while it is read: was {was!r}, {left} left, stopped {read[n - 1].stopped}, now {says(w)!r}"] * (not was or left != 1 or not read[n - 1].stopped or len(read) != n + 1 or "two.pdf" not in says(w)); w.cur.dirty = False

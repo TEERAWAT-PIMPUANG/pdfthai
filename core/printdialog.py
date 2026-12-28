@@ -1,18 +1,20 @@
 """หน้าต่างพิมพ์ภาษาไทย + ตัวอย่างก่อนพิมพ์."""
 from __future__ import annotations
 
+import time
+
 import pymupdf
-from PySide6.QtCore import QRectF, QSizeF, Qt
+from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPen, QPixmap
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton,
-    QVBoxLayout, QWidget,
+    QVBoxLayout,
 )
 
-from . import chrome
-from .chrome import IntBox
+from . import chrome, printers
+from .chrome import IntBox, StatusLabel
 from .i18n import tr
 from .printjob import ACTUAL, FIT, SHRINK, PrintOptions, hard_image, page_matrix, parse_range, place
 
@@ -21,11 +23,18 @@ PAPERS = [("A4", QPageSize.A4), ("A3", QPageSize.A3), ("A5", QPageSize.A5),
 
 
 class PrintDialog(QDialog):
+    """หน้าต่างขึ้นทันทีเสมอ: เครื่องพิมพ์ในวงแลนอาจตอบช้าเป็นนาที จึงอ่านแค่รายชื่อ แล้วติดต่อเฉพาะตัวที่เลือก ในเธรด (core/printers.py)."""
+    PATIENCE = 500               # ms ก่อนบอกว่ากำลังรอเครื่องพิมพ์ (ปกติตอบก่อนนี้ ข้อความไม่กะพริบ)
+    FRESH = 30                   # วินาทีที่คำตอบยังเชื่อได้ เก่ากว่านี้ถามใหม่ก่อนพิมพ์
+
     def __init__(self, parent, doc: pymupdf.Document, current: int, selected: list[int]):
         super().__init__(parent)
         self.setWindowTitle(tr("พิมพ์"))
         self.doc, self.current, self.selected = doc, current, selected
-        self.printer = QPrinter(QPrinter.HighResolution)
+        self.printer = None                       # เปิดเมื่อเครื่องพิมพ์ตอบแล้วเท่านั้น (_with_printer)
+        self._answers: dict[str, tuple[float, str]] = {}      # ชื่อ -> (เวลาที่ตอบ, ผลของ printers.knock)
+        self._asking: dict[str, float] = {}       # ชื่อที่ยังไม่ตอบ -> เวลาที่เริ่มถาม
+        self._then = None                         # งานที่ทำทันทีที่เครื่องพิมพ์ตอบ (กดพิมพ์ไปแล้ว)
         self.preview_index = 0
 
         root = QHBoxLayout(self)
@@ -34,18 +43,16 @@ class PrintDialog(QDialog):
         # เครื่องพิมพ์
         g = QGroupBox(tr("เครื่องพิมพ์")); f = QFormLayout(g); left.addWidget(g)
         self.cb_printer = QComboBox()
-        self.printers = QPrinterInfo.availablePrinters()
-        default = QPrinterInfo.defaultPrinterName()
-        for p in self.printers:
-            self.cb_printer.addItem(p.printerName() + (tr("  (ค่าเริ่มต้น)") if p.printerName() == default else ""), p.printerName())
-        if default:
-            self.cb_printer.setCurrentIndex(max(0, self.cb_printer.findData(default)))
+        self.printers, default = printers.names()
+        for name in self.printers:
+            self.cb_printer.addItem(name + (tr("  (ค่าเริ่มต้น)") if name == default else ""), name)
+        self.cb_printer.setCurrentIndex(self.cb_printer.findData(default) if default else -1)       # -1: ยังไม่มีค่าเริ่มต้น (_contact ให้ Windows เลือก)
         if not self.printers:
-            self.cb_printer.addItem(tr("ไม่พบเครื่องพิมพ์ในเครื่องนี้"), "")
+            self.cb_printer.addItem(tr("ไม่พบเครื่องพิมพ์ในเครื่องนี้"), ""); self.cb_printer.setCurrentIndex(0)
         f.addRow(tr("ชื่อ:"), self.cb_printer)
         self.btn_props = QPushButton(tr("ตั้งค่าขั้นสูงของเครื่องพิมพ์…"))
-        self.btn_props.clicked.connect(self._native_dialog)
-        f.addRow("", self.btn_props)
+        self.btn_props.clicked.connect(lambda: self._with_printer(self._native_dialog))
+        self.btn_props.setEnabled(bool(self.printers)); f.addRow("", self.btn_props)
         self.sp_copies = IntBox(); self.sp_copies.setRange(1, 999)
         f.addRow(tr("จำนวนชุด:"), self.sp_copies)
 
@@ -105,13 +112,91 @@ class PrintDialog(QDialog):
         self.btn_prev.clicked.connect(lambda: self._move_preview(-1))
         self.btn_next.clicked.connect(lambda: self._move_preview(1))
         nav.addWidget(self.btn_prev); nav.addWidget(self.lb_prev, 1); nav.addWidget(self.btn_next)
+        self.lb_wait = StatusLabel(); right.addWidget(self.lb_wait)          # มีที่ของตัวเองเสมอ: ข้อความขึ้นแล้วหน้าต่างไม่ขยับ
         bb = QDialogButtonBox()
         self.btn_print = bb.addButton(tr("พิมพ์"), QDialogButtonBox.AcceptRole)
         bb.addButton(tr("ยกเลิก"), QDialogButtonBox.RejectRole)
         bb.accepted.connect(self._accept); bb.rejected.connect(self.reject)
         right.addWidget(bb)
-        self.btn_print.setEnabled(bool(self.printers))
+        self.cb_printer.currentIndexChanged.connect(self._picked)
+        self._clock = QTimer(self, interval=200, timeout=self._tell)
         self._refresh()
+
+    # ---------------------------------------------------------------- เครื่องพิมพ์
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(100, self, self._contact)      # หน้าต่างขึ้นก่อน แล้วค่อยติดต่อล่วงหน้า: กดพิมพ์แล้วไม่ต้องรอ
+
+    def done(self, r):
+        self._then = None; self._clock.stop()
+        super().done(r)
+
+    def _picked(self, *_):
+        self._then = None                        # เปลี่ยนเครื่องพิมพ์ระหว่างรอตัวเดิม = ไม่พิมพ์ตัวเดิมแล้ว
+        self._contact(); self._refresh()
+
+    def _contact(self, again: bool = False):
+        name = self.cb_printer.currentData() if self.cb_printer.currentIndex() >= 0 else ""
+        if self.printers and name not in self._asking and (again or name not in self._answers):
+            self._asking[name] = time.monotonic(); printers.ask(name, self._answered)
+        self._tell()
+
+    def _answered(self, name: str, why: str):
+        self._asking.pop(name, None)
+        if not name:                             # Windows เลือกค่าเริ่มต้นให้แล้ว: ใช้เมื่อผู้ใช้ยังไม่ได้เลือกเอง
+            self._answers[name] = (0.0, "")
+            if self.cb_printer.currentIndex() < 0:
+                self.cb_printer.setCurrentIndex(self.cb_printer.findData(why))
+            self._tell(); return
+        self._answers[name] = (time.monotonic(), why)
+        then = self._then if name == self.cb_printer.currentData() else None
+        if then is not None:
+            self._then = None
+            if why in ("", printers.OFFLINE):
+                self._refresh(); self._go(then); return
+            self._refresh(); self._tell()
+            QMessageBox.warning(self, tr("พิมพ์"), tr("ติดต่อเครื่องพิมพ์นี้ไม่ได้ จึงยังไม่ได้พิมพ์\nเลือกเครื่องพิมพ์อื่น หรือตรวจว่าเครื่องพิมพ์และเครื่องที่แชร์เปิดอยู่ แล้วกดพิมพ์ใหม่"))
+            return
+        self._tell()
+
+    def _tell(self):
+        """บอกเป็นคำว่าเครื่องพิมพ์ที่เลือกเป็นอย่างไร. ตอบปกติ = ไม่มีข้อความ."""
+        name = self.cb_printer.currentData() or ""; since = self._asking.get(name); _, why = self._answers.get(name, (0, ""))
+        if self.printers and not name:
+            text = "[ยังไม่ได้เลือกเครื่องพิมพ์] เลือกชื่อเครื่องพิมพ์ก่อน" if since is None or (time.monotonic() - since) * 1000 >= self.PATIENCE else ""
+        elif since is not None:
+            text = ("[รอเครื่องพิมพ์ตอบ] ตอบแล้วจะพิมพ์ให้ทันที" if self._then else "[กำลังติดต่อ] เครื่องพิมพ์นี้ตอบช้า รอสักครู่"
+                    if (time.monotonic() - since) * 1000 >= self.PATIENCE else "")
+        else:
+            text = {"": "", printers.OFFLINE: "[ออฟไลน์] Windows แจ้งว่าเครื่องพิมพ์นี้ไม่ได้ต่ออยู่"}.get(why, f"[ติดต่อไม่ได้] เครื่องพิมพ์นี้ไม่ตอบ (รหัส {why})")
+        if self.lb_wait.text() != tr(text):
+            self.lb_wait.setText(text)
+        if since is not None and self.isVisible():
+            self._clock.start()
+        else:
+            self._clock.stop()
+
+    def _with_printer(self, then):
+        """ทำ then() เมื่อเครื่องพิมพ์ที่เลือกตอบแล้ว. ระหว่างรอหน้าต่างไม่ค้าง กดยกเลิกหรือเลือกเครื่องอื่นได้."""
+        if not self.cb_printer.currentData():
+            self._tell(); return
+        when, why = self._answers.get(self.cb_printer.currentData(), (0.0, "?"))
+        if why in ("", printers.OFFLINE) and time.monotonic() - when < self.FRESH:
+            self._go(then); return
+        self._then = then
+        self._contact(again=True); self._refresh()
+
+    def _go(self, then):
+        name = self.cb_printer.currentData()
+        if self.printer is None or self.printer.printerName() != name:      # ตัวเดิม: ห้ามเปิดใหม่ ค่าที่ตั้งในหน้าต่างของเครื่องพิมพ์จะหาย
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self.printer = printers.open_printer(name)
+            finally:
+                QApplication.restoreOverrideCursor()
+        if self.printer is None:
+            QMessageBox.warning(self, tr("พิมพ์"), tr("เปิดเครื่องพิมพ์ไม่ได้ (เครื่องพิมพ์ออฟไลน์หรือถูกยกเลิก)")); return
+        then()
 
     # ---------------------------------------------------------------- helpers
     def _pages(self) -> list[int]:
@@ -129,9 +214,6 @@ class PrintDialog(QDialog):
                             grayscale=self.ck_gray.isChecked(), as_image=self.ck_image.isChecked())
 
     def _apply_to_printer(self):
-        name = self.cb_printer.currentData()
-        if name:
-            self.printer.setPrinterName(name)
         self.printer.setPageSize(QPageSize(self.cb_paper.currentData()))
         self.printer.setPageOrientation(QPageLayout.Portrait)
         self.printer.setDuplex(self.cb_duplex.currentData())
@@ -145,10 +227,15 @@ class PrintDialog(QDialog):
         dlg = QPrintDialog(self.printer, self)
         dlg.setWindowTitle(tr("ตั้งค่าเครื่องพิมพ์"))
         if dlg.exec() == QDialog.Accepted:
-            i = self.cb_printer.findData(self.printer.printerName())
+            p = self.printer; i = self.cb_printer.findData(p.printerName())
             if i >= 0:
-                self.cb_printer.setCurrentIndex(i)
-            self.sp_copies.setValue(self.printer.copyCount())
+                self._answers[p.printerName()] = (time.monotonic(), ""); self.cb_printer.setCurrentIndex(i)      # เพิ่งเปิดได้จากหน้าต่างนั้น
+            self.sp_copies.setValue(p.copyCount())
+            for box, now in ((self.cb_paper, p.pageLayout().pageSize().id()), (self.cb_duplex, p.duplex())):      # ไม่งั้นค่าในหน้าต่างนี้ทับสิ่งที่เพิ่งเลือก
+                k = next((k for k in range(box.count()) if box.itemData(k) == now), -1)
+                if k >= 0:
+                    box.setCurrentIndex(k)
+            self.ck_gray.setChecked(p.colorMode() == QPrinter.GrayScale)
 
     def _move_preview(self, d):
         self.preview_index += d
@@ -159,7 +246,7 @@ class PrintDialog(QDialog):
             pages = self._pages()
             self._range_ok = True
             self.lb_range.setText(tr(f"จะพิมพ์ {len(pages)} หน้า"))
-            self.btn_print.setEnabled(bool(self.printers) and bool(pages))
+            self.btn_print.setEnabled(bool(self.cb_printer.currentData()) and bool(pages) and self._then is None)
         except ValueError as e:
             pages = []
             self._range_ok = False
@@ -199,7 +286,14 @@ class PrintDialog(QDialog):
 
     def _accept(self):
         try:
-            self.opts = self.options()
+            self.options()
+        except ValueError as e:
+            QMessageBox.warning(self, tr("พิมพ์"), tr(str(e))); return
+        self._with_printer(self._finish)
+
+    def _finish(self):
+        try:
+            self.opts = self.options()           # ระหว่างรอเครื่องพิมพ์ ผู้ใช้อาจแก้ช่วงหน้า
         except ValueError as e:
             QMessageBox.warning(self, tr("พิมพ์"), tr(str(e))); return
         self._apply_to_printer()

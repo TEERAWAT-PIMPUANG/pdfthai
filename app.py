@@ -43,6 +43,7 @@ from core.inlineedit import SIDE_CURSOR, BoxDrag, InlineTextEditor, LiveText
 from core import textbox as TB
 from core import formfield as FF
 from core.textbox_ui import FieldCombo, FieldEditor, TextBoxEditor, TextBoxPanel
+from core.background import THREADS as _BG_THREADS, left as _threads_left, run as _run
 from core.annots import add_freetext, annot_items, delete_group, free_spot, group_of, link_group, move_annot, set_freetext
 from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, range_sel, reading_quad, sel_text, word_sel
 from core.objects import (delete_object, effective_dpi, fit_rect, image_objects, object_at, paste_image, photo, pixel_size,
@@ -2473,26 +2474,6 @@ class UpdateDownload(QThread):
             self.done.emit(n, b)
         except Exception as e:
             self.failed.emit(str(e))
-
-
-_BG_THREADS: list = []         # thread ที่ยังทำงานอยู่
-
-
-def _reap():
-    _BG_THREADS[:] = [t for t in _BG_THREADS if isValid(t) and t.isRunning()]
-
-
-def _run(t: QThread) -> QThread:
-    """เริ่ม thread และถือไว้จนมันจบเอง: ถ้าเจ้าของ (แท็บ หน้าต่าง กล่อง) ถูกทิ้งตอน thread ยังทำงาน โปรแกรมทั้งตัวล้มทันที."""
-    _reap(); _BG_THREADS.append(t)
-    t.finished.connect(lambda: QTimer.singleShot(100, _reap))
-    t.start()
-    return t
-
-
-def _threads_left(ms: int = 2000) -> bool:
-    """ก่อนจบโปรแกรม: รอสั้นๆ แล้วบอกว่ายังมี thread ค้างไหม (เช่นตรวจอัปเดตตอนเน็ตช้า)."""
-    return any(isValid(t) and t.isRunning() and not t.wait(ms) for t in _BG_THREADS)
 
 
 REOPEN_FILE = "_reopen.json"   # ไฟล์ที่ผู้ใช้สั่งเปิดตอนโปรแกรมต้องปิดไปอัปเดต -> เปิดคืนหลังอัปเดต
