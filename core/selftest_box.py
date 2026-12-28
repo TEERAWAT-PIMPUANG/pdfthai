@@ -670,3 +670,27 @@ def _(b):
     if pa is None or " ".join(pa.text.split()) != "SCANNED WORDS THAT ARE LONG ENOUGH" or len(pa.lines) < 2 or m.para("OTHER") is None:
         bad.append(f"scan: {pa and [ln.text for ln in pa.lines]}")
     return not bad, "; ".join(bad)[:900]
+
+
+@check("selected text when its page changes (turned, words replaced, a line added before it): never paints or copies other words, a change elsewhere on the page keeps it")
+def _(b):
+    d = _doc((60, 120, "FIRST LINE"), (60, 160, "SECOND LINE"), (60, 200, "THIRD LINE")); w = b.win(d, mode="select"); v, bad = w.viewer, []
+
+    def hold(what, change, keep):
+        v.select_all(0); chars = v.ptext(0).chars; v.set_sel(0, [i for i, c in enumerate(chars) if c[2] == 1]); was = v.sel_payload()["text"]
+        change(); b.pump(40); now = v.sel_payload()["text"] if v.sel else None; v.pages[0].grab()
+        if was != "SECOND LINE" or now != (was if keep else None):
+            bad.append((what, was, now))
+    hold("line drawn", lambda: (w._snapshot(), w.doc[0].draw_line((60, 400), (90, 400)), v.rerender([0])), True)
+    hold("line added before", lambda: (w._snapshot(), w.doc[0].set_contents(_first(w.doc, "ADDED")), v.rerender([0])), False); w.undo(); b.pump(40)
+    hold("turned", lambda: w.rotate(90), False); w.undo(); b.pump(40)
+    hold("words gone", lambda: (w._snapshot(), w.doc[0].set_contents(_first(w.doc, "", keep=False)), v.rerender([0])), False)
+    v.set_sel(0, [], pymupdf.Rect(50, 50, 200, 200)); v.rerender([0]); bad += ["an area without text is dropped"] * (v.sel is None)
+    return not bad, f"{bad}"
+
+
+def _first(doc, text, keep=True) -> int:
+    """เนื้อหาใหม่ของหน้า 1 ที่มีบรรทัด text มาก่อนของเดิม (keep=False = ไม่เอาของเดิม)."""
+    raw, x = doc[0].read_contents() if keep else b"", doc.get_new_xref()
+    doc.update_object(x, "<<>>"); doc.update_stream(x, b"q BT /sb 11 Tf 1 0 0 1 60 640 Tm (" + text.encode() + b") Tj ET Q\n" + raw)
+    return x

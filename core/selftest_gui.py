@@ -72,6 +72,8 @@ class Box:
     def win(self, doc=None, size=(1300, 800), mode=None):
         w = self.main.MainWindow(); self.wins.append(w)
         w.check_update = lambda *a, **k: None
+        if small := os.environ.get("PDFTHAI_TEST_SCREEN"):          # "1024x800" = ความกว้างจอของเครื่อง Windows ที่ใช้ตรวจก่อนปล่อย
+            size = tuple(map(min, size, map(int, small.split("x"))))
         w.resize(*size); w.show()
         if doc is not None:
             w.load(self.file(doc))
@@ -2408,8 +2410,9 @@ def _(b):
             if not ticks:
                 low.append(f"{theme}: no box to tick was looked at")
             w.viewer.finish_inline(); n += ticks
-            L, im = w.hist_list, w.hist_list.viewport().grab().toImage()
-            rows = [(L.item(i).text(), contrast(im, L.visualItemRect(L.item(i)))) for i in range(L.count()) if L.viewport().rect().contains(L.visualItemRect(L.item(i)))]
+            L, rows = w.hist_list, []
+            for i in range(L.count()):           # จอเตี้ยเห็นไม่ครบทุกขั้นพร้อมกัน: เลื่อนไปดูทีละแถว
+                L.scrollToItem(L.item(i)); b.pump(20); rows.append((L.item(i).text(), contrast(L.viewport().grab().toImage(), L.visualItemRect(L.item(i)))))
             low += [f"{theme}: {t[:30]} {c:.1f}" for t, c in rows if c < 4.5]; n += len(rows)
             if sum(t.startswith("↶") for t, _c in rows) != 2:
                 low.append(f"{theme}: undone steps not shown {rows}")
@@ -2505,7 +2508,7 @@ def _(b):
 
 def all_checks() -> list:
     """ลงทะเบียนเทสต์จากทุกไฟล์ แล้วคืนรายการ (ที่เดียว: ลืมไฟล์ไหน = ชุดที่แบ่งงานรันไฟล์นั้นซ้ำทุกส่วน หรือไม่รันเลย)."""
-    from . import selftest_basic, selftest_box, selftest_crystal, selftest_fill, selftest_font, selftest_heavy, selftest_keep, selftest_lang, selftest_lessons, selftest_ocr, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_shared, selftest_text, selftest_theme  # noqa: F401
+    from . import selftest_area, selftest_basic, selftest_box, selftest_crystal, selftest_drawn, selftest_fill, selftest_font, selftest_heavy, selftest_keep, selftest_lang, selftest_lessons, selftest_ocr, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_shared, selftest_text, selftest_theme  # noqa: F401
     return CHECKS
 
 

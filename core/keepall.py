@@ -222,15 +222,38 @@ def _borrowers(obj, res) -> list:
     return out
 
 
+def inside_of(o) -> set[int]:
+    """เลขวัตถุของรูป/ฟอร์มนี้และทุกชิ้นที่มันวาดต่อ."""
+    todo, seen = [o], set()
+    while todo:
+        o = todo.pop(); x = _M.pdf_to_num(o)
+        if x and x not in seen:
+            seen.add(x); todo += _values(_M.pdf_dict_gets(_M.pdf_dict_gets(o, "Resources"), "XObject")) if _M.pdf_to_name(_M.pdf_dict_gets(o, "Subtype")) == "Form" else []
+    return seen
+
+
+def listing(doc, pages: list[int], nums: set[int]) -> list[int]:
+    """หน้าและฟอร์มที่ไปถึงได้จาก pages (เลขวัตถุของหน้า) ที่ทะเบียนของมันมีรูปใน nums."""
+    todo, seen, out = [_obj(doc, x) for x in pages], set(), []
+    while todo:
+        o = todo.pop(); x = _M.pdf_to_num(o)
+        if x in seen:
+            continue
+        seen.add(x); kids = _values(_M.pdf_dict_gets(_M.pdf_dict_gets_inheritable(o, "Resources"), "XObject"))
+        out += [x] if any(_M.pdf_to_num(k) in nums for k in kids) else []
+        todo += [k for k in kids if _M.pdf_to_name(_M.pdf_dict_gets(k, "Subtype")) == "Form"]
+    return out
+
+
 def idle(doc, page: int) -> dict:
-    """รูป/ฟอร์มที่อยู่ในทะเบียนของหน้าแต่หน้าไม่ได้วาด: {ชื่อ: วัตถุ} (page = เลขวัตถุของหน้า). ไม่แน่ใจ = ไม่นับ."""
+    """รูป/ฟอร์มที่อยู่ในทะเบียนของหน้าแต่หน้าไม่ได้วาด: {ชื่อ: วัตถุ} (page = เลขวัตถุของหน้า หรือของฟอร์ม). ไม่แน่ใจ = ไม่นับ."""
     obj = _obj(doc, page); res = _M.pdf_dict_gets_inheritable(obj, "Resources"); xo = _M.pdf_dict_gets(res, "XObject"); n = _M.pdf_dict_len(xo)
     fonts = _M.pdf_dict_gets(res, "Font"); fonts = [_M.pdf_dict_get_val(fonts, i) for i in range(_M.pdf_dict_len(fonts))]
     if not n or any(_M.pdf_to_name(_M.pdf_dict_gets(f, "Subtype")) == "Type3" and not _M.pdf_is_dict(_M.pdf_dict_gets(f, "Resources")) for f in fonts):
         return {}                                                     # ฟอนต์แบบวาดเองที่ยืมทะเบียนของหน้า: ไม่รู้ว่าใช้ชื่อไหน
     names = {_M.pdf_to_name(_M.pdf_dict_get_key(xo, i)): _M.pdf_dict_get_val(xo, i) for i in range(n)}
     text = lambda o: doc.xref_stream(_M.pdf_to_num(o)) or b"" if _M.pdf_to_num(o) and _M.pdf_is_stream(o) else b""
-    c = _M.pdf_dict_gets(obj, "Contents"); words = set()
+    c = obj if _M.pdf_to_name(_M.pdf_dict_gets(obj, "Subtype")) == "Form" else _M.pdf_dict_gets(obj, "Contents"); words = set()
     try:
         for t in [text(c)] if _M.pdf_is_stream(c) else map(text, _items(c)):
             words |= set(_NAME.findall(t))

@@ -11,8 +11,8 @@ import re
 from dataclasses import dataclass, field
 
 import pymupdf
-from . import heavy
-from .keepall import _M, drop_images, lean, resources, sharers
+from . import drawn, heavy
+from .keepall import _M, resources
 from .pagetree import content_only, erase_rects, flat_rect, insert_pages
 
 TILE = 6.0  # ด้านสั้นกว่านี้ = ชิ้นส่วนของรูป
@@ -35,7 +35,10 @@ def image_objects(page: pymupdf.Page, gap: float = 1.5) -> list[ImgObj]:
 def _image_objects(page: pymupdf.Page, gap: float) -> list[ImgObj]:
     pr = flat_rect(page)
     singles, tiles = [], []
-    for info in page.get_image_info(xrefs=True):
+    infos = page.get_image_info(xrefs=True); odd = [i for i in infos if not i.get("xref")]
+    if odd:
+        lost = _not_drawn(page, odd); infos = [i for i in infos if not any(i is k for k in lost)]
+    for info in infos:
         r = pymupdf.Rect(info["bbox"])
         vis = r & pr
         if vis.is_empty or r.width * r.height > pr.width * pr.height * 0.6:  # พื้นหลัง/หน้าสแกน
@@ -78,6 +81,18 @@ def _image_objects(page: pymupdf.Page, gap: float) -> list[ImgObj]:
         for o in objs:
             o.layer = _layer(log, spans, o.parts, o.rect)
     return objs
+
+
+def _not_drawn(page: pymupdf.Page, infos: list) -> list:
+    """รูปที่หน้าไม่ได้วาดเอง: เป็นแค่หน้ากากความจางของเงากล่อง (Edge/Chrome พิมพ์เป็น PDF) หรือลายที่ใช้ระบายสี.
+    เลือกเป็น 'รูป' ไม่ได้ เพราะไม่มีคำสั่งวาดรูปให้ย้ายหรือลบ — กล่องที่ใช้มันเลือกได้ผ่าน area.pick_at."""
+    from . import area
+    try:
+        marks = [m for m in area.Sheet(page).marks if m.kind in ("image", "form")]
+    except Exception:
+        return []
+    same = lambda m, b: m.kind == "form" or max(abs(p - q) for p, q in zip(m.full, b)) < 1
+    return [i for i in infos if not any(area._near(m.box, i["bbox"], 1) and same(m, i["bbox"]) for m in marks)]
 
 
 # ------------------------------------------------------------------ ลำดับชั้น: หน้า/หลังข้อความ
@@ -182,51 +197,8 @@ def _matmul(a, b):
 
 
 def remove_images(page: pymupdf.Page, parts: list[pymupdf.Rect], tol: float = 0.05) -> int:
-    """ลบคำสั่งวาดรูป (Do / รูปในบรรทัด) ที่กรอบตรงกับ parts — สิ่งอื่นบนหน้าไม่ถูกแตะ."""
-    import pikepdf
-    names = {img[7] for img in page.get_images(full=True)}
-    pdf = pikepdf.new()  # ต้องเก็บไว้ ไม่งั้น stream ถูกเก็บกวาดก่อน parse
-    try:
-        ops = pikepdf.parse_content_stream(pikepdf.Stream(pdf, page.read_contents()))
-    except Exception:
-        return 0
-    tm = page.transformation_matrix
-    targets = [pymupdf.Rect(r) for r in parts]
-    ctm, stack, out, removed, gone = (1, 0, 0, 1, 0, 0), [], [], 0, set()
-    for ins in ops:
-        operands, op = ins; name = str(op)
-        if name == "q":
-            stack.append(ctm)
-        elif name == "Q" and stack:
-            ctm = stack.pop()
-        elif name == "cm":
-            ctm = _matmul(tuple(float(x) for x in operands), ctm)
-        elif (name == "Do" and str(operands[0])[1:] in names) or name == "INLINE IMAGE":
-            pts = [pymupdf.Point(x * ctm[0] + y * ctm[2] + ctm[4], x * ctm[1] + y * ctm[3] + ctm[5]) * tm
-                   for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))]
-            bb = pymupdf.Rect(min(p.x for p in pts), min(p.y for p in pts), max(p.x for p in pts), max(p.y for p in pts))
-            err, hit = min(((max(abs(t.x0 - bb.x0), abs(t.y0 - bb.y0), abs(t.x1 - bb.x1), abs(t.y1 - bb.y1)), i)
-                            for i, t in enumerate(targets)), default=(9e9, None))
-            if hit is not None and err < tol:
-                hit = targets[hit]
-                targets.remove(hit)
-                removed += 1
-                if name == "Do":
-                    gone.add(str(operands[0])[1:])
-                continue
-        out.append(ins)
-    if removed:
-        doc = page.parent
-        x = doc.get_new_xref()
-        doc.update_object(x, "<<>>")
-        heavy.put(doc, x, pikepdf.unparse_content_stream(out))
-        page.set_contents(x)
-        gone -= {str(o[0])[1:] for o, op in out if str(op) == "Do"}
-        if gone:
-            others = sharers(doc, [page.number]); drop_images(page, gone)
-            for x in others:                   # หน้าอื่นที่ใช้ทะเบียนร่วมยังชี้ไปรูปที่ลบ: รูปจะยังอยู่ในไฟล์
-                lean(doc, x)
-    return removed
+    """ลบคำสั่งวาดรูป (Do / รูปในบรรทัด) ที่กรอบตรงกับ parts — สิ่งอื่นบนหน้าไม่ถูกแตะ (รวมรูปทรงที่วาดทับ: ดู drawn.take)."""
+    return drawn.take(page, parts, tol, whole=False).count
 
 
 def _reload(page):
@@ -291,7 +263,10 @@ def _send_back(page, dst):
     doc = page.parent
     pdf = pikepdf.new()
     ops = list(pikepdf.parse_content_stream(pikepdf.Stream(pdf, page.read_contents())))
-    if len(ops) < 4 or [str(o[1]) for o in ops[-4:]] != ["q", "cm", "Do", "Q"]:
+    last = [str(o[1]) for o in ops[-4:]]
+    if last[-3:] == ["q", "Do", "Q"]:                     # วางทั้งชิ้น (drawn.put): ไม่มี cm ของตัวเอง
+        ops.insert(-2, ([1, 0, 0, 1, 0, 0], pikepdf.Operator("cm")))
+    elif last != ["q", "cm", "Do", "Q"]:
         return page
     group, rest = ops[-4:], ops[:-4]
     slots = _slots(page, rest, dst)
@@ -335,14 +310,21 @@ def fit_rect(box: pymupdf.Rect, w: float, h: float) -> pymupdf.Rect:
     return pymupdf.Rect(cx - w * s / 2, cy - h * s / 2, cx + w * s / 2, cy + h * s / 2)
 
 
-def render_object(page: pymupdf.Page, obj: ImgObj, dpi: int = 300, alpha: bool = True) -> pymupdf.Pixmap:
-    """ภาพของรูปนี้อย่างเดียว (ไม่มีข้อความ/เส้นทับ) พื้นโปร่งใส (alpha=False = พื้นขาว) — ใช้คัดลอก/บันทึก/OCR."""
+def render_object(page: pymupdf.Page, obj: ImgObj, dpi: int = 300, alpha: bool = True, whole: bool = False) -> pymupdf.Pixmap:
+    """ภาพของรูปนี้อย่างเดียว (ไม่มีข้อความ/เส้นทับ) พื้นโปร่งใส (alpha=False = พื้นขาว) — ใช้คัดลอก/บันทึก/OCR.
+    whole = รวมรูปทรงที่เป็นชิ้นเดียวกับรูป (กล่องที่มีเงา)."""
+    if whole:
+        tmp = pymupdf.open(); insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False)
+        got = drawn.take(tmp[0], obj.parts, lift="all")
+        if got.top:
+            return got.top[0].get_pixmap(clip=obj.rect, dpi=dpi, alpha=alpha, annots=False)
     return _render_parts(page, obj, dpi, alpha)
 
 
 def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool | None = None,
-                 stream: bytes | None = None):
+                 stream: bytes | None = None, swap: bool = False):
     """ย้าย/ย่อ/ขยายรูปไปที่ dst และจัดชั้น (front=None คงชั้นเดิม). stream = แทนที่ด้วยรูปใหม่ (พอดีกรอบเดิม คงสัดส่วน).
+    รูปทรงที่วาดทับรูป (กล่องที่มีเงา) ไปด้วยกัน; swap = ผู้ใช้เลือกรูปอื่นมาแทนทั้งชิ้น รูปทรงเดิมไม่เหลือ.
     คืน (หน้าที่โหลดใหม่ หรือ None ถ้าทำไม่ได้, ผล: "front" | "back" | "hidden" | None ไม่ทับข้อความ)."""
     if front is None:
         front = obj.layer != "back"
@@ -350,18 +332,23 @@ def place_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect, front: bool
         stream, turn, w, h, _dpi = photo(stream)
         dst = fit_rect(dst, w, h)
     was = _solo(page, obj) if stream is None else None
-    if remove_images(page, obj.parts) == 0:
+    got = drawn.take(page, obj.parts, lift="all" if stream is None else "" if swap else "shape")
+    if not got.count:
         return None, None
     page = _reload(page)
     if stream is not None:
         page.insert_image(dst, stream=stream, keep_proportion=False, rotate=turn)
+        if got.top:
+            drawn.put(page, got.top, obj.rect, obj.rect)
+    elif got.top:
+        drawn.put(page, got.top, obj.rect, dst)
     elif obj.xref:
         page = _put_image(page, obj, dst)
         new = _face(_solo(page, ImgObj(dst, [dst], obj.xref)), dst)
         if max(abs(p - q) for p, q in zip(_face(was, obj.rect), new)) > 24:      # รูปถูกตัดขอบ/จาง/เป็นแม่พิมพ์สี: วางตามภาพที่ตาเห็นแทน
             remove_images(page, [dst], tol=0.5)
             page, obj = _reload(page), ImgObj(obj.rect, obj.parts)
-    if stream is None and not obj.xref:
+    if stream is None and not obj.xref and not got.top:
         page.insert_image(dst, pixmap=was.get_pixmap(clip=obj.rect, dpi=300, alpha=True, annots=False), keep_proportion=False)
     page = _reload(page)
     if not front:
@@ -428,20 +415,29 @@ def paste_image(page: pymupdf.Page, stream: bytes, dst: pymupdf.Rect, turn: int 
     return _reload(page)
 
 
+def glance(page, rect) -> bytes:
+    """ภาพย่อของกรอบนี้บนหน้า ไว้เทียบก่อน-หลังด้วย unlike()."""
+    clip = pymupdf.Rect(rect) & page.rect
+    return b"" if clip.is_empty else page.get_pixmap(clip=clip, dpi=36, alpha=False).samples
+
+
+def unlike(a: bytes, b: bytes) -> bool:
+    """ตาเห็นต่างกันไหม (จางกว่านี้มองไม่ออก)."""
+    if not a or len(a) != len(b):
+        return True
+    diff = sum(1 for i in range(0, len(a), 3) if abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 24)
+    return diff > max(2, len(a) // 3 * 0.003)
+
+
 def _visible(page, obj) -> bool:
     """เทียบภาพจริงกับภาพเมื่อไม่มีรูปนี้: ถ้าเหมือนกันแปลว่าถูกบังมิด."""
-    clip = obj.rect & page.rect
-    if clip.is_empty:
-        return True
-    a = page.get_pixmap(clip=clip, dpi=36, alpha=False).samples
+    a = glance(page, obj.rect)
     tmp = pymupdf.open()
     insert_pages(tmp, page.parent, from_page=page.number, to_page=page.number)
     tp = tmp[0]
-    if not remove_images(tp, obj.parts):
+    if not drawn.take(tp, obj.parts).count:
         return True
-    b = _reload(tp).get_pixmap(clip=clip, dpi=36, alpha=False).samples
-    diff = sum(1 for i in range(0, len(a), 3) if abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 24)
-    return diff > max(2, len(a) // 3 * 0.003)
+    return unlike(a, glance(_reload(tp), obj.rect))
 
 
 def move_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect):
@@ -450,8 +446,8 @@ def move_object(page: pymupdf.Page, obj: ImgObj, dst: pymupdf.Rect):
 
 
 def delete_object(page: pymupdf.Page, obj: ImgObj):
-    """ลบรูป. คืนหน้าที่โหลดใหม่ หรือ None."""
-    return _reload(page) if remove_images(page, obj.parts) else None
+    """ลบรูป พร้อมรูปทรงที่เป็นชิ้นเดียวกัน. คืนหน้าที่โหลดใหม่ หรือ None."""
+    return _reload(page) if drawn.take(page, obj.parts).count else None
 
 
 # ------------------------------------------------------------------ ความละเอียดรูป

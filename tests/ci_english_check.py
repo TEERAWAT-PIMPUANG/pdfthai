@@ -11,6 +11,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PARTS = 4
+LIMIT = 300                    # วินาทีต่อเทสต์หนึ่งตัว
 
 
 def both_languages():
@@ -62,7 +63,8 @@ def both_languages():
 
 def part(which: str):
     os.environ["PDFTHAI_LANG"] = "en"; os.chdir(ROOT); sys.path.insert(0, str(ROOT)); sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    faulthandler.dump_traceback_later(300, exit=True, file=sys.stdout)          # ค้าง: บอกว่าค้างที่บรรทัดไหน แล้วจบ
+    alarm = lambda: faulthandler.dump_traceback_later(LIMIT, exit=True, file=sys.stdout)          # ค้าง: บอกว่าค้างที่บรรทัดไหน แล้วจบ
+    alarm()
     both = both_languages()                                  # ก่อน import app: ทุกโมดูลหยิบ tr() ตัวนี้ไป
     import app
     sys.modules["__main__"] = app
@@ -82,6 +84,7 @@ def part(which: str):
             G.EXTRA = []
     else:
         G.CHECKS[:] = [c for c in G.CHECKS if which in c[0]]; G.EXTRA = []
+    G.CHECKS[:] = [(name, lambda b, _f=f: (alarm(), _f(b))[1]) for name, f in G.CHECKS]          # นับเวลาใหม่ทุกเทสต์: เทสต์เพิ่มขึ้นทุกรุ่น เวลารวมไม่ใช่การค้าง
     for name, ok, note in G.run_all():
         print("PASS" if ok else "FAIL", name, "::", note[-900:], flush=True)
     print("END", flush=True); sys.stdout.flush(); os._exit(0)

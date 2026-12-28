@@ -319,10 +319,10 @@ EN: dict[str, str] = {
     "อยู่หน้าข้อความ": "in front of text", "อยู่หลังข้อความ": "behind text", "ไม่ทับข้อความ": "not over text",
     # ---- โหมด
     "เลือก/เลื่อน": "Select / scroll",
-    "แก้ไข — คลิกย่อหน้าเพื่อแก้ข้อความ (Ctrl+Enter = ตกลง) ลากขอบกรอบข้อความ = ย้าย ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ | คลิกรูป/ลายเซ็น/ตรายาง แล้วลากเพื่อย้าย "
-    "ลากมุมเพื่อย่อ/ขยาย (Shift = ไม่ล็อกสัดส่วน) ลูกศร = ขยับทีละนิด Delete = ลบ | คลิกขวา = เมนูเครื่องมือ":
-        "Edit — click a paragraph to edit text (Ctrl+Enter = OK), drag a text frame's edge = move, drag the arrow in the middle of a side = resize the box | click an image/signature/stamp and drag to move, "
-        "drag a corner to resize (Shift = free ratio), arrows = nudge, Delete = remove | right-click = tools menu",
+    "แก้ไข — คลิกข้อความ = แก้ (Ctrl+Enter = ตกลง) • ลากคลุมพื้นที่ = เลือกทั้งกล่องพร้อมข้อความ • คลิกเส้น/กรอบ/รูป = เลือก "
+    "• ลากขอบกรอบข้อความ = ย้าย • Delete = ลบ • คลิกขวา = เมนู":
+        "Edit — click text = edit (Ctrl+Enter = OK) • drag across an area = select the whole box with its text • click a line/box/image = select it "
+        "• drag a text frame's edge = move • Delete = remove • right-click = menu",
     "ไฮไลต์ — ลากคลุมข้อความ": "Highlight — drag over text",
     "โน้ต — คลิกตำแหน่งที่ต้องการ": "Note — click where you want it",
     "เพิ่มข้อความ — ลากกรอบที่ต้องการ": "Add text — drag a box",
@@ -397,6 +397,8 @@ EN: dict[str, str] = {
     "รูปนี้ยังไม่ทับข้อความ — จำไว้ว่า '{}' จะมีผลเมื่อย้ายไปทับข้อความ":
         "This image is not over any text — '{}' is remembered and applies once it is moved over text",
     "แก้รูปไม่สำเร็จ หน้า {}: {}": "Image change failed, page {}: {}", "ลบรูป หน้า {}": "Deleted image, page {}",
+    "รูปนี้มองไม่เห็นอยู่ก่อนแล้ว (รูปเปล่า จางมาก หรือถูกบังมิด) — สิ่งที่ยังเห็นตรงนั้นเป็นเส้นหรือพื้นที่วาดไว้ ไม่ใช่รูป":
+        "This image could not be seen to begin with (blank, very faint or fully covered) — what you still see there is drawn lines or fill, not the image",
     "หาคำสั่งวาดรูปนี้ในหน้าไม่พบ (รูปอาจอยู่ในกลุ่มวัตถุซ้อน)":
         "Could not find this image's drawing command on the page (it may be inside a nested object)",
     "ไว้หลังข้อความไม่ได้: ข้อความกับพื้นหลังทึบอยู่ในชั้นเดียวกัน รูปจะถูกบังมิด — คงไว้หน้าข้อความ":
@@ -857,8 +859,8 @@ EN: dict[str, str] = {
     "ข้อความ": "Text", "ยังไม่ได้เลือกย่อหน้า": "No paragraph selected",
     "ข้อความจากภาพสแกน หน้า {}": "Scanned text, page {}", "ย่อหน้า หน้า {}": "Paragraph, page {}",
     "[รอเลือก] คลิกย่อหน้าที่จะแก้ข้อความ": "[Waiting] Click the paragraph you want to edit",
-    "คลิกรูป/ลายเซ็นเพื่อย้ายหรือย่อ-ขยาย • ลากขอบกรอบข้อความ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • Esc = ออกจากโหมดแก้ไข":
-        "Click an image/signature to move or resize • drag a text frame edge = move • drag the arrow in the middle of a side = resize the box • Esc = leave edit mode",
+    "ลากคลุมพื้นที่ = เลือกทั้งกล่องพร้อมข้อความข้างใน แล้วย้าย ย่อ-ขยาย หรือลบ • คลิกเส้น กรอบ รูป หรือลายเซ็น = เลือกชิ้นนั้น • ลากขอบกรอบข้อความ = ย้าย • ลากลูกศรกึ่งกลางขอบ = ปรับขนาดกรอบ • Esc = ออกจากโหมดแก้ไข":
+        "Drag across an area = select the whole box with the text in it, then move, resize or delete it • click a line, box, image or signature = select that piece • drag a text frame edge = move • drag the arrow in the middle of a side = resize the box • Esc = leave edit mode",
     "ลากขอบกรอบ = ย้ายข้อความ (ที่เดิมเป็นพื้นว่าง) • Ctrl+Enter = ตกลง • Esc = ยกเลิก • Ctrl+] / Ctrl+[ = ขยาย/ย่อตัวอักษร":
         "Drag the frame edge = move the text (old spot left blank) • Ctrl+Enter = OK • Esc = cancel • Ctrl+] / Ctrl+[ = bigger/smaller text",
     "ฟอนต์: —": "Font: —", "ปรับแต่งและส่งออก": "Optimize and export", "โปรแกรม": "App",
@@ -1112,7 +1114,39 @@ EN: dict[str, str] = {
         "[No text found] Read again, but the picture has no readable text — the text from before is kept, the file is not changed",
     "OCR เสร็จ {}: อ่านได้ {} หน้า ({}) — ค้นหา/คัดลอกข้อความได้แล้ว": "OCR done {}: {} pages read ({}) — text can be searched and copied",
     "OCR อัตโนมัติ หน้า {}: อ่านได้ {} บรรทัด ({}) — คลิกข้อความเพื่อแก้ได้เลย": "Auto OCR on page {}: {} lines read ({}) — click the text to edit it",
+    # v0.6.101: พื้นที่ / กล่อง / เส้น ในโหมดแก้ไข (core/area.py)
+    "พื้นที่": "Area", "กล่อง": "Box", "เส้น": "Line", "กล่อง {}": "Boxes: {}", "เส้น {}": "Lines: {}", "ข้อความ (บรรทัด) {}": "Text lines: {}", "ข้อความ (บรรทัด)": "Text lines", "รูป {}": "Images: {}",
+    "คอมเมนต์ {}": "Comments: {}", "ช่องฟอร์ม {}": "Form fields: {}", "ลิงก์ {}": "Links: {}", "ส่วนของภาพสแกน": "part of the scanned picture", "ของที่มองไม่เห็น": "nothing visible",
+    "เส้นหนา {} pt": "line {} pt", "ไม่มีเส้นขอบ": "no outline", "[เลือก{}] {}×{} มม. • {}": "[{} selected] {}×{} mm • {}",
+    "ปล่อยเมาส์ = เลือกทุกอย่างในกรอบนี้": "Release = select everything in this frame",
+    "[เลือกพื้นที่] {} — ลาก = ย้ายทั้งหมด • ลากมุม = ย่อ-ขยาย • Delete = ลบ • Esc = เลิกเลือก": "[Area selected] {} — drag = move it all • drag a corner = resize • Delete = remove • Esc = deselect",
+    "[เลือกเส้น] ลาก = ย้าย • ลากปลาย = ยืด-หด • Delete = ลบ • ความหนา: แผงขวา หรือคลิกขวา": "[Line selected] Drag = move • drag an end = longer/shorter • Delete = remove • width: right panel or right-click",
+    "[เลือกกล่อง] ลาก = ย้าย • ลากจุดที่ขอบ = ปรับขนาด • Delete = ลบ • ความหนาเส้น: แผงขวา หรือคลิกขวา": "[Box selected] Drag = move • drag a handle = resize • Delete = remove • line width: right panel or right-click",
+    "เลือกของบนหน้านี้ไม่ได้ หน้า {}: {}": "Nothing can be selected on page {}: {}",
+    "[ไม่มีอะไรถูกเลือก] ลากให้คลุมทั้งกล่องหรือทั้งบรรทัด (ของที่โผล่ออกนอกกรอบจะไม่ถูกเลือก)": "[Nothing selected] Drag across the whole box or the whole line (anything sticking out is not selected)",
+    "[ยังไม่ได้ทำ] หน้านี้เปลี่ยนไปหลังจากเลือกไว้ — เลือกใหม่อีกครั้ง": "[Not done] This page changed after you selected it — select it again",
+    "เนื้อหน้านี้เสีย อ่านเป็นคำสั่งไม่ได้": "the content of this page is damaged", "อ่านตำแหน่งข้อความของหน้านี้ไม่ได้": "the text positions on this page cannot be read",
+    "แยกข้อความตรงนี้ออกจากข้อความข้างๆ ไม่ได้": "this text cannot be separated from the text next to it", "ข้อความในหน้านี้จะเพี้ยน จึงไม่ทำ": "it would have changed other text on this page",
+    "ข้อความในหน้านี้จะหาย จึงไม่ทำ": "text on this page would have been lost", "ที่เลือกไว้ไม่มีเส้นให้ปรับความหนา": "the selection has no line to change",
+    "{}ที่เลือก หน้า {}": "Selected {}, page {}", "ลบ{}": "Delete {}", "ลบ{} (Delete)": "Delete {} (Delete)", "ลบ{} หน้า {}: {}": "Deleted {}, page {}: {}", "ย้าย{} หน้า {} ({}, {} มม.)": "Moved {}, page {} ({}, {} mm)",
+    "ปรับขนาด{} หน้า {} → {}×{} มม.": "Resized {}, page {} → {}×{} mm", "ความหนาเส้นของ{} หน้า {} → {} pt": "Line width of the {}, page {} → {} pt", "จัดชั้น{} หน้า {}: {}": "Arranged {}, page {}: {}",
+    "แก้{}ไม่สำเร็จ หน้า {} — หน้านี้กลับเป็นเหมือนเดิม: {}": "Could not change the {}, page {} — the page is back as it was: {}",
+    "ตรงนี้ไม่มีข้อความทับอยู่ จึงยังเห็นเหมือนเดิม": "No text overlaps it here, so it still looks the same",
+    "เลือกทุกอย่างในกล่องนี้ (รวมข้อความ)": "Select everything in this box (with its text)", "เลือกทุกอย่างในกล่องนี้": "Select everything in this box",
+    "คัดลอกข้อความในพื้นที่ (Ctrl+C)": "Copy the text in the area (Ctrl+C)", "ความหนาเส้น (pt)": "Line width (pt)",
+    "ไว้หน้าสุด (Ctrl+])": "Bring to front (Ctrl+])", "ไว้หน้าสุด": "In front", "คงสัดส่วน": "Keep proportions", "[เลือกอยู่] {}": "[Selected] {}",
+    "ลากในกรอบ = ย้ายทั้งหมด • ลากมุม = ย่อ-ขยายทุกอย่างตามกัน (กด Shift = ไม่คงสัดส่วน) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Ctrl+C = คัดลอกข้อความ • Delete = ลบ • Esc = เลิกเลือก":
+        "Drag inside = move it all • drag a corner = resize everything together (Shift = free proportions) • arrow keys = nudge 1 pt (Shift = 10 pt) • Ctrl+C = copy the text • Delete = remove • Esc = deselect",
+    "ลาก = ย้าย • ลากจุดที่ขอบ = ปรับขนาด (เส้นหนาเท่าเดิม) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Delete = ลบ • Esc = เลิกเลือก • จะให้ข้อความในกล่องไปด้วย: กด 'เลือกทุกอย่างในกล่องนี้' หรือลากคลุมทั้งกล่อง":
+        "Drag = move • drag a handle = resize (the line keeps its width) • arrow keys = nudge 1 pt (Shift = 10 pt) • Delete = remove • Esc = deselect • to take the text along: press 'Select everything in this box' or drag across the whole box",
 }
+# คำอังกฤษกลางประโยคเป็นตัวเล็ก (Moved area, …)
+for _th, _en in (("พื้นที่", "area"), ("กล่อง", "box"), ("เส้น", "line")):
+    EN.update({f"{_th}ที่เลือก หน้า {{}}": f"Selected {_en}, page {{}}", f"ลบ{_th}": f"Delete {_en}", f"ลบ{_th} (Delete)": f"Delete {_en} (Delete)",
+               f"ลบ{_th} หน้า {{}}: {{}}": f"Deleted {_en}, page {{}}: {{}}", f"ย้าย{_th} หน้า {{}} ({{}}, {{}} มม.)": f"Moved {_en}, page {{}} ({{}}, {{}} mm)",
+               f"ปรับขนาด{_th} หน้า {{}} → {{}}×{{}} มม.": f"Resized {_en}, page {{}} → {{}}×{{}} mm", f"ความหนาเส้นของ{_th} หน้า {{}} → {{}} pt": f"Line width of the {_en}, page {{}} → {{}} pt",
+               f"จัดชั้น{_th} หน้า {{}}: {{}}": f"Arranged {_en}, page {{}}: {{}}",
+               f"แก้{_th}ไม่สำเร็จ หน้า {{}} — หน้านี้กลับเป็นเหมือนเดิม: {{}}": f"Could not change the {_en}, page {{}} — the page is back as it was: {{}}"})
 
 _templates: list = []
 _own: dict[str, None] = {}              # ชื่อไฟล์และที่อยู่ไฟล์ของผู้ใช้: ห้ามแปล ('หน้า 3.pdf' ไม่ใช่ 'Page 3.pdf')
