@@ -79,7 +79,8 @@ def caret_at(pt: PageText, p: pymupdf.Point) -> int | None:
 
     def dist(ln):
         dx, dy = _rect_dist(ln.rect, p)
-        return math.hypot(dx * 0.5, dy)   # ห่างแนวตั้งสำคัญกว่าแนวนอน
+        # ห่างแนวตั้งสำคัญกว่าแนวนอน; บรรทัดทับกัน (พิมพ์ทับเส้นจุดในแบบฟอร์ม): อันที่ชี้ตรงกลางตัวหนังสือ แล้วอันที่สั้นกว่า
+        return math.hypot(dx * 0.5, dy), max(0.0, abs(p.y - (ln.rect.y0 + ln.rect.y1) / 2) - ln.rect.height * 0.3), ln.rect.width
     best = min(pt.lines, key=dist)
     for k in range(best.start, best.end):
         r = pt.chars[k][1]

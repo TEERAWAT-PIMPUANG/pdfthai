@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QLabel, QPushButton
 
 import pymupdf
 
-from . import chrome, fontdb, fontstyle
+from . import chrome, fillin, fontdb, fontstyle
 from . import formfield as FF
 from . import textbox as T
 from .chrome import NumBox, StyleRow
@@ -338,6 +338,54 @@ class FieldEditor(_FieldMixin, TextBoxEditor):
 
     def keyPressEvent(self, e):
         if not self._key(e) and not self._style_key(e):
+            QTextEdit.keyPressEvent(self, e)
+
+
+class FillEditor(TextBoxEditor):
+    """พิมพ์ลงช่องว่างของแบบฟอร์ม (จุดไข่ปลา): นั่งบนเส้นจุดเสมอ ยาวเกินช่อง = ย่อตัวอักษรให้เห็นทันที.
+    Tab / Shift+Tab = ช่องถัดไป/ก่อนหน้า, Enter หรือคลิกที่อื่น = เสร็จ, Esc = ยกเลิก."""
+    adapted = Signal()
+
+    _ready = False
+
+    def __init__(self, pw, blank, st: T.TBStyle):
+        self.blank, self.want, self.step = blank, st, 0
+        now, r, self.over = fillin.seat(blank, st, "")
+        super().__init__(pw, r, now, kind="text", autowidth=True)
+        self._ready = True
+        self.setPlaceholderText(""); self._seat(True)
+        self.textChanged.connect(self._seat)
+
+    def _seat(self, anew: bool = False):
+        """ขนาดและตำแหน่งตามข้อความตอนนี้ (สูตรเดียวกับตอนลงหน้า)."""
+        t = self.toPlainText()
+        st, self.rect_pt, self.over = fillin.seat(self.blank, FF.with_glyphs(self.want, t), t)
+        if not anew and st == self.st:
+            return self._fit()
+        super().apply_style(st)
+        self.adapted.emit()
+
+    def apply_style(self, st: T.TBStyle):
+        """แผงขวาเปลี่ยนฟอนต์/ขนาด/สี: เป็นค่าที่ต้องการ แล้วค่อยย่อให้พอดีช่อง."""
+        if not self._ready:
+            return super().apply_style(st)
+        # แผงแสดงขนาดที่ย่อแล้ว: ไม่ได้แตะขนาด = ยังต้องการขนาดเต็มเหมือนเดิม
+        self.want = replace(st, size=self.want.size) if abs(st.size - self.st.size) < 0.01 else st
+        self._seat(True)
+
+    def insertFromMimeData(self, md):
+        self.insertPlainText(" ".join(md.text().split("\n")).strip())
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        if k == Qt.Key_Escape:
+            self.cancel(); return
+        if k in (Qt.Key_Tab, Qt.Key_Backtab):
+            self.step = -1 if k == Qt.Key_Backtab or e.modifiers() & Qt.ShiftModifier else 1
+            self.commit(); return
+        if k in (Qt.Key_Return, Qt.Key_Enter):
+            self.commit(); return
+        if not self._style_key(e):
             QTextEdit.keyPressEvent(self, e)
 
 

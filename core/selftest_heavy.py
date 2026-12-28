@@ -68,6 +68,19 @@ def _statement(n: int = 62) -> tuple[pymupdf.Document, list]:
     return outlined(rows)
 
 
+def _named(d: pymupdf.Document, name: str) -> pymupdf.Document:
+    """หน้าเดียวกัน แต่รูปชื่อ name (MuPDF ตั้งชื่อสุ่มตามเวลา: ต้องบังคับจึงเจอทุกครั้ง)."""
+    old = d[0].get_images()[0][7]
+    for x in d[0].get_contents():
+        if (data := d.xref_stream(x)) and old.encode() in data:
+            heavy.put(d, x, data.replace(old.encode(), name.encode()))
+    for x in range(1, d.xref_length()):
+        if f"/{old} " in (t := d.xref_object(x)):
+            d.update_object(x, t.replace(f"/{old} ", f"/{name} "))
+    d = pymupdf.open("pdf", d.tobytes()); assert d[0].get_images()[0][7] == name
+    return d
+
+
 # ---------------------------------------------------------------- นับงาน
 @contextmanager
 def _meter():
@@ -146,7 +159,7 @@ def _(b):
 
 @check("typing on such a page: only the first key works on the page, the next keys use what is already known; finishing the edit leaves the lines alone, and the picture on the page stays")
 def _(b):
-    d, lines = _statement(20); ocr.add_ocr_layer(d[0], lines); pa = _top(d[0]); ed = T.BlockEditor(d, pa); o, bad = T.BlockOptions(), []
+    d, lines = _statement(20); d = _named(d, "fzImg-FPBTbga-BT"); ocr.add_ocr_layer(d[0], lines); pa = _top(d[0]); ed = T.BlockEditor(d, pa); o, bad = T.BlockOptions(), []
     ed.layout(pa.text, o); ed.preview(pa.text + "1", o, 1.0)
     with _meter() as keys:
         for t in ("12", "123", "12", "1"):
@@ -160,7 +173,9 @@ def _(b):
         bad.append(f"finishing the edit went through the whole page: {end}")
     now = [d.xref_stream(x) for x in d[0].get_contents()]
     if now[:len(head)] != head:
-        bad.append("the drawn letters were written again")
+        size = lambda q: [len(x or b"") for x in q]; at = next((i for i, (x, y) in enumerate(zip(head, now)) if x != y), len(now))
+        bad.append(f"the drawn letters were written again: pieces {size(head)} -> {size(now)}, piece {at} {(head[at] or b'')[:40]} -> {(now[at] or b'')[:40] if at < len(now) else None}, "
+                   f"{end}, MuPDF: {pymupdf.TOOLS.mupdf_warnings()[-300:]!r}")
     e = pymupdf.open("pdf", keepall.packed(d)); pix = e[0].get_pixmap()
     if len(e[0].get_images()) != 1 or pix.pixel(570, 40) != (0, 130, 90):
         bad.append(f"the picture is gone: {len(e[0].get_images())} images, colour {pix.pixel(570, 40)}")

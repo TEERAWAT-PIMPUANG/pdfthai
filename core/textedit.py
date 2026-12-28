@@ -71,6 +71,34 @@ class LineInfo:
     blanks: list = field(default_factory=list)   # กรอบของช่องว่างล้วนที่เป็นชิ้นแยก (คนละฟอนต์) — ลบไปพร้อมบรรทัด ไม่งั้นย่อหน้าเข้าไปเรื่อยๆ ทุกครั้งที่แก้
     ys: list = field(default_factory=list)       # เส้นฐานของแต่ละตัว (คู่กับ styles): ตัวยก หรือข้อความอื่นที่จ่อชิดในแถวเดียวกันแต่คนละเส้นฐาน
     marks: list = field(default_factory=list)    # จุดวางของวรรณยุกต์/สระกว้าง 0 ที่พ้นกรอบบรรทัด (ท้ายบรรทัด: ใหญ่ อยู่ สิทธิ์) — ลบตามกรอบไม่โดน
+    filled: bool = False    # พิมพ์ทับจุดไข่ปลา/ขีดล่างของแบบฟอร์ม (คำตอบในช่อง) — เป็นย่อหน้าของตัวเองเสมอ
+
+    @property
+    def ink(self) -> pymupdf.Rect:
+        """ที่ที่ตาเห็นว่าเป็นตัวหนังสือ. กรอบ (bbox) ของฟอนต์ไทยสูงจนล้ำบรรทัดข้างเคียง ใช้ตัดสินว่าทับกันหรือชี้อันไหนไม่ได้."""
+        return pymupdf.Rect(self.bbox.x0, self.origin.y - self.size * 0.75, self.bbox.x1, self.origin.y + self.size * 0.25)
+
+
+_DOTS = re.compile(r"[.…_․‥](?:[ \u00a0]{0,2}[.…_․‥])+")
+_DOT_N = {"…": 3, "_": 2, "‥": 2}
+
+
+def dot_runs(ln: LineInfo) -> list[tuple[int, int]]:
+    """ช่วงของจุดไข่ปลา/ขีดล่างที่เว้นไว้ให้เติม ในบรรทัดนี้: [(เริ่ม, จบ)] ของ lead + text."""
+    return [m.span() for m in _DOTS.finditer(ln.lead + ln.text) if sum(_DOT_N.get(c, 1) for c in m.group() if not c.isspace()) >= 8]
+
+
+def _mark_filled(lines: list[LineInfo]) -> None:
+    """ข้อความที่วางทับจุดไข่ปลา = คำตอบในช่อง ไม่รวมเป็นย่อหน้าเดียวกับคำตอบของช่องบน/ล่าง. lines เรียงตามเส้นฐานแล้ว."""
+    ys = [ln.origin.y for ln in lines]
+    for ln in lines:
+        runs = dot_runs(ln) if not ln.ocr and len(ln.at) == len(ln.wide) == len(ln.lead) + len(ln.text) else ()
+        for a, z in runs:
+            x0, x1 = ln.at[a], ln.at[z - 1] + ln.wide[z - 1]
+            for o in lines[bisect_left(ys, ln.origin.y - ln.size):bisect_left(ys, ln.origin.y + ln.size)]:
+                both = o.ink & pymupdf.Rect(x0, ln.ink.y0, x1, ln.ink.y1) if o is not ln else pymupdf.Rect()
+                if both.width > 2 and both.height > min(o.size, ln.size) * 0.3:
+                    o.filled = True
 
 
 @dataclass
@@ -750,6 +778,7 @@ def _tabbed(ln: LineInfo) -> bool:
 def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
     page_rules = _page_rules(page)
     lines = sorted(lines_on_page(page, page_rules), key=lambda l: (round(l.origin.y, 1), l.origin.x))
+    _mark_filled(sorted(lines, key=lambda l: l.origin.y))
     under = {u[3] for l in lines for u in l.under_rules}
     rules = [h for h in page_rules[0] if h not in under]      # เส้นใต้ข้อความไม่ใช่เส้นแบ่งย่อหน้า
     paras: list[Paragraph] = []
@@ -761,8 +790,9 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
 
     # หน้าผสม: ข้อความ OCR ในรูป (หัวจดหมาย ฯลฯ) ไม่เอามาปนกับข้อความจริงตอนหาขอบ/แนวจัดชิด
     pool = {k: [l for l in lines if l.ocr == k] for k in (False, True)}
-    edge_r = {k: max((l.bbox.x1 for l in v), default=page.rect.width) for k, v in pool.items()}
-    edge_l = {k: min((l.bbox.x0 for l in v), default=0) for k, v in pool.items()}
+    plain = {k: [l for l in v if not l.filled] for k, v in pool.items()}          # คำตอบในช่องแบบฟอร์มไม่ใช่ขอบคอลัมน์ (ยาวเลยขอบ = จุดตัดบรรทัดของแบบฟอร์มเปลี่ยน)
+    edge_r = {k: max((l.bbox.x1 for l in v), default=page.rect.width) for k, v in plain.items()}
+    edge_l = {k: min((l.bbox.x0 for l in v), default=0) for k, v in plain.items()}
 
     pics = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()] if pool[True] and pool[False] else []
 
@@ -783,14 +813,14 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
 
     for ln in lines:
         target = None
-        if not _tabbed(ln) and not ln.cell:     # ช่องตาราง: แก้เฉพาะช่องนั้น ไม่รวมกับแถวบน
+        if not _tabbed(ln) and not ln.cell and not ln.filled:     # ช่องตาราง: แก้เฉพาะช่องนั้น ไม่รวมกับแถวบน
             for p in paras:
                 a = p.lines[-1]
                 dy = ln.origin.y - a.origin.y
                 left = min(l.origin.x for l in p.lines)
                 indent_ok = (len(p.lines) == 1 and 0 < a.origin.x - ln.origin.x <= a.size * 8
                              and a.bbox.x1 > ln.bbox.x0 + (a.bbox.x1 - a.bbox.x0) * 0.5)  # ย่อหน้าบรรทัดแรก
-                if (same_kind(a, ln) and not _tabbed(a) and same_style(a, ln) and not _separator(a)
+                if (same_kind(a, ln) and not a.filled and not _tabbed(a) and same_style(a, ln) and not _separator(a)
                         and not _separator(ln) and abs(a.size - ln.size) <= a.size * (0.12 if a.ocr == ln.ocr else 0.35)
                         and a.size * 0.8 <= dy <= a.size * 1.75
                         and (abs(ln.origin.x - left) <= a.size * 1.2 or indent_ok) and not separated(a, ln)):
@@ -801,7 +831,7 @@ def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
         else:
             paras.append(Paragraph(page.number, [ln], []))
     for p in paras:  # ตัดสินว่าแต่ละรอยต่อเป็นการตัดบรรทัดอัตโนมัติหรือขึ้นบรรทัดใหม่จริง
-        lines = pool[p.first.ocr]
+        lines = plain[p.first.ocr] + [l for l in p.lines if l.filled]
         page_left, page_right = edge_l[p.first.ocr], edge_r[p.first.ocr]
         left = min(l.bbox.x0 for l in p.lines)
         # ขอบขวาของคอลัมน์ = บรรทัดที่ยาวที่สุดในหน้าที่เริ่มในคอลัมน์เดียวกัน

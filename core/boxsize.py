@@ -154,6 +154,23 @@ def pushed(kept: list, push: tuple | None) -> list:
     return [low(k.moved(0, push[2]) if push[0] <= k.rows[0][1] <= push[1] else k) for k in kept]
 
 
+# ------------------------------------------------------------------ กล่องที่วางทับกัน
+def pick(paras: list, x: float, y: float):
+    """ย่อหน้าที่มีตัวหนังสือตรงจุดนี้. หลายอันทับกัน: อันที่จุดนี้อยู่บนตัวหนังสือจริง แล้วอันที่เล็กกว่า —
+    กล่องเล็กที่วางทับย่อหน้าใหญ่ต้องคลิกได้เสมอ ส่วนอันใหญ่ยังคลิกได้จากที่ว่างรอบๆ."""
+    off = lambda r: max(r.x0 - x, x - r.x1, r.y0 - y, y - r.y1, 0.0)
+    hit = [(off(ln.ink), p.bbox.get_area(), i) for i, p in enumerate(paras) for ln in p.lines if off(ln.bbox) <= 2]
+    return paras[min(hit)[2]] if hit else None
+
+
+def lies_on(pa, other) -> bool:
+    """pa เป็นกล่องเล็กที่วางทับตัวหนังสือของ other: ขอบและลูกศรของ pa จับได้ก่อนตัวหนังสือข้างใต้."""
+    if pa.bbox.get_area() >= other.bbox.get_area():
+        return False
+    over = lambda a, b: min((r := a.ink & b.ink).width, r.height) > min(a.size, b.size) * 0.3      # น้อยกว่านี้ = แค่บรรทัดที่อยู่ชิดกัน
+    return any(over(a, b) for a in pa.lines for b in other.lines)
+
+
 # ------------------------------------------------------------------ จุดจับ
 def middle(f) -> dict:
     """กรอบ (QRectF) -> จุดกึ่งกลางของแต่ละด้าน (x, y)."""

@@ -17,6 +17,7 @@ LEAST = 200_000                # เนื้อที่ยกออกต้�
 _QS = re.compile(rb"(?<!\S)(?:[qQ]|BMC|BDC|EMC)(?!\S)")                       # เปิด/ปิด: สถานะ (q Q), เลเยอร์และป้ายกำกับ (BDC … EMC)
 _MARK = re.compile(rb"(?:/[^\s/<>\[\](){}%]+\s*)*(?<!\S)(?:BMC|BDC|EMC)(?!\S)")
 _DO = re.compile(rb"/([^\s/<>\[\](){}%]+)\s+Do\b")
+_TEXT = re.compile(rb"/[^\s/<>\[\](){}%]*|BT")       # ข้ามชื่อทั้งคำ: MuPDF ตั้งชื่อรูปแบบสุ่ม (/fzImg-FPBTbga-…) ที่มี BT ได้
 _ODD = re.compile(rb"[(<]|(?<!\S)BI(?!\S)")       # ข้อความ/รูปฝังในคำสั่ง: ตัว q Q ข้างในไม่ใช่คำสั่ง
 
 
@@ -67,7 +68,7 @@ def _split(page) -> tuple[list, list] | None:
     for p in parts:
         at += len(p) + 1; ends.append(at)
     res = resources(page); xo = _M.pdf_dict_gets(res, "XObject")
-    stop = data.find(b"BT") if b"BT" in data else len(data)
+    stop = next((m.start() for m in _TEXT.finditer(data) if m[0] == b"BT"), len(data))
     stop = next((m.start() for m in _DO.finditer(data, 0, stop) if _M.pdf_to_name(_M.pdf_dict_gets(_M.pdf_dict_gets(xo, m[1].decode("latin-1")), "Subtype")) != "Image"), stop)
     if (m := _ODD.search(data, 0, stop)):
         stop = m.start()
