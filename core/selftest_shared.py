@@ -127,6 +127,7 @@ def _(b):
 # ---------------------------------------------------------------- ลบคำกลางบรรทัด
 _LINE = {"kern": b"[(Orig)-120(inal WOR)80(DS he)-300(re 123)(45 end)] TJ", "one string": b"[(Original WORDS here 12345 end)] TJ", "escapes": rb"[(Ori\(gi\)nal W\\ORDS \150ere 12345 end)] TJ",
          "spaced": b"2 Tc 5 Tw [(Original WORDS here 12345 end)] TJ", "narrow": b"80 Tz [(Original WORDS here 12345 end)] TJ", "plain": b"(Original WORDS here 12345 end) Tj",
+         "pieces": b"(Orig) Tj (inal WORDS) Tj 1 Tc (h) Tj (ere 12) Tj (345 end) Tj", "quotes": b"16 TL (Original) Tj (WORDS here) ' 3 1 (12345 end) \"",
          "Japanese": b"[<" + "神戸港KOBE貨物12ﾃｽﾄ輸入".encode("cp932").hex().encode() + b">] TJ", "Chinese": b"[<" + "上海港SHA货物12进口公司".encode("gbk").hex().encode() + b">] TJ"}
 _CJK = ("<</Type/Font/Subtype/Type0/BaseFont/{0}/Encoding/{1}/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/BaseFont/{0}/CIDSystemInfo<</Registry(Adobe)/Ordering({2})/Supplement 2>>/DW 1000"
         "/FontDescriptor<</Type/FontDescriptor/FontName/{0}/Flags 4/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80>>>>]>>")
@@ -141,11 +142,18 @@ def _line(kind: str, form: bool, pages=1) -> pymupdf.Document:
     return pymupdf.open("pdf", d.tobytes())
 
 
+def _spots(p) -> list:
+    """[(ตัวอักษร, กรอบแคบบนตัวนั้นตัวเดียว)] ของตัวที่ตาเห็น."""
+    mid = lambda q: q[0] + (q[2] - q[0]) * 0.35                          # ตัวครึ่งความกว้างของญี่ปุ่น: หมึกอยู่ครึ่งซ้าย
+    return [(c["c"], pymupdf.Rect(mid(c["bbox"]) - 0.6, c["origin"][1] - 5, mid(c["bbox"]) + 0.6, c["origin"][1] - 1))
+            for bl in p.get_text("rawdict")["blocks"] for ln in bl.get("lines", []) for s in ln["spans"] for c in s["chars"] if c["c"].strip()]
+
+
 def _letters(p) -> list:
     return [(c["c"], round(c["origin"][0], 1), round(c["origin"][1], 1)) for bl in p.get_text("rawdict")["blocks"] for ln in bl.get("lines", []) for s in ln["spans"] for c in s["chars"]]
 
 
-@check("a word in the middle of a line is erased or blacked out: every other letter stays where it was (all ways of writing a line, Thai, Japanese, Chinese, inside a form two pages use); a box whose edge cuts a letter works too")
+@check("a word in the middle of a line is erased or blacked out: every other letter stays where it was (one letter or a whole word, all ways of writing a line, Thai, Japanese, Chinese, inside a form two pages use); a box whose edge cuts a letter works too")
 def _(b):
     bad = []
     for kind in _LINE:
@@ -157,6 +165,9 @@ def _(b):
                 if form:
                     bad += [(kind, x, "the other page changed")] * (_letters(d[1]) != full or not any(re.sub(rb"\s", b"", d.xref_stream(f[0]) or b"").count(b"(") <= _LINE[kind].count(b"(") for f in d.get_page_xobjects(1)))
             bad += [(kind, form, "nothing was erased")] * (n < 8)
+            for c, box in _spots(pymupdf.open("pdf", src)[0]):                # ตัวเดียว: MuPDF 1.28 ลืมระยะของมันแม้ในคำสั่ง Tj ธรรมดา
+                d = pymupdf.open("pdf", src); pagetree.erase_rects(d[0], [box]); now = [q for q in _letters(d[0]) if q[0].strip()]; was = [q for q in full if q[0].strip()]
+                bad += [(kind, form, f"one letter {c}", len(was) - len(now), [q for q in now if q not in was][:2])] * (len(now) != len(was) - 1 or any(q not in was for q in now))
     for text, font in (("Original WORDS here 12345 iiillmmm", None), ("ที่อยู่ WAREHOUSE กรุงเทพ 12345 iiillm", sarabun())):
         d = pymupdf.open(); p = d.new_page(); font and p.insert_font("S", font); p.insert_text((90, 200), text, fontname="S" if font else "helv", fontsize=18); src = d.tobytes(); full = _letters(pymupdf.open("pdf", src)[0]); no = 0
         for k in range(24):                         # ขอบกรอบตัดผ่านตัวอักษรทุกตำแหน่ง: ต้องปิดได้เสมอ

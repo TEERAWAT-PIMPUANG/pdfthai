@@ -207,6 +207,10 @@ def _source_rules() -> tuple[bool, str]:
     hits = [h for h in hits if "steady(" not in (root / "core" / h.split(":")[0] if h[:4] != "app." else root / "app.py").read_text(encoding="utf-8").splitlines()[int(h.split(":")[1]) - 1]]
     if hits:
         return False, "clean=True / clean_contents() moves text on the page, call textfix.steady() first or do not clean: " + ", ".join(hits)
+    hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] for n in ast.walk(ast.parse(f.read_text(encoding="utf-8")))      # PySide ทิ้ง context เงียบๆ: คีย์กลายเป็นของทั้งหน้าต่าง
+            if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) == "QShortcut" and len(n.args) > 2 and any(k.arg == "context" for k in n.keywords)]
+    if hits:
+        return False, "QShortcut(key, parent, function, context=...) ignores the context, write activated=function: " + ", ".join(hits)
     real = []             # เลขบัตรประชาชน/เลขผู้เสียภาษีจริง (เลขท้ายตรงตามสูตร) ห้ามอยู่ในโค้ดหรือเอกสาร: ใช้ 0123456789012 แทน (กฎข้อ 13)
     for f in [root / "app.py", *sorted((root / "core").glob("*.py")), *sorted((root / "tests").glob("*.py")), *sorted(root.glob("*.md")), *sorted((root / "docs").glob("*.md"))]:
         for m in re.finditer(r"(?<![\d.])(?:\d{13}|\d([ -])\d{4}\1\d{5}\1\d\d\1\d)(?![\d.])", f.read_text(encoding="utf-8") if f.exists() else ""):

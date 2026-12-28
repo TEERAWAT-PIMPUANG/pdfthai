@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import pymupdf
 
+from . import draw
 from .pagetree import slide_mark
 
 # คอมเมนต์ที่ลากย้ายได้ (ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้ ผูกกับข้อความ — ไม่ย้าย)
@@ -71,10 +72,21 @@ class AnnItem:
     tip: pymupdf.Point | None = None   # ปลายเส้นชี้ (ชี้ไปที่ข้อความ)
     content: str = ""
     parts: list | None = None          # ไฮไลต์/ขีดฆ่า: กรอบแต่ละบรรทัด (ใช้คลิกให้ตรงข้อความ)
+    look: object = None                # รูปวาด: สี ความหนา แนวเส้น (draw.Look)
 
     @property
     def movable(self) -> bool:
         return self.kind in MOVABLE
+
+    def on_stroke(self, pt, pad: float) -> bool:
+        """จุดนี้อยู่บนเส้นของรูปวาด (ไม่ใช่แค่ในกรอบของมัน)."""
+        return self.look is not None and self.look.sized and self.look.away(pt) <= pad
+
+    def grabbed(self, pt, zoom: float) -> bool:
+        """จับรูปวาดที่เลือกอยู่: ที่เส้นของมัน หรือที่ไหนก็ได้ของรูปเล็ก. ในกรอบใหญ่ไม่นับ: ตรงนั้นวาดชิ้นใหม่/ลากคลุมต่อได้."""
+        if self.look is None or not self.look.sized:
+            return False
+        return self.on_stroke(pt, 5 / zoom) or min(self.look.frame.width, self.look.frame.height) * zoom < 44 and self.hit(pt)
 
     def hit(self, pt, pad: float = 2) -> bool:
         rs = self.parts or [self.box if self.box.width >= 8 and self.box.height >= 8 else self.box + (-4, -4, 4, 4)]
@@ -125,7 +137,7 @@ def annot_items(page) -> list[AnnItem]:
         if t in MARKUP:
             v = a.vertices or []
             parts = [pymupdf.Quad(*v[i:i + 4]).rect for i in range(0, len(v) - 3, 4)] or None
-        out.append(AnnItem(a.xref, t, box, tip, (a.info.get("content") or ""), parts))
+        out.append(AnnItem(a.xref, t, box, tip, (a.info.get("content") or ""), parts, draw.read(page, a)))
     return out
 
 

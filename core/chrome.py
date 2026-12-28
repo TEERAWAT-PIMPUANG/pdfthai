@@ -312,6 +312,7 @@ ICONS = {
     "redact": "M4 5h16M4 19h16M4 10h16v4H4zM8 10l-3 4M12 10l-3 4M16 10l-3 4M20 10l-3 4", "ocrall": "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 10h8M8 14h8",
     "shrink": "M4 4l6 6M10 5v5H5M20 20l-6-6M14 19v-5h5", "repair": "M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM12 9v6M9 12h6",
     "broom": "M20 4l-8 8M9 10l5 5-5 6H4l1-3-1-3zM7 16l2 2",
+    "check": "M4 13l5 6L20 5", "goto": "M7 3h7l5 5v13H7zM3 14h10M10 11l3 3-3 3", "cross": "M5 5l14 14M19 5L5 19",
     "txt": "M7 3h7l5 5v13H7zM14 3v5h5M10 12h6M10 16h6", "imgout": "M20 11V5H4v14h8M4 16l5-5 4 4M15 18h6M18 15l3 3-3 3",
 }
 

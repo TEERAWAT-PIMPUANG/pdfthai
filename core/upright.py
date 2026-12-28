@@ -52,15 +52,15 @@ def seen(page: pymupdf.Page) -> pymupdf.Page:
     return out
 
 
-def upright_paras(doc: pymupdf.Document, index: int) -> list:
+def upright_paras(doc: pymupdf.Document, index: int, flat=None, rules=None) -> list:
     """กรอบข้อความตามที่ตาเห็นบนหน้าที่หมุนไว้ โดยยังไม่แตะหน้าจริง (คลิกแก้แล้วจึงปรับหน้า).
-    ใช้ชี้ วาดกรอบ และคัดลอกข้อความเท่านั้น; พิกัดก่อนหมุนเหมือนของอื่นบนหน้า."""
+    ใช้ชี้ วาดกรอบ และคัดลอกข้อความเท่านั้น; พิกัดก่อนหมุนเหมือนของอื่นบนหน้า. flat, rules = หน้าที่ปรับตรงแล้วกับเส้นบนหน้านั้น (ถ้ามีแล้ว)."""
     from .textedit import paragraphs_on_page
     back = doc[index].derotation_matrix
     old = lambda r: (pymupdf.Rect(r) * back).normalize()
     return [SimpleNamespace(bbox=old(pa.bbox), frame=old(pa.bbox), kept=None, text=pa.text, real=pa,          # real = ย่อหน้าบนหน้าที่ตรงแล้ว
                             lines=[SimpleNamespace(bbox=old(ln.bbox), ink=old(ln.ink), size=ln.size, lead="", text=ln.text, xs=[], ocr=ln.ocr) for ln in pa.lines])
-            for pa in paragraphs_on_page(seen(doc[index]))]
+            for pa in paragraphs_on_page(flat or seen(doc[index]), rules)]
 
 
 def leaning_text(page: pymupdf.Page, pt) -> bool:

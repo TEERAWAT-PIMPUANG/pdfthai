@@ -112,7 +112,7 @@ EN: dict[str, str] = {
     "คีย์ลัดทั้งหมด": "Keyboard shortcuts", "F1 หรือ Esc = ปิด": "F1 or Esc = close", "เครื่องมือ (กดตัวเดียว)": "Tools (one key)", "แก้ไขและค้นหา": "Edit and find",
     "หน้าจอและหน้า": "View and pages", "ตอนพิมพ์ข้อความ": "While typing", "บนหน้า": "On the page", "หน้าต่างเปรียบเทียบ": "Compare window",
     "จุดต่างถัดไป / ก่อนหน้า": "Next / previous difference", "ตัวหนา / เอียง / ขีดเส้นใต้": "Bold / italic / underline", "ตัวอักษรใหญ่ขึ้น / เล็กลง": "Bigger / smaller text",
-    "ช่องฟอร์มถัดไป": "Next form field", "ลบสิ่งที่เลือก": "Delete selected", "ขยับ 1 pt (Shift = 10 pt)": "Move 1 pt (Shift = 10 pt)", "เก็บข้อความที่พิมพ์": "Finish typing", "เลือกข้อความทั้งหน้า": "Select all text on page",
+    "ช่องกรอกถัดไป / ก่อนหน้า": "Next / previous blank", "เครื่องหมายถูกในช่อง □ ○": "Tick a □ ○ box", "ลบสิ่งที่เลือก": "Delete selected", "ขยับ 1 pt (Shift = 10 pt)": "Move 1 pt (Shift = 10 pt)", "เก็บข้อความที่พิมพ์": "Finish typing", "เลือกข้อความทั้งหน้า": "Select all text on page",
     "กลับเครื่องมือชี้": "Back to Pointer", "ซูมด้วยเมาส์": "Zoom with the mouse", "แสดง/ซ่อนแถบเมนู": "Show / hide menu bar", "หน้าคีย์ลัดนี้": "This page",
     "ล้อเมาส์": "Wheel", "จุดที่พบถัดไป / ก่อนหน้า": "Next / previous match", "หน้าก่อน / ถัดไป": "Previous / next page", "ซูมเข้า / ออก": "Zoom in / out", "หมุนขวา / ซ้าย": "Rotate right / left",
     "เลิกทำ / ทำซ้ำ": "Undo / redo", "พับแผงขวา": "Collapse right panel", "รูป: ไว้หน้า / หลังข้อความ": "Image: before / behind text",
@@ -387,7 +387,7 @@ EN: dict[str, str] = {
     "ช่อง '{}': ข้อความยาวเกินช่องแม้ย่อตัวอักษรแล้ว — ทับข้อความถัดไป": "'{}': too long even after shrinking — covers the next text",
     "[สุดแล้ว] ไม่มีช่องว่างที่ยังไม่ได้พิมพ์ถัดจากนี้": "[End] No empty blank after this one",
     "[สุดแล้ว] ไม่มีช่องว่างที่ยังไม่ได้พิมพ์ก่อนหน้านี้": "[End] No empty blank before this one",
-    "[แบบฟอร์ม] หน้านี้มีช่องว่าง {} ช่อง — คลิกที่ช่อง ........ แล้วพิมพ์ได้เลย": "[Form] {} blanks on this page — click a ........ blank and type",
+    "[แบบฟอร์ม] หน้านี้มีช่องว่าง {} ช่อง — คลิกที่ ........ หรือช่อง □ ○ แล้วพิมพ์ได้เลย": "[Form] {} blanks on this page — click a ........ blank and type",
     "จัดชั้น": "Arrange",
     " [เตือน: เกินขอบกระดาษ]": " [Warning: outside the page]",
     "รูปที่เลือก {}×{} มม. • {}": "Selected image {}×{} mm • {}",
@@ -1139,6 +1139,45 @@ EN: dict[str, str] = {
         "Drag inside = move it all • drag a corner = resize everything together (Shift = free proportions) • arrow keys = nudge 1 pt (Shift = 10 pt) • Ctrl+C = copy the text • Delete = remove • Esc = deselect",
     "ลาก = ย้าย • ลากจุดที่ขอบ = ปรับขนาด (เส้นหนาเท่าเดิม) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Delete = ลบ • Esc = เลิกเลือก • จะให้ข้อความในกล่องไปด้วย: กด 'เลือกทุกอย่างในกล่องนี้' หรือลากคลุมทั้งกล่อง":
         "Drag = move • drag a handle = resize (the line keeps its width) • arrow keys = nudge 1 pt (Shift = 10 pt) • Delete = remove • Esc = deselect • to take the text along: press 'Select everything in this box' or drag across the whole box",
+    # v0.6.102: ช่อง □ ○ ของแบบฟอร์ม + เครื่องหมายถูก/กากบาท + แก้รูปวาดหลังวาด (core/cells.py, core/draw.py)
+    "เครื่องหมายถูก": "Check mark", "กากบาท": "Cross", "เดิม": "same",
+    "เครื่องหมายถูก — คลิกตรงที่ต้องการ (บนช่อง □ ○ ของแบบฟอร์ม = พอดีช่อง) หรือลากกำหนดขนาด": "Check mark — click where you want it (on a □ ○ box of a form = fits the box) or drag the size",
+    "กากบาท — คลิกตรงที่ต้องการ (บนช่อง □ ○ ของแบบฟอร์ม = พอดีช่อง) หรือลากกำหนดขนาด": "Cross — click where you want it (on a □ ○ box of a form = fits the box) or drag the size",
+    "วาด: เครื่องหมายถูก กากบาท ลูกศร เส้นตรง กรอบ วงรี ปากกา (กดลูกศรเล็กเพื่อเลือกแบบ/สี)": "Draw: check mark, cross, arrow, line, rectangle, ellipse, pen (click the small arrow to choose the shape or colour)",
+    "[มีเครื่องหมายแล้ว] คลิก = เลือกเครื่องหมายนี้": "[Already marked] Click = select this mark", "[ช่องว่าง] คลิกเพื่อวาด{}พอดีช่องนี้": "[Blank] Click to draw to fit this box: {}",
+    "[ช่องว่าง {} ช่อง] คลิก = พิมพ์ทีละช่อง": "[{} boxes] Click = type one character per box",
+    "[ช่องว่าง] คลิก = พิมพ์ลงช่องนี้ • คลิกขวา = เครื่องหมายถูก/กากบาท": "[Blank] Click = type here • right-click = check mark or cross",
+    "พิมพ์ลงช่อง '{}' หน้า {}: \"{}\"": "Filled '{}', page {}: \"{}\"", "ล้างช่อง '{}' หน้า {}": "Cleared '{}', page {}", "ช่อง '{}' มี {} ช่อง: เกินมา {} ตัว ไม่ได้ลง": "'{}' has {} boxes: {} extra characters were left out",
+    "[ลงแล้ว {} จาก {} ช่อง] ยังมีช่องว่างเหลือ — คลิกที่แถวเดิมเพื่อพิมพ์ต่อ": "[{} of {} boxes filled] Some boxes are still empty — click the row again to go on",
+    "[ลงไม่หมด] มี {} ช่อง เกินมา {} ตัว ไม่ได้ลง": "[Not all fitted] {} boxes, {} extra characters were left out",
+    "[ครบทุกช่องแล้ว] มี {} ช่อง เกินมา {} ตัว ไม่ได้ลง — Enter = เสร็จ • Backspace = ลบ": "[All boxes are full] {} boxes, {} extra characters left out — Enter = done • Backspace = erase",
+    "[ยังไม่ได้วาด] กดเมาส์ค้างแล้วลาก": "[Nothing drawn] Hold the mouse button and drag",
+    "พิมพ์ลงช่องนี้": "Type in this box", "ใส่เครื่องหมายถูกในช่องนี้": "Put a check mark in this box", "ใส่กากบาทในช่องนี้": "Put a cross in this box", "วงรอบช่องนี้": "Circle this box",
+    "เครื่องหมายถูกในช่องนี้": "Check mark in this box", "กากบาทในช่องนี้": "Cross in this box", "ล้างช่อง": "Clear the box", "วาง": "Paste",
+    "ลากเพื่อย้าย • ลากจุดที่ปลาย = ปรับเส้น • คลิกขวา = สี/ความหนา • Delete = ลบ": "drag to move • drag an end = adjust the line • right-click = colour/width • Delete = remove",
+    "ลากเพื่อย้าย • ลากจุดที่ขอบ = ปรับขนาด • คลิกขวา = สี/ความหนา • Delete = ลบ": "drag to move • drag a handle = resize • right-click = colour/width • Delete = remove",
+    "ปรับขนาด: {} × {} มม. — ปล่อยเมาส์เพื่อใช้ขนาดนี้": "Resize: {} × {} mm — release to use this size",
+    "เปลี่ยน{} หน้า {}: สี{} หนา {} pt": "Changed {}, page {}: {}, {} pt", "เปลี่ยน{} หน้า {}: สี{}": "Changed {}, page {}: {}", "ปรับขนาด{} หน้า {}: {} × {} มม.": "Resized {}, page {}: {} × {} mm",
+    "ปรับ{}ไม่สำเร็จ หน้า {}: {}": "Could not change {}, page {}: {}", "ไม่พบรูปวาดนี้แล้ว": "this drawing is no longer there", "หาช่อง □ ○ ในหน้า {} ไม่ได้: {}": "Could not look for □ ○ boxes on page {}: {}",
+    "[พิมพ์ลงช่อง] '{}' {} ช่อง — พิมพ์ต่อกันได้เลย เลื่อนช่องให้เอง • Backspace = ลบถอยหลัง • Tab = ช่องกรอกถัดไป • Enter = เสร็จ":
+        "[Typing] '{}', {} boxes — just type on, it moves to the next box by itself • Backspace = erase backwards • Tab = next blank • Enter = done",
+    "[พิมพ์ลงช่อง] '{}' — Space = เครื่องหมายถูก • คลิกขวา = กากบาท • Tab = ช่องถัดไป • Enter = เสร็จ • Esc = ยกเลิก":
+        "[Typing] '{}' — Space = check mark • right-click = cross • Tab = next blank • Enter = done • Esc = cancel",
+    "[พิมพ์ลงช่อง] Space = เครื่องหมายถูก • ตัวอักษรพอดีช่องให้เอง • Tab = ช่องถัดไป": "[Typing] Space = check mark • the text is sized to fit the box • Tab = next blank",
+    "[พิมพ์ลงช่อง] ช่องละตัว เลื่อนช่องให้เอง • Tab = ช่องกรอกถัดไป": "[Typing] One character per box, moves on by itself • Tab = next blank", "ไม่ได้แก้ช่องนี้": "Nothing changed in this box",
+    "[วางไม่ได้] ไม่มีข้อความในคลิปบอร์ด": "[Cannot paste] There is no text on the clipboard", "[ยังไม่ลงช่อง] สระหรือวรรณยุกต์ต้องพิมพ์หลังตัวอักษร": "[Not placed] A vowel or tone mark must follow a letter",
+    "[ข้ามขีด] ช่องของแบบฟอร์มแยกกลุ่มเลขไว้แล้ว ไม่ต้องพิมพ์ขีด": "[Dash skipped] The form already groups the boxes, no dash needed",
+    "ลากที่เส้น = ย้าย • ลากจุดที่ขอบ = ปรับขนาด (เส้นหนาเท่าเดิม) • กด Shift = สลับคงสัดส่วน/อิสระ • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Delete = ลบ • Esc = เลิกเลือก":
+        "Drag the line = move • drag a handle = resize (the line keeps its width) • Shift = switch keep proportions/free • arrow keys = nudge 1 pt (Shift = 10 pt) • Delete = remove • Esc = deselect",
+    "ลาก = ย้าย • ลากจุดที่ปลาย = ย้ายปลายเส้น (Shift = ตรงหรือเอียง 45°) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Delete = ลบ • Esc = เลิกเลือก":
+        "Drag = move • drag an end = move that end (Shift = straight or 45°) • arrow keys = nudge 1 pt (Shift = 10 pt) • Delete = remove • Esc = deselect",
+    "คลิก = วางเครื่องหมาย • คลิกบนช่อง □ ○ ของแบบฟอร์ม = พอดีช่อง • ลาก = กำหนดขนาดเอง": "Click = place the mark • click on a □ ○ box of a form = fits the box • drag = your own size",
+    "ลากจากหางไปหัวลูกศร • คลิกรูปวาดที่มีอยู่ = เลือกเพื่อแก้": "Drag from tail to head • click an existing drawing = select it to change it",
+    "ลากกรอบ • คลิกบนช่อง □ ○ ของแบบฟอร์ม = ล้อมช่องนั้น • คลิกรูปวาดที่มีอยู่ = เลือกเพื่อแก้": "Drag a frame • click on a □ ○ box of a form = goes around it • click an existing drawing = select it to change it",
+    "ลากเพื่อวาดอิสระ • คลิกรูปวาดที่มีอยู่ = เลือกเพื่อแก้": "Drag to draw freely • click an existing drawing = select it to change it",
+    "ค่าสำหรับชิ้นต่อไป": "Settings for the next drawing", "[พร้อมวาด]": "[Ready to draw]", "ชิ้นที่เลือก หน้า {}": "Selected drawing, page {}", "ลบชิ้นนี้": "Delete this drawing",
+    "[เลือกอยู่] เปลี่ยนค่าแล้วมีผลกับชิ้นนี้ทันที": "[Selected] Changes apply to this drawing at once", "สีเดิมในไฟล์": "Colour from the file",
+    "เส้นนี้ผูกกับข้อความ: เปลี่ยนสีหรือลบได้ แต่ย้ายไม่ได้ • Delete = ลบ • Esc = เลิกเลือก": "This line belongs to the text: change its colour or delete it, it cannot be moved • Delete = remove • Esc = deselect",
 }
 # คำอังกฤษกลางประโยคเป็นตัวเล็ก (Moved area, …)
 for _th, _en in (("พื้นที่", "area"), ("กล่อง", "box"), ("เส้น", "line")):

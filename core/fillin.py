@@ -11,7 +11,7 @@ import json
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pymupdf
@@ -39,6 +39,23 @@ class Blank:
     value: object = None       # ย่อหน้าที่พิมพ์ไว้บนช่องนี้แล้ว
     owner: object = None       # ย่อหน้าที่จุดเป็นส่วนหนึ่งของมัน
     edge: float = math.inf     # ขอบขวาของกระดาษ: ข้อความห้ามเลย (เลยแล้วหายไปจากกระดาษ)
+    # ช่องสี่เหลี่ยม/วงกลม (core/cells.py)
+    shape: str = ""            # "box" | "ring" ("" = จุดไข่ปลา/ขีดล่าง/วงเล็บ)
+    inside: object = None      # พื้นที่ในช่องที่วางตัวอักษรได้ (ไม่รวมเส้น)
+    table: bool = False        # ช่องของตาราง (มีช่องบน/ล่างต่อกัน)
+    line: object = None        # บรรทัดที่ช่องนี้เป็นตัวอักษรตัวหนึ่งของมัน (None = ช่องที่วาดเป็นเส้น)
+    said: str = ""             # ข้อความที่พิมพ์ไว้ในช่องแล้ว
+    on: list = field(default_factory=list, compare=False, repr=False)       # บรรทัดของข้อความนั้น
+    mates: list = field(default_factory=list, compare=False, repr=False)    # ช่องทั้งแถว (เลขชุดเดียวกัน) เรียงซ้ายไปขวา รวมตัวเอง
+    nth: int = 0               # ช่องที่เท่าไรของแถว
+
+    def holds(self, x: float, y: float) -> bool:
+        """คลิกตรงนี้ = ช่องนี้. ช่องที่วาดเป็นเส้น: บนเส้นขอบเองไม่นับ (คลิกเส้น = เลือกกรอบ)."""
+        r = self.rect
+        if self.shape:
+            p = 0.0 if self.line is not None else min(2.0, 0.15 * min(r.width, r.height))
+            return r.x0 + p <= x <= r.x1 - p and r.y0 + p <= y <= r.y1 - p
+        return r.x0 - 1 <= x <= r.x1 + 1 and r.y0 <= y <= r.y1
 
 
 def blanks(paras: list, edge: float = math.inf) -> list[Blank]:
@@ -61,8 +78,7 @@ def blanks(paras: list, edge: float = math.inf) -> list[Blank]:
             b = Blank(pymupdf.Rect(x0, ln.ink.y0, x1, ln.ink.y1 + ln.size * 0.1), ln.origin.y, ln.size, look, _name(t[:a]), middle, owner=p, edge=edge)
             b.value = next((q for q, v in rows if v is not ln and _covers(v, b)), None)
             out.append(b)
-    out.sort(key=lambda b: (round(b.base / 4), b.rect.x0))
-    return out
+    return order(out)
 
 
 def turned(paras: list, back: pymupdf.Matrix) -> list[Blank]:
@@ -94,7 +110,17 @@ def _leads_to_page(rows: list, ln, before: str, after: str, x1: float) -> bool:
 
 
 def at(spots: list, x: float, y: float) -> Blank | None:
-    return next((b for b in spots if b.rect.x0 - 1 <= x <= b.rect.x1 + 1 and b.rect.y0 <= y <= b.rect.y1), None)
+    return next((b for b in spots if b.shape and b.holds(x, y)), None) or next((b for b in spots if b.holds(x, y)), None)
+
+
+def order(spots: list) -> list:
+    """เรียงตามการอ่าน: บนลงล่าง แล้วซ้ายไปขวา. จุดไข่ปลากับช่อง □ ในบรรทัดเดียวกันมีเส้นฐานไม่เท่ากันพอดี จึงจัดเป็นบรรทัดก่อน."""
+    out, row = [], []
+    for b in sorted(spots, key=lambda b: b.base):
+        if row and b.base - row[0].base > 5:
+            out += sorted(row, key=lambda q: q.rect.x0); row = []
+        row.append(b)
+    return out + sorted(row, key=lambda q: q.rect.x0)
 
 
 # ---------------------------------------------------------------- หน้าตาของข้อความ

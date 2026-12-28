@@ -25,11 +25,11 @@ def columns(w) -> list:
          ("หน้าต่างเปรียบเทียบ", [("จุดต่างถัดไป / ก่อนหน้า", [("F8",), ("Shift", "F8")])])],
         [("เครื่องมือ (กดตัวเดียว)", [one(m["edittext"]), one(m["textbox"]), one(m["highlight"], "ไฮไลต์")]
           + [one(m[k]) for k in ("underline", "strike", "comment", "note")] + [one(w.a_stamp)]
-          + [one(m[k]) for k in ("pen", "line", "arrow", "rect", "ellipse", "select", "area")])],
+          + [one(m[k]) for k in ("pen", "check", "cross", "line", "arrow", "rect", "ellipse", "select", "area")])],
         [("แก้ไขและค้นหา", [two("เลิกทำ / ทำซ้ำ", w.a_undo, w.a_redo), one(w.a_history), one(w.a_find), one(w.a_replace), two("จุดที่พบถัดไป / ก่อนหน้า", w.a_find_next, w.a_find_prev),
                           one(w.a_comments), one(w.a_ocr), one(w.a_ocr_all), one(w.a_paste), one(w.a_insert_img)]),
          ("ตอนพิมพ์ข้อความ", [("ตัวหนา / เอียง / ขีดเส้นใต้", [("Ctrl", "B"), ("I",), ("U",)]), ("ตัวอักษรใหญ่ขึ้น / เล็กลง", [("Ctrl", "]"), ("[",)]), ("เก็บข้อความที่พิมพ์", [("Ctrl", "Enter")]),
-                            ("ช่องฟอร์มถัดไป", [("Tab",)])])],
+                            ("ช่องกรอกถัดไป / ก่อนหน้า", [("Tab",), ("Shift", "Tab")]), ("เครื่องหมายถูกในช่อง □ ○", [("Space",)])])],
         [("หน้าจอและหน้า", [one(w.a_all, "เครื่องมือทั้งหมด"), last("ซูมเข้า / ออก", w.a_zin, w.a_zout), ("ซูมด้วยเมาส์", [("Ctrl", "ล้อเมาส์")]),
                           ("กว้าง / ทั้งหน้า / 100%", [keys_of(w.a_fit), keys_of(w.a_fit_page)[-1:], keys_of(w.a_actual)[-1:]]),
                           two("หน้าก่อน / ถัดไป", w.a_prev, w.a_next), two("หน้าแรก / หน้าสุดท้าย", w.a_first, w.a_last), one(w.a_goto), last("หมุนขวา / ซ้าย", w.a_rot_r, w.a_rot_l), one(w.a_fold, "พับแผงขวา"), ("แสดง/ซ่อนแถบเมนู", [("Alt",)]),

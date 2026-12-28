@@ -384,7 +384,7 @@ def _codes(t: bytes, n: int) -> list[bytes]:
 
 
 def _apart(raw: bytes, size: dict[str, int]) -> bytes | None:
-    """เขียน TJ ใหม่ให้สตริงละหนึ่งตัวอักษร (ภาพเหมือนเดิม; Tj ปกติ ไม่ต้องแยก). None = ไม่มีอะไรต้องแยก."""
+    """เขียนทุกคำสั่งวางข้อความ (TJ Tj ' ") เป็น TJ ที่สตริงละหนึ่งตัวอักษร (ภาพเหมือนเดิม). None = ไม่มีอะไรต้องแยก."""
     import pikepdf
     Op, S, out, font, stack, used = pikepdf.Operator, pikepdf.String, [], None, [], False
     pdf = pikepdf.new()                                       # ต้องมีชื่อถือไว้: ไม่งั้นถูกทิ้งก่อนอ่าน stream เสร็จ
@@ -397,9 +397,13 @@ def _apart(raw: bytes, size: dict[str, int]) -> bytes | None:
                 font = stack.pop()
             elif name == "Tf":
                 font = str(ins.operands[0])[1:]
-            elif name == "TJ" and (n := size.get(font)):
+            elif name in ("TJ", "Tj", "'", '"') and (n := size.get(font)):
+                if name == '"':                                    # aw ac สตริง: ตั้งช่องไฟแล้วขึ้นบรรทัดใหม่
+                    out += [([ins.operands[0]], Op("Tw")), ([ins.operands[1]], Op("Tc"))]
+                if name in ("'", '"'):
+                    out.append(([], Op("T*")))
                 arr = []
-                for x in ins.operands[0]:
+                for x in ins.operands[0] if name == "TJ" else [ins.operands[-1]]:
                     if isinstance(x, S):
                         arr += map(S, _codes(bytes(x), n))
                     else:

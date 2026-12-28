@@ -350,16 +350,24 @@ class FillEditor(TextBoxEditor):
 
     def __init__(self, pw, blank, st: T.TBStyle):
         self.blank, self.want, self.step = blank, st, 0
-        now, r, self.over = fillin.seat(blank, st, "")
+        now, r, self.over = self._spot("")
         super().__init__(pw, r, now, kind="text", autowidth=True)
         self._ready = True
         self.setPlaceholderText(""); self._seat(True)
         self.textChanged.connect(self._seat)
 
+    def _spot(self, t: str):
+        """(รูปแบบ, กรอบกล่องพิมพ์, ยาวเกินช่องไหม) ของข้อความ t."""
+        return fillin.seat(self.blank, FF.with_glyphs(self.want, t), t)
+
+    def frame(self):
+        """กรอบที่บอกว่ากำลังพิมพ์ช่องไหน."""
+        return self.blank.rect
+
     def _seat(self, anew: bool = False):
         """ขนาดและตำแหน่งตามข้อความตอนนี้ (สูตรเดียวกับตอนลงหน้า)."""
         t = self.toPlainText()
-        st, self.rect_pt, self.over = fillin.seat(self.blank, FF.with_glyphs(self.want, t), t)
+        st, self.rect_pt, self.over = self._spot(t)
         if not anew and st == self.st:
             return self._fit()
         super().apply_style(st)

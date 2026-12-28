@@ -2508,7 +2508,7 @@ def _(b):
 
 def all_checks() -> list:
     """ลงทะเบียนเทสต์จากทุกไฟล์ แล้วคืนรายการ (ที่เดียว: ลืมไฟล์ไหน = ชุดที่แบ่งงานรันไฟล์นั้นซ้ำทุกส่วน หรือไม่รันเลย)."""
-    from . import selftest_area, selftest_basic, selftest_box, selftest_crystal, selftest_drawn, selftest_fill, selftest_font, selftest_heavy, selftest_keep, selftest_lang, selftest_lessons, selftest_ocr, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_shared, selftest_text, selftest_theme  # noqa: F401
+    from . import selftest_area, selftest_basic, selftest_box, selftest_cells, selftest_crystal, selftest_draw, selftest_drawn, selftest_fill, selftest_font, selftest_heavy, selftest_keep, selftest_lang, selftest_lessons, selftest_ocr, selftest_odd, selftest_page, selftest_print, selftest_save, selftest_shared, selftest_text, selftest_theme  # noqa: F401
     return CHECKS
 
 

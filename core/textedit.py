@@ -90,8 +90,13 @@ def dot_runs(ln: LineInfo) -> list[tuple[int, int]]:
 
 def _mark_filled(lines: list[LineInfo]) -> None:
     """ข้อความที่วางทับจุดไข่ปลา = คำตอบในช่อง ไม่รวมเป็นย่อหน้าเดียวกับคำตอบของช่องบน/ล่าง. lines เรียงตามเส้นฐานแล้ว."""
+    from .cells import boxes_in
     ys = [ln.origin.y for ln in lines]
     for ln in lines:
+        for r in boxes_in(ln):                  # □ ○ ที่เป็นตัวอักษร: เครื่องหมายในช่องติ๊กที่เรียงลงมาไม่ใช่ย่อหน้าเดียวกัน
+            for o in lines[bisect_left(ys, r.y0 - 2):bisect_left(ys, r.y1 + 2)]:
+                if o is not ln and r.contains(((o.ink.x0 + o.ink.x1) / 2, (o.ink.y0 + o.ink.y1) / 2)) and o.ink.width <= r.width * 1.3:
+                    o.filled = True
         runs = dot_runs(ln) if not ln.ocr and len(ln.at) == len(ln.wide) == len(ln.lead) + len(ln.text) else ()
         for a, z in runs:
             x0, x1 = ln.at[a], ln.at[z - 1] + ln.wide[z - 1]
@@ -128,6 +133,8 @@ def _painted(d: dict) -> bool:
 class _Rules(tuple):
     """(แนวนอน, แนวตั้ง) + thin = เส้นแนวนอนบางที่อาจเป็นเส้นใต้: [(กรอบ, หนา, สี, (y, x0, x1))]."""
     thin: list = []
+    rings: list = []           # วงกลม/วงรีเล็กที่วาดเป็นเส้น ข้างในว่าง: [(กรอบ, ความหนาเส้น)]
+    dark: list = []            # กล่องเล็กสีทึบ (โลโก้ ปุ่ม หัวข้อ): ไม่ใช่ช่องให้พิมพ์
 
 
 def _is_shape(items: list) -> bool:
@@ -152,7 +159,7 @@ def _drawn(page: pymupdf.Page) -> list[dict]:
 
 def _page_rules(page: pymupdf.Page, drawn: list | None = None) -> tuple[list, list]:
     """เส้นตาราง/ขอบกล่อง: (แนวนอน [(y, x0, x1)], แนวตั้ง [(x, y0, y1)]) — อ่านทีละเส้นใน path (ตารางทั้งตารางมักเป็น path เดียว)."""
-    hr, vr, thin = [], [], []
+    hr, vr, thin, rings, dark = [], [], [], [], []
     try:
         with content_only(page):       # กรอบ/เส้นของคอมเมนต์ไม่ใช่เส้นตาราง
             drawings = _drawn(page) if drawn is None else drawn
@@ -179,6 +186,12 @@ def _page_rules(page: pymupdf.Page, drawn: list | None = None) -> tuple[list, li
             continue     # รอยทาทับของเราบนกระดาษสี
         box_v = not fill_only      # กล่องสีทึบ: ใช้แค่ขอบบน-ล่างแบ่งย่อหน้า ไม่ใช่เส้นแบ่งคอลัมน์
         items, shape = d["items"], d["shape"]
+        if d.get("fill") and sum(d["fill"]) < 1.8 and 5 <= min(d["rect"].width, d["rect"].height) <= 60:
+            dark.append(d["rect"])
+        if not fill_only and 2 <= len(items) <= 12 and all(it[0] == "c" for it in items) and max(d["rect"].width, d["rect"].height) <= 42 \
+                and all(c >= 0.9 for c in (d.get("fill") or (1,))):
+            rings.append((pymupdf.Rect(d["rect"]), float(d.get("width") or 1)))
+            continue
         if not items and not shape:
             add_rect(pymupdf.Rect(d["rect"]), box_v)
             continue
@@ -192,7 +205,7 @@ def _page_rules(page: pymupdf.Page, drawn: list | None = None) -> tuple[list, li
                 add_rect(pymupdf.Rect(it[1]), box_v)
             elif it[0] == "qu":
                 add_rect(it[1].rect, box_v)
-    out = _Rules((hr, vr)); out.thin = thin
+    out = _Rules((hr, vr)); out.thin, out.rings, out.dark = thin, rings, dark
     return out
 
 
@@ -775,8 +788,8 @@ def _tabbed(ln: LineInfo) -> bool:
     return any(b.x0 - a.x1 > ln.size * 1.5 for a, b in zip(xs, xs[1:]))
 
 
-def paragraphs_on_page(page: pymupdf.Page) -> list[Paragraph]:
-    page_rules = _page_rules(page)
+def paragraphs_on_page(page: pymupdf.Page, page_rules=None) -> list[Paragraph]:
+    page_rules = _page_rules(page) if page_rules is None else page_rules
     lines = sorted(lines_on_page(page, page_rules), key=lambda l: (round(l.origin.y, 1), l.origin.x))
     _mark_filled(sorted(lines, key=lambda l: l.origin.y))
     under = {u[3] for l in lines for u in l.under_rules}
