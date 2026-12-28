@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import pymupdf
@@ -178,6 +179,50 @@ def _(b):
                 no += 1; bad += [("refused", text[:8], k, str(e)[-60:])] * (no == 1); continue
             moved = [c for c in _letters(d[0]) if c not in full]; bad += [("moved", text[:8], k, moved[:2])] * bool(moved)
             bad += [("not black", k)] * (d[0].get_pixmap().pixel(int(r.x0 + r.x1) // 2, 193) != (0, 0, 0))
+    return not bad, str(bad[:5] or "ok")
+
+
+def _bold(form: bool) -> pymupdf.Document:
+    """ตัวหนาแบบ Crystal Reports / Word: ระบายแล้วลากเส้นขอบบางๆ (2 Tr) บนหน้าที่มีเส้นตารางหนากว่า และค่าที่ตั้งไว้ก่อน/หลัง q Q."""
+    body = (b"6 w 60 700 m 300 700 l S BT /F 20 Tf 60 640 Td (Edit this line) Tj 0 -60 Td 2 Tr 0 J 0.3 w (BOLD HEADING) Tj 0 Tr ( plain) Tj ET "
+            b"q 1.2 w BT /F 20 Tf 2 Tr 60 520 Td (thick) Tj ET Q BT /F 20 Tf 2 Tr 60 460 Td (thin again) Tj ET 60 420 m 300 420 l S q 4 w 60 400 m 300 400 l S Q "
+            b"2 w q 0.4 w BT /F 20 Tf 2 Tr 60 360 Td (inner) Tj ET Q BT /F 20 Tf 2 Tr 60 320 Td (after inner) Tj ET")
+    d = pymupdf.open(); p = d.new_page(); res = "<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>"; f, c = d.get_new_xref(), d.get_new_xref()
+    d.update_object(f, f"<</Type/XObject/Subtype/Form/BBox[0 0 595 842]/Resources {res}>>"); d.update_stream(f, body); d.update_object(c, "<<>>"); d.update_stream(c, b"q /Fm Do Q" if form else body)
+    p.set_contents(c); d.xref_set_key(p.xref, "Resources", f"<</XObject<</Fm {f} 0 R>>>>" if form else res)
+    return pymupdf.open("pdf", d.tobytes())
+
+
+@check("bold made by drawing round the letters (Crystal Reports, Word): its thickness stays when another line is edited, deleted, blacked out or moved and when the file is cleaned, on the page and inside a form")
+def _(b):
+    from . import layers, textfix, textmove
+    from .textedit import lines_on_page
+    bad, below = [], pymupdf.Rect(0, 215, 595, 842)                           # ทุกอย่างใต้บรรทัดที่แก้
+    look = lambda d: d[0].get_pixmap(dpi=100, clip=below).samples
+
+    def moved(d):
+        ln = next(ln for ln in lines_on_page(d[0]) if ln.text.startswith("Edit")); textmove.lift(d[0], [ln])(200, -60)
+
+    def bold_moved(d):                                                       # ย้ายตัวหนาเอง: หน้าตาเดิมที่ที่ใหม่ (288 pt = 400 จุดภาพพอดี)
+        for start, top in (("thick", 300), ("thin", 360), ("after", 500)):
+            part = lambda x: d[0].get_pixmap(dpi=100, clip=(55 + x, top, 180 + x, top + 28)).samples
+            was = part(0); textmove.lift(d[0], [next(ln for ln in lines_on_page(d[0]) if ln.text.startswith(start))])(288, 0)
+            off = sum(abs(x - y) > 60 for x, y in zip(was, part(288))); bad.extend([(form, start, "the bold word itself looks different after moving", off)] * (off > 60))
+    for form in (False, True):
+        first = look(_bold(form)); fat, kept = _bold(form), textfix.strokes_kept
+        textfix.strokes_kept = lambda *a: nullcontext()
+        try:
+            pagetree.erase_rects(fat[0], [pymupdf.Rect(62, 185, 66, 200)], images=0, graphics=0)
+        finally:
+            textfix.strokes_kept = kept
+        if look(fat) == first:                                                # MuPDF แก้เองแล้ว: ถอด strokes_kept ได้
+            bad.append((form, "MuPDF keeps the thickness by itself now, the check proves nothing"))
+        for name, how in (("a letter erased", lambda d: pagetree.erase_rects(d[0], [pymupdf.Rect(62, 185, 66, 200)], images=0, graphics=0)), ("blacked out", lambda d: blackout.black_out(d[0], pymupdf.Rect(60, 180, 120, 208))),
+                          ("cleaned", lambda d: clean.clean(d, {"ocr"})), ("copied layer", layers.slim), ("moved", moved), ("bold moved", bold_moved)):
+            d = _bold(form); d = how(d) if name in ("cleaned", "copied layer") else (how(d), d)[1]; d = d if isinstance(d, pymupdf.Document) else pymupdf.open("pdf", d)
+            off = sum(abs(x - y) > 60 for x, y in zip(first, look(d))) if name != "bold moved" else 0
+            bad += [(form, name, "points that look different", off)] * (off > 0)
+            q = pymupdf.open("pdf", keepall.packed(d)); bad += [(form, name, "helper marks left in the file")] * any(textfix._PIN in (q.xref_stream(x) or b"") for x in range(1, q.xref_length()) if q.xref_is_stream(x))
     return not bad, str(bad[:5] or "ok")
 
 

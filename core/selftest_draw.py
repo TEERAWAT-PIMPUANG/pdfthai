@@ -146,6 +146,16 @@ def _(b):
         n = len(w.history); QTest.keyClick(m.pw, Qt.Key_Delete); b.pump(40)
         if got() is not None or len(w.history) != n + 1 or len(v.annots_on(0)) != 4:
             return False, f"{rot}: Delete: {len(w.history) - n} steps, left {[(it.look.what, it.look.frame) for it in v.annots_on(0)]}"
+        paper = w.doc[0].rect + (-3, -3, 3, 3); size = m.pw.size()
+        for tool in ("rect", "check", "arrow", "pen"):          # ลากเลยขอบกระดาษ: หยุดที่ขอบ ไม่หลุดไปนอกหน้า
+            w.set_mode(tool); v.select_ann(None); span(QPointF(size.width() - 90, size.height() - 70), QPointF(size.width() + 300, size.height() + 200)); q = look().frame * w.doc[0].rotation_matrix
+            if not paper.contains(q) or q.width < 40:
+                return False, f"{rot}: {tool} dragged over the edge of the paper: {q}"
+        v.select_ann(0, next(it.xref for it in reversed(v.annots_on(0)) if it.look.what == "rect")); c = m.pw.disp_rect(look().frame); span(QPointF(c.center().x(), c.top()), QPointF(c.center().x() + 400, c.top() + 300)); q = look().frame * w.doc[0].rotation_matrix
+        p.sx.setValue(5000); b.pump(30); r = look().frame * w.doc[0].rotation_matrix
+        n = len(w.history); QTest.keyClick(m.pw, Qt.Key_Right, Qt.ShiftModifier); b.pump(30)
+        if not paper.contains(q) or not paper.contains(r) or p.sx.value() > 300 or len(w.history) != n or not w.state_label.text().startswith("["):
+            return False, f"{rot}: moved over the edge by mouse {q}, by the panel {r} ({p.sx.value()}), by a key: {len(w.history) - n} steps '{w.state_label.text()}'"
         while w.history:
             w.undo(); b.pump(15)
         if w.doc[0].get_pixmap(dpi=80).samples != first:

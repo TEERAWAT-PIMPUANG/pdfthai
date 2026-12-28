@@ -12,6 +12,7 @@ from .heavy import adding, shed
 from .layers import apart, flat, layer, others
 from .pagetree import erase_rects, insert_pages
 from .textedit import Paragraph, _erase, lines_on_page, paint_over
+from .textfix import tidy
 
 
 def _redraw_rules(page, lines, dx: float, dy: float) -> None:
@@ -60,7 +61,7 @@ def _lift_vector(page, lines: list):
     how = dict(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
     erase_rects(tp, rest, **how)
     erase_rects(tp, [box], text=pymupdf.PDF_REDACT_TEXT_NONE, **how)    # ย้ายเฉพาะตัวอักษร: ไม่เอาเส้น/พื้น/รูปในกรอบไปด้วย
-    tp.clean_contents()
+    tidy(tp)
     src = pymupdf.open("pdf", flat(tmp.tobytes(garbage=4)))   # ทิ้งฟอนต์/รูปที่ไม่ได้ใช้
     # ลบที่เดิมก่อน (ถ้าย้ายนิดเดียว ที่ใหม่ทับที่เดิม จะไม่โดนลบไปด้วย)
     _erase(page, lines)

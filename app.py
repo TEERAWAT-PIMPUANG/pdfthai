@@ -67,7 +67,7 @@ from core.dialogs import (IMAGE_FILTER, HeaderFooterDialog, ImagesDialog, Securi
                           WatermarkDialog, ask_password, ask_pdf_name, lost_note)
 from core.repair import OpenResult, open_pdf, save_clean, unlock
 from core.shrink import shrink
-from core.pagetree import copy_pages, fix_tree, insert_file, insert_pages, remove_pages, select_pages
+from core.pagetree import brought_in, copy_pages, fix_tree, insert_file, insert_pages, on_page, remove_pages, select_pages
 from core.upright import leaning_text, seen, upright, upright_paras
 
 APP_NAME = "PDFThai"
@@ -654,7 +654,8 @@ class PageWidget(QLabel):
                 self.update()
             return
         if self.drag_start is not None:
-            self.drag_end = e.position().toPoint()
+            q = e.position().toPoint()                 # ลากเลยขอบกระดาษ = หยุดที่ขอบ (ของที่อยู่นอกหน้าจับด้วยเมาส์ไม่ได้อีก)
+            self.drag_end = QPoint(min(max(q.x(), 0), self.width() - 1), min(max(q.y(), 0), self.height() - 1))
             self.drag_rect = QRect(self.drag_start, self.drag_end).normalized()
             if self.viewer.mode == "pen":
                 self.drag_path.append(self.drag_end)
@@ -5416,9 +5417,11 @@ class MainWindow(QMainWindow):
             return
         i, it = got; seen_at = (it.look.frame * self.doc[i].rotation_matrix).normalize()
         w, h = (w if seen_at.width >= 0.5 else seen_at.width), (h if seen_at.height >= 0.5 else seen_at.height)      # ด้านที่แบน: ช่องกรอกปัดเป็น 0.1 มม. ใช้ขนาดจริง
-        dst = (pymupdf.Rect(x, y, x + w, y + h) * self.doc[i].derotation_matrix).normalize()
+        want = (pymupdf.Rect(x, y, x + w, y + h) * self.doc[i].derotation_matrix).normalize(); dst = brought_in(self.doc[i], want)
         if max(abs(a - b) for a, b in zip(dst, it.look.frame)) >= 0.2:
             self._annot_action("annotshape", i, it, dst, None)
+        if dst != want:                            # เลขที่เลยขอบหน้า: ช่องกรอกกลับมาบอกตำแหน่งจริง
+            self._draw_sync(); self.state_label.setText(tr("[ถึงขอบหน้าแล้ว] เลื่อนไปทางนี้ต่อไม่ได้"))
 
     # ---------------------------------------------------------------- แผงคอมเมนต์
     def _build_comments_panel(self):
@@ -7037,6 +7040,10 @@ class MainWindow(QMainWindow):
         if mode == "annotcopy":
             return self.copy_annot(index, it)
         if mode == "annotmove":
+            dx, dy = on_page(self.doc[index], it.box, dx, dy)
+            if not (dx or dy):
+                self.viewer.pages[index].update()
+                return self.state_label.setText(tr("[ถึงขอบหน้าแล้ว] เลื่อนไปทางนี้ต่อไม่ได้"))
             self._snapshot()
             try:
                 x = move_annot(self.doc[index], it.xref, dx, dy)

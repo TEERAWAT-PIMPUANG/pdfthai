@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from .keepall import annots, attached, hidden_pages, lean, no_strays, own_registers, unseen
-from .textfix import steady
+from .textfix import steady, strokes_kept
 
 META = {"title": "ชื่อเรื่อง", "author": "ผู้สร้าง", "subject": "หัวข้อ", "keywords": "คำค้น", "creator": "สร้างด้วยโปรแกรม",
         "producer": "แปลงด้วยโปรแกรม", "creationDate": "วันที่สร้าง", "modDate": "วันที่แก้ไข"}
@@ -223,8 +223,9 @@ def clean(src: pymupdf.Document, keys: set) -> pymupdf.Document:
     if "ocr" in keys:
         for page in doc:
             steady(page)                                  # scrub() กรองเนื้อหน้า: ข้อความที่เหลือต้องไม่ขยับ
-        doc.scrub(attached_files=False, clean_pages=True, embedded_files=False, hidden_text=True, javascript=False, metadata=False, redactions=False,
-                  remove_links=False, reset_fields=False, reset_responses=False, thumbnails=False, xml_metadata=False)
+        with strokes_kept(doc, range(doc.page_count)):
+            doc.scrub(attached_files=False, clean_pages=True, embedded_files=False, hidden_text=True, javascript=False, metadata=False, redactions=False,
+                      remove_links=False, reset_fields=False, reset_responses=False, thumbnails=False, xml_metadata=False)
     if "private" in keys:
         for x, k in _private_keys(doc):
             doc.xref_set_key(x, k, "null")

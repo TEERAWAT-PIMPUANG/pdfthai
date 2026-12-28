@@ -201,12 +201,17 @@ def _source_rules() -> tuple[bool, str]:
             for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))) if isinstance(n, ast.Attribute) and n.attr == "rewrite_images"]
     if hits:
         return False, "rewrite_images() damages pictures, use core/shrink.py: " + ", ".join(hits)
-    hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if not f.name.startswith("selftest") and f.name != "textmove.py"      # ตัวกรองของ MuPDF ทำข้อความในหน้าขยับ
+    hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if not f.name.startswith("selftest") and f.name != "textfix.py"      # ตัวกรองของ MuPDF ทำข้อความขยับ และตัวหนาแบบลากเส้นขอบอ้วน
             for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))) if isinstance(n, ast.Attribute) and n.attr == "clean_contents"
             or isinstance(n, ast.Call) and any(k.arg == "clean" and getattr(k.value, "value", False) for k in n.keywords)]
-    hits = [h for h in hits if "steady(" not in (root / "core" / h.split(":")[0] if h[:4] != "app." else root / "app.py").read_text(encoding="utf-8").splitlines()[int(h.split(":")[1]) - 1]]
     if hits:
-        return False, "clean=True / clean_contents() moves text on the page, call textfix.steady() first or do not clean: " + ", ".join(hits)
+        return False, "clean=True / clean_contents() moves text and makes drawn bold fat, call textfix.tidy(page) or do not clean: " + ", ".join(hits)
+    for f in [root / "app.py", *sorted((root / "core").glob("*.py"))]:
+        t = ast.parse(f.read_text(encoding="utf-8")) if not f.name.startswith("selftest") else ast.Module([], [])
+        safe = {id(c) for w in ast.walk(t) if isinstance(w, ast.With) and any("strokes_kept" in ast.dump(i) for i in w.items) for c in ast.walk(w)}
+        hits += [f"{f.name}:{n.lineno}" for n in ast.walk(t) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("scrub", "apply_redactions", "clean_contents") and id(n) not in safe]
+    if hits:
+        return False, "scrub() / apply_redactions() only inside 'with textfix.strokes_kept(...)': " + ", ".join(hits)
     hits = [f"{f.name}:{n.lineno}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] for n in ast.walk(ast.parse(f.read_text(encoding="utf-8")))      # PySide ทิ้ง context เงียบๆ: คีย์กลายเป็นของทั้งหน้าต่าง
             if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) == "QShortcut" and len(n.args) > 2 and any(k.arg == "context" for k in n.keywords)]
     if hits:

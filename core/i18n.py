@@ -1166,6 +1166,7 @@ EN: dict[str, str] = {
     "[พิมพ์ลงช่อง] Space = เครื่องหมายถูก • ตัวอักษรพอดีช่องให้เอง • Tab = ช่องถัดไป": "[Typing] Space = check mark • the text is sized to fit the box • Tab = next blank",
     "[พิมพ์ลงช่อง] ช่องละตัว เลื่อนช่องให้เอง • Tab = ช่องกรอกถัดไป": "[Typing] One character per box, moves on by itself • Tab = next blank", "ไม่ได้แก้ช่องนี้": "Nothing changed in this box",
     "[วางไม่ได้] ไม่มีข้อความในคลิปบอร์ด": "[Cannot paste] There is no text on the clipboard", "[ยังไม่ลงช่อง] สระหรือวรรณยุกต์ต้องพิมพ์หลังตัวอักษร": "[Not placed] A vowel or tone mark must follow a letter",
+    "[ถึงขอบหน้าแล้ว] เลื่อนไปทางนี้ต่อไม่ได้": "[At the edge of the page] It cannot go further this way",
     "[ข้ามขีด] ช่องของแบบฟอร์มแยกกลุ่มเลขไว้แล้ว ไม่ต้องพิมพ์ขีด": "[Dash skipped] The form already groups the boxes, no dash needed",
     "ลากที่เส้น = ย้าย • ลากจุดที่ขอบ = ปรับขนาด (เส้นหนาเท่าเดิม) • กด Shift = สลับคงสัดส่วน/อิสระ • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Delete = ลบ • Esc = เลิกเลือก":
         "Drag the line = move • drag a handle = resize (the line keeps its width) • Shift = switch keep proportions/free • arrow keys = nudge 1 pt (Shift = 10 pt) • Delete = remove • Esc = deselect",

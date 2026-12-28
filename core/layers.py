@@ -249,8 +249,8 @@ def layer(page, data: bytes) -> pymupdf.Document:
 
 def slim(tmp: pymupdf.Document) -> pymupdf.Document:
     """ทิ้งฟอนต์/รูป/ชั้นที่ไม่ได้ใช้ -> ไม่มีข้อความแฝงติดไปในไฟล์."""
-    from .textfix import steady
-    steady(tmp[0]); tmp[0].clean_contents()
+    from .textfix import tidy
+    tidy(tmp[0])
     return pymupdf.open("pdf", flat(tmp.tobytes(garbage=4)))
 
 

@@ -458,6 +458,70 @@ def letters_apart(page: pymupdf.Page):
                 heavy.put(doc, x, data) if data is old else doc.update_stream(x, data, compress=False)
 
 
+# ------------------------------------------------------------------ แก้บั๊ก MuPDF 1.28: ตัวหนาแบบวาดเส้นขอบ (Tr 1/2/5/6) อ้วนหรือผอมไปทั้งหน้าหลังกรอง
+_STROKED = re.compile(rb"(?<![\d.])[1256]\s+Tr\b")
+_PIN = b"9876543 9876543"                                    # จุดไกลนอกกระดาษเสมอ แม้หน้าที่ย่อพิกัดไว้
+_PINS = re.compile(rb"9876543 9876543 m\s+9876543 9876543 l\s+S\s*")
+
+
+def _pin(raw: bytes) -> bytes | None:
+    """วางเส้นยาวศูนย์นอกกระดาษไว้ก่อนข้อความที่วาดเส้นขอบ เมื่อความหนา/แบบเส้นเพิ่งเปลี่ยน. ตัวกรองเขียนคำสั่ง w J j M d ออกมา
+    เฉพาะตอนเจอเส้น ไม่เขียนตอนเจอข้อความ (ความหนาจึงหาย). None = ไม่มีข้อความแบบนี้."""
+    if not _STROKED.search(raw):
+        return None
+    import pikepdf
+    Op, out, mode, stale, stack, used = pikepdf.Operator, [], 0, False, [], False
+    far, pdf = [9876543, 9876543], pikepdf.new()
+    try:
+        for ins in pikepdf.parse_content_stream(pikepdf.Stream(pdf, raw)):
+            name = str(ins.operator)
+            if name == "q":
+                stack.append((mode, stale))
+            elif name == "Q" and stack:
+                mode, stale = stack.pop()
+            elif name == "Tr":
+                mode = int(ins.operands[0])
+            elif name in ("w", "J", "j", "M", "d", "gs"):
+                stale = True
+            elif name in ("S", "s", "B", "B*", "b", "b*"):
+                stale = False
+            elif name in ("Tj", "TJ", "'", '"') and stale and mode in (1, 2, 5, 6):
+                out += [(far, Op("m")), (far, Op("l")), ([], Op("S"))]; stale, used = False, True
+            out.append(ins)
+        return pikepdf.unparse_content_stream(out) if used else None
+    except Exception:
+        return None
+
+
+@contextmanager
+def strokes_kept(doc: pymupdf.Document, numbers):
+    """คร่อมทุกคำสั่งที่กรองเนื้อหน้า (apply_redactions / clean_contents / scrub): ความหนาเส้นขอบของตัวอักษรอยู่ครบ."""
+    was: dict = {}                                            # ฟอร์ม -> (เนื้อเดิม, เนื้อที่วางหมุดแล้ว)
+    for i in numbers:
+        page = doc[i]
+        if data := _pin(page.read_contents()):
+            page.set_contents(heavy.new(doc, data)); was.setdefault(0, None)
+        for f in _forms(page):
+            raw = doc.xref_stream(f)
+            if raw and (data := _pin(raw)):
+                heavy.put(doc, f, data); was[f] = (raw, data)
+    try:
+        yield
+    finally:
+        for x in {x for i in numbers for x in (*doc[i].get_contents(), *_forms(doc[i]))} | set(was) - {0} if was else ():
+            raw = doc.xref_stream(x) or b""
+            if _PIN in raw:
+                old, mine = was.get(x) or (None, None)
+                heavy.put(doc, x, old if raw == mine else _PINS.sub(b"", raw))
+
+
+def tidy(page: pymupdf.Page) -> None:
+    """แทน page.clean_contents() ทุกที่: ตัวกรองของ MuPDF ไม่ทำข้อความขยับและตัวหนาไม่อ้วน."""
+    steady(page)
+    with strokes_kept(page.parent, [page.number]):
+        page.clean_contents()
+
+
 class Fixed(tuple):
     """(รูปอักษรที่ซ่อม, หน้าที่ปรับรูปแบบ) + unsure = สระ/วรรณยุกต์ที่อ่านจากรูปแล้วยังไม่แน่ใจ, named = ฟอนต์ที่แก้ชื่อ."""
     unsure, named = "", 0

@@ -294,11 +294,11 @@ def erase_rects(page: pymupdf.Page, rects, fill=False, **how) -> None:
         return
     from .alttext import in_step
     from .heavy import aside
-    from .textfix import letters_apart, steady
+    from .textfix import letters_apart, steady, strokes_kept
     words = not fill and how.get("images") == pymupdf.PDF_REDACT_IMAGE_NONE and how.get("graphics") == pymupdf.PDF_REDACT_LINE_ART_NONE
     with aside(page) if words else nullcontext():        # ลบแต่ข้อความ: ท่อนที่มีแต่ลายเส้นไม่ต้องกรอง
         steady(page)
-        with letters_apart(page), in_step(page), content_only(page):
+        with strokes_kept(page.parent, [page.number]), letters_apart(page), in_step(page), content_only(page):
             for r in rects:
                 page.add_redact_annot(r, fill=fill)
             page.apply_redactions(**how)
@@ -320,6 +320,19 @@ def _marks(page: pymupdf.Page):
 def flat_rect(page: pymupdf.Page) -> pymupdf.Rect:
     """กรอบหน้าในพิกัดก่อนหมุน (พิกัดเดียวกับคอมเมนต์/ข้อความ). page.rect บนหน้าที่หมุนเป็นขนาดบนจอ เทียบกันตรงๆ ไม่ได้."""
     return (page.rect * page.derotation_matrix).normalize()
+
+
+def on_page(page: pymupdf.Page, r, dx: float, dy: float) -> tuple[float, float]:
+    """ระยะที่ย้ายกรอบ r ได้โดยไม่เลยขอบกระดาษ (เลยออกไปแล้วกลับมาจับด้วยเมาส์ไม่ได้). ที่เลยอยู่ก่อน: ไม่เลยไปกว่าเดิม."""
+    lim = flat_rect(page)
+    return min(max(dx, min(lim.x0 - r[0], 0)), max(lim.x1 - r[2], 0)), min(max(dy, min(lim.y0 - r[1], 0)), max(lim.y1 - r[3], 0))
+
+
+def brought_in(page: pymupdf.Page, r) -> pymupdf.Rect:
+    """กรอบ r เลื่อนกลับเข้ามาในกระดาษ (ใหญ่กว่ากระดาษ = ชิดมุมบนซ้าย)."""
+    lim, r = flat_rect(page), pymupdf.Rect(r)
+    dx, dy = max(min(lim.x1 - r.x1, 0), lim.x0 - r.x0), max(min(lim.y1 - r.y1, 0), lim.y0 - r.y0)
+    return r + (dx, dy, dx, dy)
 
 
 def field_boxes(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, bool]]:
