@@ -34,7 +34,7 @@ jobs:
       - name: Set version
         shell: pwsh
         run: |
-          $v = "0.6.${{ github.run_number }}"
+          $v = "1.0.$(${{ github.run_number }} - 102)"      # build 102 = v1.0.0 (earlier builds were v0.6.<build number>)
           "VERSION = `"$v`"" | Out-File -Encoding ascii core\_version.py
           "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           git log -1 --pretty=%B | Out-File -Encoding utf8 notes.txt

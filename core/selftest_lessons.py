@@ -91,6 +91,21 @@ def _dark(p, r, limit=140, zoom=3) -> int:
     return sum(v < limit for v in px.samples)
 
 
+
+@check("version numbers: 1.0.0 is newer than every 0.6 version, 1.0.10 is newer than 1.0.9; a fix that is not written down in LESSONS is found in both series")
+def _(b):
+    from .selftest import _unwritten
+    from .updater import parse_version as pv
+    order = ["0.6.9", "v0.6.101", "0.6.999", "v1.0.0", "1.0.1", "1.0.9", "v1.0.10", "1.1.0", "2.0.0"]
+    bad = [(x, y) for x, y in zip(order, order[1:]) if not pv(x) < pv(y)] + [pv("v1.0.0")] * (pv("v1.0.0") != pv("1.0.0"))
+    fix = "\u0e41\u0e01\u0e49: "                                 # 'แก้:' หนึ่งข้อ = หนึ่งแถว
+    for v, far in (("1.0.3", "0.6.3"), ("0.6.101", "1.0.101"), ("1.2.7", "1.0.7")):
+        log, s = f"| v{v} | {fix}one \u2022 {fix}two |", v.rsplit(".", 1)
+        row = lambda x: f"| {x} [n] | text |\n"
+        got = [len(_unwritten(log, t)) for t in ("", row(v), row(v) * 2, row(f"{s[0]}.{int(s[1]) - 1}\u2013{int(s[1]) + 1}") + row(v), row(far) * 2)]
+        bad += [(v, got)] * (got != [1, 1, 0, 0, 1])
+    return not bad, str(bad or "ok")
+
 @check("page text is told apart from comment boxes and form fields; table cells stay separate; a line drawn through a word does not split it")
 def _(b):
     d, p = _sheet(); put = lambda x, y, t, f="ar": p.insert_text((x, y), t, fontname=f, fontsize=11)

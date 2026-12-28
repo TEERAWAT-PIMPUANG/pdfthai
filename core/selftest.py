@@ -71,22 +71,29 @@ def _text_rules(root) -> list[str]:
     return hits
 
 
+def _unwritten(log: str, text: str) -> list[str]:
+    """รุ่นใน CHANGELOG ที่แก้มากข้อกว่าแถวใน LESSONS. ชุดเลข 0.6.x และ 1.0.x ขึ้นไป."""
+    import re
+    rows: dict = {}
+    for cell in re.findall(r"^\| ([^|]*?) (?:\[|\|)", text, re.M):
+        for s, a, b in re.findall(r"(?<![\d.])(\d+\.\d+)\.(\d+)(?:\s*[–-]\s*(?:\1\.)?(\d+)(?![\d.]))?", cell):
+            for v in range(int(a), int(b or a) + 1):
+                rows[s, v] = rows.get((s, v), 0) + 1
+    out = []
+    for s, v, t in re.findall(r"^\| v(\d+\.\d+)\.(\d+)[^|]*\| (.*)$", log, re.M):
+        need = len(re.findall(r"แก้\s*:|แก้บั๊ก", t)); need = min(need, 1) if s == "0.6" and int(v) < 89 else need        # ตั้งแต่ 0.6.89: 'แก้:' หนึ่งข้อ = อย่างน้อยหนึ่งแถว
+        if rows.get((s, int(v)), 0) < need:
+            out.append(f"v{s}.{v}: {need} fixes in docs/CHANGELOG.md, {rows.get((s, int(v)), 0)} rows in docs/LESSONS.md")
+    return out
+
+
 def _lessons_rules(root) -> list[str]:
     """ทุกบั๊กที่แก้ต้องถูกจด: รุ่นใน CHANGELOG ที่มี 'แก้:' ต้องมีแถวใน LESSONS และเทสต์ที่ LESSONS อ้างชื่อต้องมีจริง."""
     import re
     log, notes = root / "docs" / "CHANGELOG.md", root / "docs" / "LESSONS.md"
     if not log.exists() or not notes.exists():
         return []
-    text, rows = notes.read_text(encoding="utf-8"), {}
-    for cell in re.findall(r"^\| ([^|]*?) (?:\[|\|)", text, re.M):
-        for a, b in re.findall(r"0\.6\.(\d+)(?:\s*[–-]\s*(?:0\.6\.)?(\d+))?", cell):
-            for v in range(int(a), int(b or a) + 1):
-                rows[v] = rows.get(v, 0) + 1
-    out = []
-    for v, t in re.findall(r"^\| v0\.6\.(\d+)[^|]*\| (.*)$", log.read_text(encoding="utf-8"), re.M):
-        need = len(re.findall(r"แก้\s*:|แก้บั๊ก", t)); need = min(need, 1) if int(v) < 89 else need        # ตั้งแต่ 0.6.89: 'แก้:' หนึ่งข้อ = อย่างน้อยหนึ่งแถว
-        if rows.get(int(v), 0) < need:
-            out.append(f"v0.6.{v}: {need} fixes in docs/CHANGELOG.md, {rows.get(int(v), 0)} rows in docs/LESSONS.md")
+    out = _unwritten(log.read_text(encoding="utf-8"), text := notes.read_text(encoding="utf-8"))
     code = "\n".join(f.read_text(encoding="utf-8") for d in ("core", "tests") for f in sorted((root / d).glob("*.py")) if f.name.startswith(("selftest", "ci_")))
     names = [part.strip() for q in re.findall(r"เทสต์ [\"“]([^\"”]+)[\"”]", text) for part in q.split("…") if part.strip()]
     return out + [f"docs/LESSONS.md names a test that does not exist: {n}" for n in dict.fromkeys(names) if n not in code]
