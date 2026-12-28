@@ -37,7 +37,9 @@ class Box:
 
     def until(self, f, sec=20.0) -> bool:
         end = time.monotonic() + sec
-        while time.monotonic() < end and not f():
+        while time.monotonic() < end:
+            if f():                    # ถามครั้งเดียว: ถามซ้ำแล้วเรื่องถัดไปอาจเริ่มพอดี (OCR หน้าต่อไป)
+                return True
             self.pump(20)
         return bool(f())
 
@@ -1895,7 +1897,7 @@ def _(b):
 def _(b):
     from .ocr import is_scanned_page
     d = pymupdf.open(); p = d.new_page(); p.insert_image(p.rect, pixmap=pages_doc(1)[0].get_pixmap(dpi=40))
-    w = b.win(d); st, v = w.cur, w.viewer; main = b.main; stops = []
+    w = b.win(d); st, v = w.cur, w.viewer; main = b.main
 
     class Job:
         index, cancelled, mp, t0, held = 0, False, 8.7, time.monotonic(), False
@@ -1905,17 +1907,17 @@ def _(b):
 
         def deleteLater(self):
             pass
-    keep, main.OcrEta.learn = main.OcrEta.learn, staticmethod(lambda *a: None); old, w._busy_stop = w._busy_stop, lambda: stops.append(1)
+    keep, main.OcrEta.learn = main.OcrEta.learn, staticmethod(lambda *a: None)
     lines = [{"text": "READ BY OCR", "bbox": (250, 330, 900, 400)}]
     try:
-        w._auto_ocr_worker = st.ocr_worker = Job(); start_typing(b, w, "add", 0)
-        w._auto_ocr_done(st, 0, lines, ""); b.pump(100)
+        w._auto_ocr_worker = st.ocr_worker = job = Job(); w._busy_start("READING", "", owner=job); start_typing(b, w, "add", 0); up = w.busy_active()
+        w._auto_ocr_done(st, 0, lines, ""); b.pump(100); up = up and not w.busy_active()
         held = v.inline_active() and "TYPED" in v.inline.text() and "OCR" not in w.doc[0].get_text() and is_scanned_page(w.doc[0])
         v.finish_inline(); b.until(lambda: w._auto_ocr_worker is None, 5); b.pump(60); t = w.doc[0].get_text()
     finally:
-        main.OcrEta.learn, w._busy_stop = keep, old; w._auto_ocr_worker = st.ocr_worker = None
+        main.OcrEta.learn = keep; w._auto_ocr_worker = st.ocr_worker = None
     names = [h["msg"] for h in w.history]
-    return held and t.count("TYPED") == 1 and t.count("READ BY OCR") == 1 and len(stops) == 1 and len(names) == 2 and all(names), f"held={held} {t!r} card closed {len(stops)}x steps {names}"
+    return held and t.count("TYPED") == 1 and t.count("READ BY OCR") == 1 and up and not w.busy_active() and len(names) == 2 and all(names), f"held={held} {t!r} card closed={up} steps {names}"
 
 
 @check("Ctrl+Z undoes what the user did, not the automatic OCR that finished after it; Ctrl+Y brings the edit back; the page is read again")
@@ -2330,7 +2332,7 @@ def _(b):
                 QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete); gc.collect(); b.pump(60)
                 if not main._threads_left(20):
                     bad.append(f"{how}: a running thread was not kept")
-                gate.set(); b.until(lambda: not main._threads_left(0)); b.pump(150)
+                gate.set(); b.until(lambda: not main._threads_left(0) and not main._BG_THREADS); b.pump(60)
                 if main._BG_THREADS or fk.seen:
                     bad.append(f"{how}: left {main._BG_THREADS}, said {fk.seen}")
             w = b.win(); [x.close() for x in main._live_windows() if x is not w]

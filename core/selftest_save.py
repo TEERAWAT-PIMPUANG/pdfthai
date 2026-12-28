@@ -305,7 +305,7 @@ def _(b):
 
         def deleteLater(self):
             pass
-    main.OcrEta.learn = staticmethod(lambda *a: None); w._busy_stop = w._auto_ocr = lambda: None
+    main.OcrEta.learn = staticmethod(lambda *a: None); w._busy_stop = w._auto_ocr = lambda *_a: None
     try:
         with _Desk(b) as k:
             _edit(w, "MINE"); st.backup(force=True).result(20); before = len(kept())
@@ -343,12 +343,12 @@ class _Explorer:
         return Link()
 
 
-def _ask_while(b, w, happens, seen, answer=None):
-    """หน้าต่างถามของจริง (ล็อกโปรแกรม) ที่มีเรื่องอื่นเข้ามาระหว่างเปิดค้างอยู่ แล้วผู้ใช้ค่อยตอบ."""
+def _ask_while(b, w, happens, seen, answer=None, closing=None):
+    """หน้าต่างถามของจริง (ล็อกโปรแกรม) ที่มีเรื่องอื่นเข้ามาระหว่างเปิดค้างอยู่ แล้วผู้ใช้ค่อยตอบ. closing = เรื่องที่เข้ามาหลังกดตอบแล้ว ก่อนคำสั่งที่ถามจะได้ทำต่อ."""
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QDialog
     d = QDialog(w); d.resize(200, 80); QTimer.singleShot(60, d, happens)
-    QTimer.singleShot(500, d, lambda: (seen.append((_names(w), w.path and w.path.name, w.state_label.text())), d.accept())); d.exec(); d.deleteLater()
+    QTimer.singleShot(500, d, lambda: (seen.append((_names(w), w.path and w.path.name, w.state_label.text())), d.accept(), closing and closing())); d.exec(); d.deleteLater()
     return answer
 
 
@@ -383,6 +383,34 @@ def _(b):
     return not bad, "; ".join(bad)[:900] or "ok"
 
 
+@check("a PDF or a finished update that comes in the instant a question is answered waits until the command has done its work: the command never lands on the file that came in")
+def _(b):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    bad, Q, main = [], QMessageBox, b.main; late = [Path(b.file(pages_doc(1, f"LATE{n} "), f"late{n}.pdf")) for n in range(4)]
+    for n, (what, run, want) in enumerate((("save as", lambda w: w.save_as(), ["new0.pdf"]), ("another file", lambda w: w.save_another(), ["mine1.pdf", "new1.pdf"]),
+                                           ("take pages out", lambda w: w.extract_pages(), ["mine2.pdf"]), ("close, save", lambda w: w.close_tab(0), []))):
+        src, out, seen, order = Path(b.file(pages_doc(2, "MINE "), f"mine{n}.pdf")), b.dir / f"new{n}.pdf", [], []; w = b.win(); w.load(str(src)); w._ask_install = lambda *a: order.append("update")
+        w.upd_prog = SimpleNamespace(close=lambda: None, deleteLater=lambda: None)
+
+        def comes(w=w, n=n):
+            w._update_downloaded(3, 100); _Explorer(w, late[n])
+        with _Desk(b):
+            _edit(w, "EDITED")
+            QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: _ask_while(b, w, lambda: None, seen, (str(out), ""), comes))
+            Q.question = staticmethod(lambda *a, **k: _ask_while(b, w, lambda: None, seen, Q.Save, comes))
+            run(w); order.append("command done"); b.until(lambda: late[n].name in _names(w) and "update" in order, 4); b.pump(60)
+        if order != ["command done", "update"] or _names(w) != want + [late[n].name] or w.path != late[n]:
+            bad.append(f"{what}: {order}, tabs {_names(w)}, here {w.path and w.path.name}")
+        got, mine = _words(out) if out.exists() else "", _words(src)
+        if "LATE" in got + mine or "EDITED" not in (mine if what == "close, save" else got) or _words(late[n]) != f"LATE{n} 1":
+            bad.append(f"{what}: written {got[:40]!r}, original {mine[:40]!r}, the file that came in {_words(late[n])[:40]!r}")
+        for x in w._states():
+            x.dirty = False
+        w.close()
+    return not bad, "; ".join(bad)[:900] or "ok"
+
+
 @check("while a question is open: automatic OCR and a finished update wait for the answer; a PDF that arrives while the program is closing opens in a new program; a file that is open already (other window, other address) is shown, not opened twice; Windows shutting down keeps unsaved work")
 def _(b):
     import json
@@ -400,7 +428,7 @@ def _(b):
         index, cancelled, mp, t0, held = 0, False, 8.7, time.monotonic(), False
         wait = lambda *_a: True
         deleteLater = lambda *_a: None
-    main.OcrEta.learn = staticmethod(lambda *a: None); w._busy_stop = w._auto_ocr = lambda: None
+    main.OcrEta.learn = staticmethod(lambda *a: None); w._busy_stop = w._auto_ocr = lambda *_a: None
     try:
         w._auto_ocr_worker = st.ocr_worker = Job(); wrote = []
         _ask_while(b, w, lambda: (w._auto_ocr_done(st, 0, [{"text": "READ BY OCR", "bbox": (250, 330, 900, 400)}], ""), wrote.append("READ" in texts(st.doc)[0])), seen); b.until(lambda: w._auto_ocr_worker is None, 4)
@@ -829,3 +857,45 @@ def _(b):
     finally:
         U.urllib.request.urlopen = keep
     return not bad, "; ".join(bad)[:700] or "asked the API, then the release page"
+
+
+@check("a badly damaged file: pages that fell out of the page list are found again in their old place, a deleted page is not brought back, missing or half-read page content is told in words, an edit on such a page shows and is saved; nothing left = said so")
+def _(b):
+    import re
+    from .i18n import tr
+    pymupdf.TOOLS.mupdf_display_errors(False)
+    bad = []
+    whole = pages_doc(3, "PAGE ").tobytes(); tree = next(m for m in re.finditer(rb"/Kids\s*\[([^\]]*)\]", whole)); refs = re.findall(rb"\d+ 0 R", tree[1]); wrong = lambda r: b"0" * (len(r) - 4) + b" 0 R"
+    long = pymupdf.open(); p = long.new_page(); [p.insert_text((40, 40 + 2 * i), f"LINE {i * i * 7919 % 99991}", fontsize=8) for i in range(380)]; p.clean_contents(); full = len(" ".join(p.get_text().split())); long = long.tobytes(deflate=True)
+    body = max(re.finditer(rb"stream\r?\n(.*?)endstream", long, re.S), key=lambda m: len(m[1]) if b"/Length1" not in long[max(0, m.start() - 200):m.start()] else 0); mid = body.start(1) + len(body[1]) // 2
+    one = pages_doc(1, "PAGE "); x = one[0].get_contents()[0]; one.xref_set_key(one[0].xref, "Contents", f"[{x} 0 R]"); one = re.sub(rb"/Contents\s*\[\s*%d 0 R" % x, lambda m: m[0].replace(b"%d 0 R" % x, b"%d9 0 R" % x), one.tobytes())
+    lost, bare = whole.replace(tree[0], tree[0].replace(refs[1], wrong(refs[1]))), whole.replace(tree[0], b"/Kidz" + tree[0][5:])
+    for what, data, pages, told in (("one page fell out", lost, ["PAGE 1", "PAGE 2", "PAGE 3"], "[เตือน]"), ("the list is unreadable", bare, ["PAGE 1", "PAGE 2", "PAGE 3"], "[เตือน]"),
+                                    ("no list at all", re.sub(rb"/Pages (\d+ 0 R)", rb"/Pagez \1", bare), ["PAGE 1", "PAGE 2", "PAGE 3"], "[ไฟล์เสียหนัก]"),
+                                    ("content missing", one, [""], "[เตือน]"), ("content breaks off", long[:mid] + b"\xff\0\xff" + long[mid + 3:], None, "[เตือน]"), ("nothing left", re.sub(rb"/Type\s*/Page\b", b"/Type/Pugs", bare), [], "")):
+        f = Path(b.file(pages_doc(1), "broken.pdf")); f.write_bytes(data); w = b.win()
+        with _Desk(b) as k:
+            w.load(str(f)); b.pump(60)
+            if not pages and pages is not None:
+                if _names(w) or not any(tr("ไฟล์เสียเกินกว่าจะกู้") in s for s in k.said):
+                    bad.append(f"{what}: tabs {_names(w)}, said {k.said}")
+                w.close(); continue
+            got = [" ".join(p.get_text().split()) for p in w.doc]
+            if (got != pages if pages else not 60 < len(got[0]) < full) or not w.state_label.text().startswith(tr(told)) or not w.dirty:
+                bad.append(f"{what}: pages {[g[:40] for g in got]}, told {w.state_label.text()!r}")
+            _edit(w, "EDITED"); k.said.clear(); w.save(); q = pymupdf.open("pdf", f.read_bytes())
+            if "EDITED" not in q[0].get_text() or q.page_count != len(got) or k.said:
+                bad.append(f"{what}: saved {q[0].get_text()[-60:]!r}, {q.page_count} pages, said {k.said}")
+        for s in w._states():
+            s.dirty = False
+        w.close()
+    from .repair import open_pdf
+    d = pages_doc(3, "PAGE "); gone = d.page_xref(2); d.xref_set_key(int(d.xref_get_key(d.pdf_catalog(), "Pages")[1].split()[0]), "Kids", f"[{d.page_xref(0)} 0 R 9999 0 R]"); d.xref_set_key(int(d.xref_get_key(d.pdf_catalog(), "Pages")[1].split()[0]), "Count", "2")
+    f.write_bytes(d.tobytes()); r = open_pdf(str(f)); got = [" ".join(p.get_text().split()) for p in r.doc]        # หน้า 2 กับหน้า 3 (ลบแล้ว) ต่างก็ไม่มีใครชี้ถึง: ไม่รู้ว่าอันไหน
+    if got != ["PAGE 1"] or r.lost != 1:
+        bad.append(f"deleted page: {got}, lost {r.lost}")
+    d = pages_doc(1, "PAGE "); x = d.get_new_xref(); d.update_object(x, "<<>>"); d.update_stream(x, b"", compress=False); d.xref_set_key(x, "Filter", "/FlateDecode")       # ชิ้นเนื้อหาว่างเปล่า: ไฟล์ปกติ
+    d.xref_set_key(d[0].xref, "Contents", f"[{d[0].get_contents()[0]} 0 R {x} 0 R]"); f.write_bytes(d.tobytes()); r = open_pdf(str(f))
+    if r.repaired or r.holes or "PAGE 1" not in r.doc[0].get_text() or len(r.doc[0].get_contents()) != 2:
+        bad.append(f"an empty piece of content is called damage: {r.repaired}, {r.log}, {r.doc[0].get_contents()}")
+    return not bad, "; ".join(bad)[:1200] or "6 kinds of damage"

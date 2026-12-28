@@ -196,7 +196,7 @@ def repair_text_layer(doc: pymupdf.Document) -> int:
                 continue
             chars = seen.get(key(basefont), set())
             cmap_xref = int(m.group(1))
-            old = _parse_cmap(doc.xref_stream(cmap_xref))
+            old = _parse_cmap(doc.xref_stream(cmap_xref) or b"")          # ตารางเสีย = ไม่มีตาราง ฟอนต์อื่นต้องได้ซ่อมต่อ
             values = set("".join(old.values()))
             try:
                 buf = doc.extract_font(xref)[3]

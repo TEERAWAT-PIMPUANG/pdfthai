@@ -167,7 +167,7 @@ def _parse_cmap(data: bytes) -> dict[int, str]:
 
 def _fix_tounicode(doc: pymupdf.Document, cmap_xref: int, gmap: dict[int, str], two: bool = True) -> int:
     """เขียน ToUnicode ใหม่: ค่าจากฟอนต์ (รวมรูปอักษรทดแทน) ทับค่าที่ MuPDF เดาไว้. two = รหัสละ 2 ไบต์ (Type0)."""
-    old = _parse_cmap(doc.xref_stream(cmap_xref))
+    old = _parse_cmap(doc.xref_stream(cmap_xref) or b"")
     merged = {**old, **gmap}
     changed = sum(1 for g, t in gmap.items() if old.get(g) != t)
     if not changed:

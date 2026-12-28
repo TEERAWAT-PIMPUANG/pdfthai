@@ -131,3 +131,21 @@ def _(b):
     if "◌" not in text or not text.startswith("["):
         bad.append(f"doubt is not shown: {text!r}")
     return not bad, "; ".join(bad)[:900] or "ok"
+
+
+@check("many Crystal Reports invoices in one file: every page reads right and is worked out by itself, so a file of a hundred invoices does not take a hundred times longer per page")
+def _(b):
+    from .pagetree import insert_pages
+    one = [crystal(LINES[:3]), crystal(LINES[2:5], "Zq-Form+6"), crystal(LINES[3:], "Zq-Form+7", two=True)]; alone, sizes, real = [], [], thaimarks.solve
+    try:
+        thaimarks.solve = lambda runs, shapes: (sizes.append(len(shapes)), real(runs, shapes))[1]
+        for d in one:
+            c = pymupdf.open("pdf", d.tobytes()); fix_document(c); alone.append(c[0].get_text())
+        most = max(sizes); sizes.clear(); d = pymupdf.open()
+        for _k in range(8):
+            for x in one:
+                insert_pages(d, x)
+        d = pymupdf.open("pdf", d.tobytes()); fix_document(d); wrong = [i + 1 for i in range(d.page_count) if d[i].get_text() != alone[i % 3]]
+    finally:
+        thaimarks.solve = real
+    return d.page_count == 24 and not wrong and len(sizes) == 24 and max(sizes) <= most and alone[0] != one[0][0].get_text(), f"{d.page_count} pages, wrong {wrong}, worked out in {len(sizes)} parts of up to {max(sizes)} shapes (one page alone {most})"

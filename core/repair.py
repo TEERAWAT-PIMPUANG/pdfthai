@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import re
 from dataclasses import dataclass, field
@@ -144,6 +145,109 @@ def _rebuild(doc, data: bytes):
     return None
 
 
+def _salvage(doc, gone: int | None = None):
+    """ผังหน้าพังจนใช้ไม่ได้: สร้างผังใหม่จากตัวหน้าที่ยังอยู่ในไฟล์ (None = ไม่เหลือหน้าที่อ่านได้). gone = จำนวนหน้าที่ผังชี้ไปไม่เจอ.
+    ตัวหน้าที่ไม่มีใครชี้ถึงอาจเป็นหน้าที่ถูกลบไปแล้วตั้งใจ: ใช้เฉพาะเมื่อไม่เกินจำนวนที่หาย หรือเมื่อผังไม่เหลือหน้าเลย."""
+    count = doc.page_count; keep = [doc.page_xref(i) for i in range(count) if _is_page(doc, i)]; known, loose = set(keep), []
+    for x in range(1, doc.xref_length()):
+        try:
+            if x not in known and doc.xref_get_key(x, "Type")[1] == "/Page":
+                loose.append(x)
+        except Exception:
+            continue
+    if keep and gone and len(loose) == gone == count - len(keep):      # หาเจอครบ: กลับไปอยู่ลำดับเดิม
+        found = iter(loose); pages = [doc.page_xref(i) if _is_page(doc, i) else next(found) for i in range(count)]
+    else:
+        pages = keep + loose if not keep or gone is None or len(loose) < gone else keep
+    if not pages:
+        return None
+    M = pymupdf.mupdf; pdf = pymupdf._as_pdf_document(doc); root = doc.get_new_xref()
+    for x in pages:                                    # ค่าที่หน้ายืมจากผังเดิม: จดไว้ที่ตัวหน้าก่อนเปลี่ยนผัง
+        obj = M.pdf_new_indirect(pdf, x, 0)
+        for k in ("Resources", "MediaBox", "CropBox", "Rotate"):
+            try:
+                v = M.pdf_dict_gets_inheritable(obj, k)
+                if v.m_internal and not M.pdf_dict_gets(obj, k).m_internal:
+                    M.pdf_dict_puts(obj, k, v)
+            except Exception:                          # ผังวนกลับหาตัวเอง
+                continue
+        doc.xref_set_key(x, "Parent", f"{root} 0 R")
+    cat = doc.pdf_catalog()
+    if not 0 < cat < doc.xref_length() or doc.xref_get_key(cat, "Type")[1] != "/Catalog":
+        cat = doc.get_new_xref(); doc.update_object(cat, "<</Type/Catalog>>"); doc.xref_set_key(-1, "Root", f"{cat} 0 R")
+    doc.xref_set_key(cat, "Pages", f"{root} 0 R")
+    while pages:
+        doc.update_object(root, f"<</Type/Pages/Count {len(pages)}/Kids[{' '.join(f'{x} 0 R' for x in pages)}]/MediaBox[0 0 595 842]>>")
+        new = pymupdf.open("pdf", doc.tobytes(garbage=1)); good = [_reads(new, i) for i in range(len(pages))]
+        if all(good):
+            return new
+        pages = [x for x, ok in zip(pages, good) if ok]          # หน้าที่เปิดไม่ได้จริง: ไม่เอาเข้าผัง
+    return None
+
+
+def _reads(doc, i: int) -> bool:
+    try:
+        doc[i].get_text("text"); return True
+    except Exception:
+        return False
+
+
+def _lost_contents(doc) -> int:
+    """หน้าที่ชี้ไปหาเนื้อหาที่ไม่มีอยู่ในไฟล์: เอาตัวชี้เสียออก (ไม่งั้นแก้และบันทึกไม่ได้ทั้งไฟล์). คืนจำนวนหน้า."""
+    n = 0
+    for i in range(doc.page_count):
+        if not _is_page(doc, i):
+            continue
+        x = doc.page_xref(i); t, v = doc.xref_get_key(x, "Contents")
+        if t == "xref" and not _is_stream(doc, int(v.split()[0])):
+            with contextlib.suppress(Exception):       # ชี้ไปที่รายการของเนื้อหาอีกที
+                v = doc.xref_object(int(v.split()[0]), compressed=True); v = v if v.startswith("[") else ""
+        ks = [int(k) for k in _REFS.findall(v)] if t in ("xref", "array") else []; good = [k for k in ks if _is_stream(doc, k)]
+        if len(good) < len(ks) or not ks and t not in ("null", "array"):
+            doc.xref_set_key(x, "Contents", "[" + " ".join(f"{k} 0 R" for k in good) + "]" if good else "null"); n += 1
+    return n
+
+
+_CUT = re.compile("zlib error|read error|ignoring .*error|premature end|corrupt", re.I)
+_DONE = re.compile(rb"(?<=[\s)\]>])(?:Tj|TJ|ET|Q|Do|f\*?|S|n)(?=\s)")
+
+
+def _cut_contents(doc) -> int:
+    """เนื้อหาของหน้าที่ข้อมูลเสียกลางทาง: MuPDF แสดงถึงตรงที่เสียแล้วหยุด ของที่แก้หรือเพิ่มต่อท้ายจึงไม่ขึ้นเลย.
+    เก็บส่วนที่อ่านได้ถึงคำสั่งสุดท้ายที่ครบ. คืนจำนวนหน้า."""
+    n = 0
+    for i in range(doc.page_count):
+        if not _is_page(doc, i):
+            continue
+        hit = False
+        for x in doc[i].get_contents():
+            _drain_warnings()
+            try:
+                data = doc.xref_stream(x) or b""
+            except Exception:
+                data = b""
+            if not data and not doc.xref_stream_raw(x):
+                continue                               # ชิ้นว่างเปล่า (บางโปรแกรมเขียนไว้): ไม่มีอะไรหาย
+            why = [w for w in _drain_warnings() if _CUT.search(w)]; ends = [m.end() for m in _DONE.finditer(data + b"\n")]
+            if data and (not why or all("premature" in w for w in why) and ends and ends[-1] == len(data.rstrip())):
+                continue                               # ไม่มีรหัสปิดท้ายแต่ข้อมูลครบถึงคำสั่งสุดท้าย (บางโปรแกรมเขียนแบบนี้): ไม่เสีย
+            hit = True
+            for k in [ends[-2 ** j] for j in range(len(ends).bit_length())] + [0]:      # ก่อนถึงจุดที่เสียมักมีขยะปนอยู่ช่วงหนึ่ง: ถอยทีละเท่าตัว
+                part = data[:k]; doc.update_stream(x, part + (b"\nET\n" if len(re.findall(rb"\bBT\b", part)) > len(re.findall(rb"\bET\b", part)) else b"\n"))
+                _drain_warnings(); doc[i].get_text("text")
+                if not any("syntax" in w for w in _drain_warnings()):
+                    break
+        n += hit
+    return n
+
+
+def _is_stream(doc, x: int) -> bool:
+    try:
+        return 0 < x < doc.xref_length() and bool(doc.xref_is_stream(x))
+    except Exception:
+        return False
+
+
 def _mend(doc, res: OpenResult) -> None:
     """ซ่อมสิ่งที่ทำให้คำสั่งในโปรแกรมพัง (ไฟล์เปิดดูได้ปกติ)."""
     for fix in (own_marks,     # คอมเมนต์ชิ้นเดียวที่ใช้หลายหน้า (ไฟล์จากรุ่นก่อน): แยกให้หน้าละชิ้นก่อนใครแตะ
@@ -163,6 +267,8 @@ def unlock(res: OpenResult) -> pymupdf.Document:
     ส่วนที่ยังไม่ได้อ่านกลายเป็นขยะ บันทึกแล้วได้หน้าว่างทั้งไฟล์ (v0.6.87: ลบ/วาง/รวมหน้า)."""
     doc = _writable(res.doc, _holes(res.doc)[1])
     res.doc = pymupdf.open("pdf", doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE)); res.pages = res.doc.page_count
+    if _lost_contents(res.doc):
+        res.holes = res.repaired = True
     _mend(res.doc, res)
     return res.doc
 
@@ -205,30 +311,38 @@ def open_pdf(path: str) -> OpenResult:
             res.log.append("ไฟล์นี้เป็นรูปภาพ ไม่ใช่ PDF — แปลงเป็น PDF ให้แล้ว")
         if doc.page_count > 0:
             # บังคับโหลดทุกหน้าเพื่อให้เจอปัญหาตั้งแต่ตอนเปิด
-            bad = []
-            for i in range(doc.page_count):
+            bad, total = [], doc.page_count          # ผังหน้าพัง: MuPDF เปลี่ยนจำนวนเป็น 0 หลังอ่านหน้าไม่ได้
+            for i in range(total):
                 try:
                     doc[i].get_text("text")
                 except Exception as e:  # หน้าเสียบางหน้า
                     bad.append(f"หน้า {i + 1}: {e}")
-            res.method, res.repaired = "MuPDF", bool(doc.is_repaired)
+            res.method, res.repaired = "MuPDF", bool(doc.is_repaired); said = _drain_warnings()
             if not doc.is_encrypted:
-                gone = sum(not _is_page(doc, i) for i in range(doc.page_count))       # MuPDF แสดงหน้าที่หายเป็นหน้าว่าง ไม่บอกอะไร
-                miss, broken, harm = _holes(doc)
+                gone = sum(not _is_page(doc, i) for i in range(total))       # MuPDF แสดงหน้าที่หายเป็นหน้าว่าง ไม่บอกอะไร
+                miss, broken, harm = _holes(doc); hurt = _lost_contents(doc) + (_cut_contents(doc) if any(map(_CUT.search, said)) else 0) + any("zlib error" in w or "read error" in w for w in said)
                 if gone or miss or broken:
                     new = _rebuild(doc, data)
+                    if gone:
+                        found = _salvage(doc, gone)
+                        if found is not None and (new is None or found.page_count > new.page_count):
+                            new = found
+                        if new is None:
+                            raise ValueError("ไม่เหลือหน้าที่อ่านได้")
                     res.holes = res.repaired = res.repaired or bool(gone or harm)
                     if new is not None:
-                        res.lost, doc = gone, new
+                        res.lost, doc = max(0, total - new.page_count), new      # หน้าที่หลุดจากผังแต่หาเจอ ไม่นับว่าหาย
                     elif broken:
                         doc = _writable(doc, broken)
                 elif res.repaired:
                     res.holes = _parts_missing(doc)
+                if _lost_contents(doc) + hurt:
+                    res.holes = res.repaired = True
                 if res.repaired:
                     res.lost = max(res.lost, _told(data) - doc.page_count)
             res.doc, res.pages = doc, doc.page_count
             _mend(doc, res)
-            res.log += _drain_warnings() + bad
+            res.log += said + _drain_warnings() + bad
             if res.repaired:
                 res.log.insert(0, "ไฟล์เสีย — MuPDF สร้างโครงสร้างใหม่ให้แล้ว")
             return res
@@ -241,14 +355,24 @@ def open_pdf(path: str) -> OpenResult:
     try:
         raw, told = _qpdf(data)
         doc = pymupdf.open(stream=raw, filetype="pdf")
-        res.doc, res.method, res.repaired = doc, "qpdf", True
+        if not doc.page_count or not all(_is_page(doc, i) for i in range(doc.page_count)):
+            raise ValueError("ผังหน้าพัง")
+        _lost_contents(doc); res.doc, res.method, res.repaired = doc, "qpdf", True
         res.pages = doc.page_count
         res.lost = max(0, told - res.pages, _told(data) - res.pages) if res.pages else 0
         res.holes, res.unsure = True, not res.lost         # MuPDF เปิดไม่ได้เลย = เสียหนัก อาจมีหน้าหรือของในหน้าหายไป
         res.log.append(f"ซ่อมด้วย qpdf สำเร็จ ได้ {res.pages} หน้า")
     except Exception as e:
         res.log.append(f"qpdf ซ่อมไม่ได้: {e}")
-        if b"%PDF" not in data[:4096]:
+        # ขั้นที่ 3: ผังหน้าหายทั้งผัง แต่ตัวหน้ายังอยู่
+        try:
+            doc = _salvage(pymupdf.open(stream=data, filetype="pdf"))
+        except Exception as e2:
+            res.log.append(f"หาหน้าในไฟล์ไม่ได้: {e2}"); doc = None
+        if doc is not None:
+            _lost_contents(doc); res.doc, res.method, res.repaired, res.holes, res.unsure = doc, "salvage", True, True, True; res.pages = doc.page_count
+            _mend(doc, res); res.log.append(f"สร้างผังหน้าใหม่จากหน้าที่ยังอยู่ในไฟล์ ได้ {res.pages} หน้า")
+        elif b"%PDF" not in data[:4096]:
             res.why = "ไฟล์นี้ไม่ใช่ PDF"
     res.log += _drain_warnings()
     return res

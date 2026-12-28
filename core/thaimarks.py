@@ -31,6 +31,17 @@ def outline(gs, name: str) -> list:
     return [c for c in fl.polys if len(c) > 2]
 
 
+def _traced(tt, gs, name: str, memo: dict) -> list:
+    """outline() ที่จำรูปเดิมไว้: ไฟล์รวมหลายร้อยใบมี Tahoma ตัวเดียวกันซ้ำทุกใบ."""
+    raw = getattr(tt["glyf"].glyphs.get(name), "data", None) if "glyf" in tt else None
+    if not raw or raw[0] > 127:                # ไม่ใช่ TrueType / รูปประกอบจากรูปอื่น
+        return outline(gs, name)
+    k = raw, tt["hmtx"][name]
+    if k not in memo:
+        memo[k] = outline(gs, name)
+    return memo[k]
+
+
 def box(polys: list) -> tuple:
     xs, ys = [p[0] for c in polys for p in c], [p[1] for c in polys for p in c]
     return min(xs), min(ys), max(xs), max(ys)
@@ -122,6 +133,9 @@ def looks(pic: tuple, among: str, italic: bool, refs: dict | None = None) -> dic
     return out
 
 
+_looks = lru_cache(maxsize=4096)(looks)        # รูปเดียวกันในฟอนต์อีกชุด: ไม่ต้องเทียบใหม่ (ห้ามแก้ค่าที่ได้)
+
+
 # ------------------------------------------------------------------ คำ
 _CONS = "\u0e01-\u0e2e"
 _WRONG = [re.compile(p) for p in (
@@ -154,7 +168,7 @@ def solve(runs, shapes: dict[str, dict[str, float]]) -> tuple[dict, set]:
     """runs = ช่วงอักษรไทยที่เครื่องหมายแต่ละรูปแทนด้วยรหัสชั่วคราว, shapes[รหัส] = looks().
     -> ({รหัส: ค่า}, รหัสที่ยังไม่แน่ใจ)."""
     price = {k: {u: SHAPE * (max(v.values()) - s) for u, s in v.items()} for k, v in shapes.items()}
-    now = {k: min(p, key=p.get) for k, p in price.items()}
+    now, order = {k: min(p, key=p.get) for k, p in price.items()}, {k: n for n, k in enumerate(price)}
     inside: dict = {k: [] for k in price}
     for r in sorted(runs, key=lambda r: (sum(c in price for c in r), len(r))):       # คำที่มีตัวไม่รู้น้อย = หลักฐานชัดกว่า
         for k in {c for c in r if c in inside}:
@@ -182,7 +196,8 @@ def solve(runs, shapes: dict[str, dict[str, float]]) -> tuple[dict, set]:
         t = str.maketrans({**now, **put})
         return sum(price[k][now[k] if k not in put else put[k]] for k in (a, b)) + sum(cost(r.translate(t)) for r in {*inside[a], *inside[b]})
     gap = settle()
-    near = [(a, b) for a, b in combinations(price, 2) if {*inside[a]} & {*inside[b]}]
+    near = sorted({(a, b) for r in {r for rs in inside.values() for r in rs} for a, b in combinations([k for k in price if k in r], 2)
+                   if r in inside[a] and r in inside[b]}, key=lambda t: (order[t[0]], order[t[1]]))
     for a, b in near:                          # สองตัวต้องเปลี่ยนพร้อมกัน (ั กับ ้ สลับกันในคำเดียว): แก้ทีละตัวไม่มีทางหลุด
         tries = [(now[b], now[a])] if now[a] != now[b] and now[b] in price[a] and now[a] in price[b] else []
         if gap[a] < SURE or gap[b] < SURE:
@@ -275,14 +290,14 @@ def _ring(polys: list, high: float) -> bool:
     return 0.75 < w / max(h, 1) < 1.4 and h < 0.45 * high and abs(x0 + x1 - u0 - u1) < 0.2 * w and abs(y0 + y1 - v0 - v1) < 0.2 * h
 
 
-def _suspects(doc, xref: int, kind: str, base: str, old: dict) -> tuple[dict, dict] | None:
+def _suspects(doc, xref: int, kind: str, base: str, old: dict, memo: dict) -> tuple[dict, dict] | None:
     """-> ({รหัส: ค่าที่รู้แน่}, {รหัส: ความเหมือนกับเครื่องหมายแต่ละตัว}) ของรูปที่ตารางจดค่าผิด."""
     from fontTools.ttLib import TTFont
     cons = [c for c, u in old.items() if len(u) == 1 and "\u0e01" <= u <= "\u0e2e"]
     if len({old[c] for c in cons}) == len(cons):
         return None                            # ไฟล์ปกติ: ออกก่อนอ่านฟอนต์
     tt = TTFont(io.BytesIO(doc.extract_font(xref)[3]), lazy=True); gs = tt.getGlyphSet(); names = _names(doc, xref, kind, tt)
-    polys = {c: p for c in cons if c in names and names[c] in gs and (p := outline(gs, names[c]))}
+    polys = {c: p for c in cons if c in names and names[c] in gs and (p := _traced(tt, gs, names[c], memo))}
     tops = sorted(box(p)[3] for p in polys.values())
     if not tops:
         return None
@@ -295,7 +310,7 @@ def _suspects(doc, xref: int, kind: str, base: str, old: dict) -> tuple[dict, di
             if u := exact.get(_key(p)) or (level[c] == "up" and _ring(p, high) and "\u0e4d"):
                 sure[c] = u
             elif level[c] == "up" or not _TAILED.match(old[c]):      # ใต้ ญ ฎ ฏ ฐ ฬ: บางฟอนต์แยกหางเป็นอีกชิ้น ไม่ใช่สระ
-                s = looks(picture(p), ABOVE if level[c] == "up" else BELOW, italic)
+                s = _looks(picture(p), ABOVE if level[c] == "up" else BELOW, italic)
                 if max(s.values(), default=0) >= 0.6:
                     maybe[c] = s
     if not sure and not maybe:
@@ -307,7 +322,7 @@ def _suspects(doc, xref: int, kind: str, base: str, old: dict) -> tuple[dict, di
             if exact.get(_key(p)) == AA:
                 sure[c] = AA
             else:
-                maybe[c] = {old[c]: 0.9, AA: min(0.9, 0.1 + looks(picture(p), AA, italic).get(AA, 0.5))}
+                maybe[c] = {old[c]: 0.9, AA: min(0.9, 0.1 + _looks(picture(p), AA, italic).get(AA, 0.5))}
     return sure, maybe
 
 
@@ -315,9 +330,10 @@ def cure(doc) -> tuple[int, str]:
     """แก้ตาราง ToUnicode ที่จดสระ/วรรณยุกต์เป็นพยัญชนะ -> (จำนวนรูปที่แก้, ค่าที่ใส่ไปแต่ยังไม่แน่ใจ)."""
     import pymupdf
     from .thaitext import FLAGS_TEXT, _fix_tounicode, _parse_cmap
-    ill, seen = {}, set()
+    ill, seen, used_on, memo = {}, set(), [], {}
     for page in doc:
-        for xref, ext, kind, base, *_ in page.get_fonts():
+        fonts = page.get_fonts(); used_on.append({f[0] for f in fonts})
+        for xref, ext, kind, base, *_ in fonts:
             if xref in seen or not xref or ext not in ("ttf", "otf", "cff") or kind not in ("Type0", "TrueType"):
                 continue
             seen.add(xref); t, v = doc.xref_get_key(xref, "ToUnicode")
@@ -325,30 +341,43 @@ def cure(doc) -> tuple[int, str]:
                 continue
             cmap = int(v.split()[0]); old = _parse_cmap(doc.xref_stream(cmap) or b"")
             try:
-                if got := _suspects(doc, xref, kind, base, old):
+                if got := _suspects(doc, xref, kind, base, old, memo):
                     ill[xref] = (cmap, kind == "Type0", *got)
             except Exception:
                 continue
     if not ill:
         return 0, ""
-    shapes, home = {}, {}                      # รหัสชั่วคราว -> ความเหมือน / (ฟอนต์, รหัสในไฟล์)
+    # ฟอนต์ที่ใช้หน้าเดียวกัน = กลุ่มเดียวกัน คิดแยกทีละกลุ่ม: ไฟล์รวมใบแจ้งหนี้ร้อยใบมีฟอนต์ชุดใหม่ทุกใบ คิดรวมกัน = ช้าแบบทวีคูณ และรหัสชั่วคราวไม่พอ
+    group: dict = {}
+    for on in used_on:
+        if on := on & ill.keys():
+            g = set().union(*(group.get(x, {x}) for x in on)); group.update(dict.fromkeys(g, g))
+    shapes, home = {}, {}                      # กลุ่ม -> รหัสชั่วคราว -> ความเหมือน / (ฟอนต์, รหัสในไฟล์)
     for x, (_, _, _, maybe) in ill.items():
+        g = min(group.get(x, {x})); sh, ho = shapes.setdefault(g, {}), home.setdefault(g, {})
         for c, s in maybe.items():
-            if len(home) < 6000:
-                k = chr(0xE000 + len(home)); shapes[k], home[k] = s, (x, c)
+            if len(ho) < 0x1700:               # E000-F6FF
+                k = chr(0xE000 + len(ho)); sh[k], ho[k] = s, (x, c)
+    code: dict = {}
+    for ho in home.values():
+        for k, (x, c) in ho.items():
+            code.setdefault(x, {})[c] = k
     values, unsure = {}, set()
-    if shapes:
+    if code:
         tmp = pymupdf.open("pdf", doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE))
         for x, (cmap, two, sure, _) in ill.items():
-            _fix_tounicode(tmp, cmap, {**sure, **{c: k for k, (f, c) in home.items() if f == x}}, two)
+            _fix_tounicode(tmp, cmap, {**sure, **code.get(x, {})}, two)
         tmp = pymupdf.open("pdf", tmp.tobytes()); runs: dict = {}
-        for page in tmp:
-            for r in re.findall("[\u0e01-\u0e4e\ue000-\uf6ff]+", page.get_text(flags=FLAGS_TEXT)):
-                runs[r] = runs.get(r, 0) + 1
-        used = set("".join(runs)); shapes = {k: s for k, s in shapes.items() if k in used}      # ไม่ได้ใช้ในหน้าไหน = ไม่มีหลักฐาน ไม่แตะ
-        values, unsure = solve(runs, shapes)
+        for page, on in zip(tmp, used_on):
+            if on := on & ill.keys():
+                mine = runs.setdefault(min(group[min(on)]), {})
+                for r in re.findall("[\u0e01-\u0e4e\ue000-\uf6ff]+", page.get_text(flags=FLAGS_TEXT)):
+                    mine[r] = mine.get(r, 0) + 1
+        for g, mine in runs.items():
+            used = set("".join(mine)); got, doubt = solve(mine, {k: s for k, s in shapes[g].items() if k in used})      # ไม่ได้ใช้ในหน้าไหน = ไม่มีหลักฐานจากคำ ไม่แตะ
+            values.update({home[g][k]: v for k, v in got.items()}); unsure |= {got[k] for k in doubt}
     n = 0
     for x, (cmap, two, sure, _) in ill.items():
-        put = {**sure, **{c: values[k] for k, (f, c) in home.items() if f == x and k in values}}
+        put = {**sure, **{c: values[x, c] for c in code.get(x, {}) if (x, c) in values}}
         n += _fix_tounicode(doc, cmap, put, two) if put else 0
-    return n, "".join(sorted({values[k] for k in unsure}))
+    return n, "".join(sorted(unsure))

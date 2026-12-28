@@ -52,7 +52,7 @@ def _reading(w):
 
 def _settle(b, w):
     """รอจน OCR อัตโนมัติหยุดจริง (อ่านจบแล้วอาจเริ่มอ่านใหม่)."""
-    still = lambda: _reading(w) is None and (b.pump(150), _reading(w) is None)[1]
+    still = lambda: _reading(w) is None and (b.pump(300), _reading(w) is None)[1]
     return b.until(still, 40)
 
 
@@ -129,3 +129,56 @@ def _(b):
                     bad.append(f"{kind}: the secret is in the file")
                 st.dirty = False; b.close()
     return not bad, "; ".join(bad)[:900] or "scan and picture"
+
+
+@check("converting a picture to text while automatic OCR of the page ends or goes on: the window stays locked until the picture is read, the text lands in the file it came from; the card of an OCR that still reads comes back")
+def _(b):
+    import threading
+    from types import SimpleNamespace as NS
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialog
+    from . import scan2text, scandialog
+    from .i18n import tr
+    from .objects import image_objects
+    d = pymupdf.open(); d.new_page(width=W, height=H).insert_image(pymupdf.Rect(40, 200, 555, 512), pixmap=_picture([(60, 100, "Shipper")], W, 360)); part = d.tobytes()
+    main, bad = b.main, []; real = scan2text.recognize_pix, scan2text.apply, scandialog.ScanTextDialog, main._run, main.OcrEta.learn; main.OcrEta.learn = staticmethod(lambda *a: None)
+    try:
+        for case in ("OCR ends", "OCR goes on", "file edited", "other tab"):
+            gate, seen, put = threading.Event(), [], []; w = b.win(scan([(60, 200, "OTHER")]), size=(1100, 900)); w.load(b.file(pymupdf.open("pdf", part), "scan.pdf")); st = w.cur
+            main._run = lambda t: t; w.set_mode("edittext"); b.until(lambda: _reading(w) is not None, 5); job = _reading(w); main._run = real[3]       # OCR อัตโนมัติที่เทสต์กำหนดเองว่าจบเมื่อไร
+            if job is None or not w.busy_active() or w.busy.modal:
+                bad.append(f"{case}: automatic OCR did not start"); continue
+
+            def read(_pix, obj, *_a, gate=gate):
+                gate.wait(20); return NS(obj=obj, segments=[1])
+
+            def dialog(*_a, case=case, w=w, st=st):
+                if case == "file edited":
+                    w._snapshot(st); w._changed("edited meanwhile", rebuild=False, pages=[0], st=st)
+                if case == "other tab":
+                    w.tabs.setCurrentIndex(0)
+                return NS(result_values=lambda: (["TEXT"], (None, None), False))
+            scan2text.recognize_pix, scandialog.ScanTextDialog = read, dialog; scan2text.apply = lambda page, *_a, put=put: (put.append(page.parent), (page, 1))[1]; w._ask = lambda _d: QDialog.Accepted
+
+            def midway(case=case, w=w, st=st, job=job, gate=gate, seen=seen):
+                if case != "OCR goes on":
+                    job.done.emit(st, 0, [{"text": "READ BY OCR", "bbox": (250, 330, 900, 400), "block": 0}], "")
+                seen.append((w.busy_active() and w.busy.modal, w.cur is st)); gate.set()
+            QTimer.singleShot(150, w, midway); w._scan_to_text(0, image_objects(st.doc[0])[:1])
+            if seen != [(True, True)]:
+                bad.append(f"{case}: while the picture is read (locked, same tab) = {seen}")
+            if [d is st.doc for d in put] != ([] if case == "file edited" else [True]):
+                bad.append(f"{case}: text put in {['its file' if d is st.doc else 'another file' for d in put]}")
+            if (tr("[ไม่ได้แปลง]") in tr(w.state_label.text())) != (case == "file edited"):
+                bad.append(f"{case}: said {w.state_label.text()!r}")
+            if (w.busy_active() and not w.busy.modal and w._busy_owner is job) != (case == "OCR goes on"):
+                bad.append(f"{case}: card of the automatic OCR shown = {w.busy_active()}")
+            w._stop_ocr(job); w._auto_ocr_worker = st.ocr_worker = None; w._auto_ocr = lambda: None
+            if w.busy_active():
+                bad.append(f"{case}: a card is left")
+            for x in w._states():
+                x.dirty = False
+            w.close()
+    finally:
+        scan2text.recognize_pix, scan2text.apply, scandialog.ScanTextDialog, main._run, main.OcrEta.learn = real
+    return not bad, "; ".join(bad)[:900] or "4 cases"

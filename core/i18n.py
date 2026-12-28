@@ -300,6 +300,7 @@ EN: dict[str, str] = {
     "[ยกเลิก] หยุดอ่าน OCR หน้า {} — อ่านทีหลังได้ที่ปุ่ม OCR": "[Cancelled] Stopped OCR on page {} — run it later with the OCR button",
     "ยกเลิก OCR อัตโนมัติ หน้า {} — ไม่ได้ใช้ผล": "Auto OCR on page {} cancelled — result discarded",
     "[ยกเลิก] หยุดแปลงตัวอักษรในรูป": "[Cancelled] Stopped converting text in images",
+    "[ไม่ได้แปลง] ไฟล์ถูกแก้ระหว่างที่อ่าน — กดแปลงตัวอักษรในรูปอีกครั้ง": "[Not converted] The file changed while the picture was being read — choose Convert text in image again",
     # v0.6.43: แถบแท็บไฟล์ด้านล่าง / ค้นหาแบบย่อ / ยืนยันลบหน้า / ตรวจอัปเดต
     "ไฟล์ทั้งหมด ({})": "All files ({})", "ไฟล์ที่เปิด": "Open files",
     "รายชื่อไฟล์ที่เปิดอยู่ทั้งหมด — คลิกเพื่อไปที่ไฟล์นั้น": "All open files — click to switch to that file",
@@ -678,6 +679,8 @@ EN: dict[str, str] = {
     "MuPDF เปิดไม่ได้: {}": "MuPDF cannot open it: {}", "qpdf ซ่อมไม่ได้: {}": "qpdf cannot repair it: {}", "หน้า {}: {}": "Page {}: {}",
     "MuPDF เปิดได้แต่ไม่พบหน้า — ลองซ่อมด้วย qpdf": "MuPDF opened it but found no pages — trying qpdf",
     "ไฟล์มีรหัสผ่าน — ต้องใส่รหัสก่อน": "The file has a password — enter it first",
+    "ผังหน้าพัง": "the page list is broken", "ไม่เหลือหน้าที่อ่านได้": "no readable page is left", "หาหน้าในไฟล์ไม่ได้: {}": "Could not look for pages in the file: {}",
+    "สร้างผังหน้าใหม่จากหน้าที่ยังอยู่ในไฟล์ ได้ {} หน้า": "Made a new page list from the pages still in the file: {} page(s)",
     "ไฟล์เสีย — MuPDF สร้างโครงสร้างใหม่ให้แล้ว": "File was damaged — MuPDF rebuilt its structure",
     "เครื่องยนต์ OCR: {}": "OCR engine: {}", "หน้า {}: OCR แล้ว ({} ตัวอักษร)": "Page {}: OCR done ({} characters)",
     "[ไม่ใช้ผล OCR] หน้า {} ถูกแก้ระหว่างที่กำลังอ่าน — จะอ่านใหม่จากหน้าปัจจุบัน": "[OCR result not used] Page {} was changed while it was being read — it will be read again",

@@ -2656,10 +2656,14 @@ def _last_backup():
             j.result(max(0.1, until - time.monotonic()))
 
 
+_LOOPS = 0          # รอบเหตุการณ์ของโปรแกรมเองตอนไม่มีอะไรถาม (main ตั้งเป็น 1 ก่อน app.exec)
+
+
 def _asking() -> bool:
     """มีหน้าต่างถาม เมนู หรืองานที่ล็อกหน้าต่างค้างอยู่ไหม. ระหว่างนั้นห้ามเปลี่ยนแท็บหรือเนื้อไฟล์จากเบื้องหลัง:
     คำสั่งที่รอคำตอบอยู่จะไปทำกับไฟล์ผิด (บันทึกผิดไฟล์ / ปิดแท็บแล้วงานหาย)."""
-    return QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None \
+    # หน้าต่างถามที่เพิ่งกดตอบ 'ไม่ได้ถามแล้ว' แต่คำสั่งที่ถามยังไม่ได้ทำต่อ: รอบเหตุการณ์ของมันยังซ้อนอยู่ เรื่องที่เข้ามาตอนนั้นจะแทรกก่อนคำสั่ง
+    return QThread.currentThread().loopLevel() > _LOOPS or QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None \
         or any(w.busy_active() and w.busy.modal for w in _live_windows())
 
 
@@ -3715,12 +3719,14 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- OCR อัตโนมัติในโหมดแก้ไข
     # ------------------------------------------------------------ การ์ด "อ่าน OCR" (spinner + %)
-    def _busy_start(self, title, detail, modal=False, cancel=None):
+    def _busy_start(self, title, detail, modal=False, cancel=None, owner=None):
+        """owner = งาน OCR อัตโนมัติที่การ์ดนี้พูดแทน (None = คำสั่งที่ผู้ใช้กด). การ์ดมีใบเดียว: งานหนึ่งจบต้องไม่ปิดการ์ดของอีกงาน
+        เพราะการ์ดแบบ modal คือสิ่งที่กันไม่ให้ผู้ใช้ไปแท็บอื่นระหว่างที่คำสั่งยังทำไม่เสร็จ."""
         if getattr(self, "busy", None) is None:
             self.busy = chrome.BusyOverlay(self)
             self._busy_timer = QTimer(self, interval=200)
             self._busy_timer.timeout.connect(self._busy_tick)
-        self._busy_fn = None
+        self._busy_fn, self._busy_owner = None, owner
         self.busy.start(title, detail, modal, cancel)
         self._busy_timer.start()
 
@@ -3734,10 +3740,14 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
-    def _busy_stop(self):
-        if getattr(self, "busy", None) is not None:
-            self._busy_timer.stop(); self._busy_fn = None
-            self.busy.stop()
+    def _busy_stop(self, owner=None):
+        if getattr(self, "busy", None) is None or self._busy_owner is not owner:
+            return
+        self._busy_timer.stop(); self._busy_fn = self._busy_owner = None
+        self.busy.stop()
+        w = getattr(self, "_auto_ocr_worker", None)
+        if owner is None and w is not None and not w.cancelled and not getattr(w, "held", False) and getattr(w, "show_card", None):
+            w.show_card()                    # OCR อัตโนมัติที่อ่านอยู่ก่อนคำสั่งนี้ยังไม่เสร็จ: บอกต่อ ไม่เงียบ
 
     def _auto_ocr(self):
         """โหมดแก้ไขบนหน้าสแกน: อ่านข้อความจากภาพให้เอง (ไม่ต้องกดเมนู OCR) แล้วคลิกแก้ได้เลย."""
@@ -3769,14 +3779,17 @@ class MainWindow(QMainWindow):
         w.cancelled, w.mp, w.t0 = False, mp, t0
         self._auto_ocr_worker = st.ocr_worker = w
         name = st.path.name if st.path else ""
-        self._busy_start(tr("อ่าน OCR"), tr(f"หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ ({name})"),
-                         cancel=lambda w=w: self._cancel_auto_ocr(w))
 
-        def tick(w=w, i=i, name=name):
+        def card():
+            self._busy_start(tr("อ่าน OCR"), tr(f"หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ ({name})"),
+                             cancel=lambda: self._cancel_auto_ocr(w), owner=w)
+            self._busy_fn = tick
+
+        def tick():
             el = time.monotonic() - w.t0
             self.busy.set_progress(OcrEta.frac(el, exp) * 100,
                                    tr(f"หน้า {i + 1} เป็นภาพสแกน — กำลังอ่านข้อความ ({name}) • {el:.0f} วินาที"), estimated=True)
-        self._busy_fn = tick
+        w.show_card = card; card()
         _run(w)
 
     def _auto_ocr_images(self, st, i, page):
@@ -3803,10 +3816,9 @@ class MainWindow(QMainWindow):
         def card():     # เสร็จเร็วกว่าครึ่งวินาที = ไม่ต้องโผล่การ์ดมากะพริบ
             if self._auto_ocr_worker is not w or w.cancelled or getattr(w, "held", False) or self.busy_active():
                 return
-            self._busy_start(tr("อ่าน OCR"), text(), cancel=lambda: self._cancel_auto_ocr(w))
+            self._busy_start(tr("อ่าน OCR"), text(), cancel=lambda: self._cancel_auto_ocr(w), owner=w)
             self._busy_fn = lambda: self.busy.set_progress(OcrEta.frac(time.monotonic() - w.t0, exp) * 100, text(), estimated=True)
-            w.card = True
-        w.card = False
+        w.show_card = card
         _run(w)
         QTimer.singleShot(500, card)
 
@@ -3820,9 +3832,7 @@ class MainWindow(QMainWindow):
         if w is None or w.cancelled or st not in self._states() or not (st.viewer.inline_active() or self.finder.busy or _asking()):
             return False
         if not getattr(w, "held", False):
-            w.held = True
-            if getattr(w, "card", True):
-                self._busy_stop()
+            w.held = True; self._busy_stop(w)
         QTimer.singleShot(700, self, lambda: self._auto_ocr_worker is w and again())
         return True
 
@@ -3835,9 +3845,8 @@ class MainWindow(QMainWindow):
             return
         w, self._auto_ocr_worker = self._auto_ocr_worker, None
         st.ocr_worker, i = None, w.index if w is not None else i       # หน้าอาจเลื่อน/ถูกลบระหว่างอ่าน
-        w.wait(2000); w.deleteLater()
-        if w.card and not w.cancelled and not getattr(w, "held", False):
-            self._busy_stop()
+        w.wait(2000); w.deleteLater(); w.show_card = None      # ไม่ให้ตัวงานกับการ์ดจับมือกันค้างในหน่วยความจำ
+        self._busy_stop(w)
         if w.cancelled:
             self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล" if i >= 0 else "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
         elif err and not found:
@@ -3907,7 +3916,7 @@ class MainWindow(QMainWindow):
     def _stop_ocr(self, w):
         w.cancelled = True
         w.job.stop()
-        self._busy_stop()
+        self._busy_stop(w)
 
     def _cancel_auto_ocr(self, w):
         self._stop_ocr(w)
@@ -3928,12 +3937,11 @@ class MainWindow(QMainWindow):
         st.ocr_worker, i = None, w.index if w is not None else i       # หน้าอาจเลื่อน/ถูกลบระหว่างอ่าน
         cancelled = bool(getattr(w, "cancelled", False))
         if w is not None:
-            w.wait(2000); w.deleteLater()
+            w.wait(2000); w.deleteLater(); w.show_card = None
             if not err and not cancelled:
                 import time
                 OcrEta.learn(w.mp, time.monotonic() - w.t0)
-        if not cancelled and not getattr(w, "held", False):
-            self._busy_stop()
+        self._busy_stop(w)
         if cancelled:
             self.log(TAG_INFO, f"ยกเลิก OCR อัตโนมัติ หน้า {i + 1} — ไม่ได้ใช้ผล" if i >= 0 else "หน้าที่กำลังอ่าน OCR ถูกลบไปแล้ว — ไม่ได้ใช้ผล")
         elif err:
@@ -4151,7 +4159,7 @@ class MainWindow(QMainWindow):
             return
         import time
         from PySide6.QtCore import QEventLoop
-        page = self.doc[index]
+        st = self.cur; page, step0 = st.doc[index], st.step      # ผลต้องลงไฟล์นี้ แม้ระหว่างอ่าน/ตรวจทานแท็บที่เห็นจะเปลี่ยน
         jobs = []
         for ob in objs:
             try:
@@ -4162,7 +4170,7 @@ class MainWindow(QMainWindow):
             return
         n = len(jobs)
         mps = [pix.width * pix.height / 1e6 for pix, _ in jobs]
-        wk = ObjOcrWorker(jobs, self.tess_exe, self.tessdata, self.cur.language)
+        wk = ObjOcrWorker(jobs, self.tess_exe, self.tessdata, st.language)
         prog = {"k": 0, "t": time.monotonic(), "t00": time.monotonic(), "res": None}
         loop = QEventLoop()
 
@@ -4209,20 +4217,23 @@ class MainWindow(QMainWindow):
         if self._ask(dlg) != QDialog.Accepted:
             return
         texts, (fr, fb), bold = dlg.result_values()
-        self._snapshot()
+        if st not in self._states() or st.step != step0:       # เลขหน้าและรูปที่จำไว้ใช้ไม่ได้แล้ว
+            self.state_label.setText(tr("[ไม่ได้แปลง] ไฟล์ถูกแก้ระหว่างที่อ่าน — กดแปลงตัวอักษรในรูปอีกครั้ง"))
+            return
+        self._snapshot(st)
         n = 0
         try:
-            remove_ocr_text(self.doc[index], [ot.obj.rect for ot in items])   # OCR อัตโนมัติวางไว้แล้ว: ไม่ให้ซ้อน
+            remove_ocr_text(st.doc[index], [ot.obj.rect for ot in items])   # OCR อัตโนมัติวางไว้แล้ว: ไม่ให้ซ้อน
             for ot, tx in zip(items, texts):
-                page, c = scan2text.apply(self.doc[index], ot, tx, fr, fb, bold)
+                page, c = scan2text.apply(st.doc[index], ot, tx, fr, fb, bold)
                 n += c
         except Exception as ex:
-            self._rollback()
+            self._rollback(st)
             self.log(TAG_ERR, f"แปลงเป็นข้อความไม่สำเร็จ: {ex}")
             QMessageBox.warning(self, APP_NAME, tr(tr("แปลงเป็นข้อความไม่สำเร็จ — ไฟล์กลับเป็นเหมือนเดิม") + f"\n{ex}")); return
-        self.viewer.select_obj(None)
+        st.viewer.select_obj(None)
         self._changed(f"แปลงตัวอักษรในรูปเป็นข้อความ {n} บรรทัด หน้า {index + 1} — คลิกย่อหน้าเพื่อแก้ได้เลย",
-                      rebuild=False, pages=[index])
+                      rebuild=False, pages=[index], st=st)
         self.log(TAG_WARN, "ตรวจทานตัวเลขและวรรณยุกต์อีกครั้ง — ข้อความมาจาก OCR", show=False)
 
     def _obj_export(self, mode, index, obj):
@@ -5433,7 +5444,7 @@ class MainWindow(QMainWindow):
         e.accept()
         w, self._auto_ocr_worker = getattr(self, "_auto_ocr_worker", None), None
         if w is not None:     # ปิดระหว่างอ่าน OCR: ทิ้งผล แต่รอ thread จบก่อนออก (ทำลาย thread ที่ยังวิ่ง = โปรแกรมล้ม)
-            w.cancelled = True
+            w.cancelled, w.show_card = True, None
             w.done.disconnect()
             w.job.stop()
             w.wait(8000)
@@ -7564,6 +7575,8 @@ def main():
         w.log(TAG_ERR, f"กู้คืนไม่สำเร็จ: {e}")
     for a in _reopen_files() + door.files:        # อ่านตรงนี้: ไฟล์ที่เลือกพร้อมกันใน Explorer ทยอยมาถึงระหว่างเปิด
         w.load(a)
+    global _LOOPS
+    _LOOPS = 1
     code = app.exec()
     release_clipboard()
     if _threads_left():              # ทิ้ง thread ที่ยังทำงาน = Windows ขึ้นว่าโปรแกรมหยุดทำงาน: จบทันทีแทน

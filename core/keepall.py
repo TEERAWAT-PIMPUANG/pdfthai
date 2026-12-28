@@ -6,6 +6,7 @@ delete_pages() เอาหน้าออกจากผัง แต่ถ้�
 """
 from __future__ import annotations
 
+import contextlib
 import re
 
 import pymupdf
@@ -99,7 +100,9 @@ def _drop_usage(doc) -> None:
 def packed(doc, **kw) -> bytes:
     """ทั้งไฟล์สำหรับบันทึก ทิ้งของที่ไม่ใช้แล้ว. เขียนจากสำเนาเสมอ: tobytes(garbage=3/4) จัดเลขวัตถุใหม่ในเอกสารที่เปิดอยู่
     แต่ MuPDF ยังจำเลขเดิมของรูป/ฟอนต์ที่เคยใส่ (ล้างจาก Python ไม่ได้) — วางลายเซ็นเดิมหลังบันทึกจึงไม่สำเร็จ หรือได้รูปเปล่า."""
-    own_marks(doc); join_contents(doc); _drop_usage(doc)
+    for tidy in (own_marks, join_contents, _drop_usage):
+        with contextlib.suppress(Exception):           # ไฟล์ที่มีส่วนเสีย: จัดระเบียบไม่ได้ก็ยังต้องบันทึกได้ (ผู้เรียกตรวจจำนวนหน้าจากผลจริง)
+            tidy(doc)
     return pymupdf.open("pdf", doc.tobytes()).tobytes(garbage=4, deflate=True, **kw)
 
 
