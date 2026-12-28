@@ -1139,7 +1139,7 @@ EN: dict[str, str] = {
         "Drag inside = move it all • drag a corner = resize everything together (Shift = free proportions) • arrow keys = nudge 1 pt (Shift = 10 pt) • Ctrl+C = copy the text • Delete = remove • Esc = deselect",
     "ลาก = ย้าย • ลากจุดที่ขอบ = ปรับขนาด (เส้นหนาเท่าเดิม) • ลูกศร = ขยับ 1 pt (Shift = 10 pt) • Delete = ลบ • Esc = เลิกเลือก • จะให้ข้อความในกล่องไปด้วย: กด 'เลือกทุกอย่างในกล่องนี้' หรือลากคลุมทั้งกล่อง":
         "Drag = move • drag a handle = resize (the line keeps its width) • arrow keys = nudge 1 pt (Shift = 10 pt) • Delete = remove • Esc = deselect • to take the text along: press 'Select everything in this box' or drag across the whole box",
-    # v0.6.102: ช่อง □ ○ ของแบบฟอร์ม + เครื่องหมายถูก/กากบาท + แก้รูปวาดหลังวาด (core/cells.py, core/draw.py)
+    # v0.6.101: ช่อง □ ○ ของแบบฟอร์ม + เครื่องหมายถูก/กากบาท + แก้รูปวาดหลังวาด (core/cells.py, core/draw.py)
     "เครื่องหมายถูก": "Check mark", "กากบาท": "Cross", "เดิม": "same",
     "เครื่องหมายถูก — คลิกตรงที่ต้องการ (บนช่อง □ ○ ของแบบฟอร์ม = พอดีช่อง) หรือลากกำหนดขนาด": "Check mark — click where you want it (on a □ ○ box of a form = fits the box) or drag the size",
     "กากบาท — คลิกตรงที่ต้องการ (บนช่อง □ ○ ของแบบฟอร์ม = พอดีช่อง) หรือลากกำหนดขนาด": "Cross — click where you want it (on a □ ○ box of a form = fits the box) or drag the size",
