@@ -252,9 +252,18 @@ def _(b):
     if v.inline_active() or getattr(got, "what", "") != "area" or got.count.get("box") != 5:
         return False, f"a drag that starts in a box: {got} '{w.state_label.text()}'"
     QTest.keyClick(m.pw, Qt.Key_Escape); b.pump(40)
-    edge = m.pw.disp_rect(TICK); _click(m, QPointF(edge.left(), edge.center().y())); b.pump(80)
-    if v.inline_active() or getattr(v.selected_obj(0), "what", "") != "box":
-        return False, f"a click on the frame itself: {v.selected_obj(0)}"
+    fit = v.zoom
+    for zoom in (0.45, 0.6, 0.8, 1.25, 2.0, fit):          # ซูมต่ำ: ลูกศรปรับขนาดของข้อความข้างช่องกว้างจนถึงเส้นของช่อง
+        v.set_zoom(zoom); b.pump(40); edge = m.pw.disp_rect(TICK)
+        for name, q in (("left", (edge.left(), edge.center().y())), ("right", (edge.right(), edge.center().y())), ("top", (edge.center().x(), edge.top())), ("bottom", (edge.center().x(), edge.bottom()))):
+            v.select_obj(None); v.select_para(None); _click(m, QPointF(*q)); b.pump(30); got = v.selected_obj(0)
+            if v.inline_active() or getattr(got, "what", "") != "box" or abs(got.rect.width - TICK.width) > 2:
+                return False, f"a click on the {name} line of the frame at zoom {v.zoom:.2f}: {got}, text {getattr(v.selected_para(0), 'text', None)!r}"
+    v.set_zoom(0.45); v.select_obj(None); b.pump(40); label = m.para("I agree"); f = m.pw.para_frame(label); arrow = QPointF(f.left(), f.center().y())
+    line = QPointF(m.pw.disp_rect(TICK).right(), f.center().y()); m.hover(line); b.pump(20); free = (m.pw._grip, m.pw.cursor().shape())
+    v.select_para(0, label); m.hover(arrow); b.pump(20); kept = m.pw._grip; v.select_para(None); v.set_zoom(fit); b.pump(40)
+    if free != (None, Qt.PointingHandCursor) or kept != "l":        # ข้อความที่เลือกไว้แล้ว: ลูกศรของมันยังจับได้
+        return False, f"pointing at the line of the box {free}, at the arrow of the selected text {kept}"
     v.select_obj(None)
     _click(m, _mid(m, row[0])); b.pump(60); QTest.keyClicks(v.inline, "10"); keep = cells.write; n = len(w.history); box, said = b.main.QMessageBox, []; warn = box.warning
     try:

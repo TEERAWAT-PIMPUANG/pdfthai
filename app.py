@@ -451,6 +451,7 @@ class PageWidget(QLabel):
                     return self.viewer.select_ann(self.index, mark.xref)
                 self.band = {"start": pos, "cur": None, "text": None, "cell": pt}
                 return
+            loose = loose and not (kind is None and self._cell_line(pos))
             grip = self.para_grip(pos) if loose else None
             if grip is not None:      # ลูกศรกึ่งกลางขอบ: ปรับขนาดกรอบ (คลิกเฉยๆ = เลือกกล่อง เหมือนคลิกขอบ)
                 if self.viewer.selected_para(self.index) is not grip[0]:
@@ -624,8 +625,9 @@ class PageWidget(QLabel):
                 if self.viewer.hover is not None:
                     self.viewer.hover = None; self.update()
                 return
-            grip = self.para_grip(pos) if free else None
-            edge = grip[0] if grip else self.para_edge(pos) if free else None
+            text_side = free and not (kind is None and self._cell_line(pos))
+            grip = self.para_grip(pos) if text_side else None
+            edge = grip[0] if grip else self.para_edge(pos) if text_side else None
             neh = (self.index, edge) if edge is not None else None
             if (grip and grip[1]) != self._grip:
                 self._grip = grip and grip[1]; self.update()
@@ -841,6 +843,14 @@ class PageWidget(QLabel):
         """สูตรเดียวของกรอบข้อความบนจอ: ตอนชี้ ตอนเลือก ตอนลาก และตอนแก้ ต้องอยู่ที่เดียวกัน."""
         z, rr = self.viewer.zoom, pymupdf.Rect(bbox) * turn
         return QRectF(int(rr.x0 * z) - 3, int(rr.y0 * z) - 2, int(rr.width * z) + 6, int(rr.height * z) + 4)
+
+    def _cell_line(self, pos: QPointF) -> bool:
+        """ชี้เส้นของช่อง □ ○: มาก่อนลูกศรและขอบของข้อความข้างช่อง (ที่ซูมต่ำเขตจับกว้างจนทับเส้น) เว้นแต่ข้อความนั้นถูกเลือกไว้แล้ว."""
+        v, pt = self.viewer, self.to_pdf(pos.toPoint())
+        if not fillin.on_line(v.holes_on(self.index), pt.x, pt.y, min(3.0, max(1.0, 2 / v.zoom))):
+            return False
+        sel = v.selected_para(self.index); grip = self.para_grip(pos) if sel is not None else None
+        return sel is None or not (grip and grip[0] is sel or self.para_edge(pos) is sel)
 
     # ---------------------------------------------------------------- ปรับขนาดกรอบข้อความ (ลูกศรกึ่งกลางขอบ 4 ด้าน)
     def _typing(self) -> InlineTextEditor | None:

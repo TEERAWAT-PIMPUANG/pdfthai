@@ -58,6 +58,20 @@ class Blank:
         return r.x0 - 1 <= x <= r.x1 + 1 and r.y0 <= y <= r.y1
 
 
+def on_line(spots: list, x: float, y: float, near: float) -> bool:
+    """ชี้ที่เส้นขอบของช่อง □ ○ ที่วาดเป็นเส้น (ไม่ใช่ตาราง) ห่างไม่เกิน near pt."""
+    for b in spots:
+        if not b.shape or b.table or b.line is not None or b.holds(x, y):
+            continue
+        r = b.rect
+        if b.shape == "ring":
+            if abs(math.hypot(x - (r.x0 + r.x1) / 2, y - (r.y0 + r.y1) / 2) - (r.width + r.height) / 4) <= near:
+                return True
+        elif r.x0 - near <= x <= r.x1 + near and r.y0 - near <= y <= r.y1 + near:
+            return True
+    return False
+
+
 def blanks(paras: list, edge: float = math.inf) -> list[Blank]:
     """ช่องว่างให้เติมทั้งหน้า เรียงตามการอ่าน (บนลงล่าง ซ้ายไปขวา)."""
     out = []
