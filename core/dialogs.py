@@ -483,7 +483,7 @@ class ImagesDialog(QDialog):
         f = QFormLayout(); v.addLayout(f)
         self.cb = QComboBox(); self.cb.addItems(trs(["A4 (วางรูปพอดีกระดาษ)", "Letter", "ขนาดเท่ารูป"])); f.addRow(tr("ขนาดหน้า:"), self.cb)
         self.sp_m = NumBox(); self.sp_m.setRange(0, 30); self.sp_m.setValue(5); self.sp_m.setSuffix(tr(" มม.")); f.addRow(tr("ขอบ:"), self.sp_m)
-        self.ck_ocr = QCheckBox(tr("ทำ OCR ภาษาไทยต่อเลย (ให้ค้นหาข้อความได้)")); f.addRow("", self.ck_ocr)
+        self.ck_ocr = QCheckBox(tr("ทำ OCR ต่อเลย (ให้ค้นหาข้อความได้)")); f.addRow("", self.ck_ocr)
         v.addWidget(_buttons(self, "สร้าง PDF"))
 
     def _add(self):

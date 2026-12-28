@@ -74,7 +74,7 @@ def _lift_vector(page, lines: list):
 
 def _lift_scan(page, lines: list):
     from . import scanstyle
-    from .ocr import _FONT
+    from .ocr import _add_invisible_text
     items, seen = [], scanstyle.look(page)
     for ln in lines:
         st = scanstyle.sample(page, ln.bbox, seen)
@@ -89,17 +89,11 @@ def _lift_scan(page, lines: list):
             paint_over(page, r, bg)
 
     def drop(dx: float, dy: float, onto=None) -> None:
-        to, font = onto or page, pymupdf.Font(fontfile=str(_FONT))
+        to = onto or page
         with adding(to):
-            to.insert_font(fontname="ocrth", fontfile=str(_FONT))
             for ln, r, bg, pix in items:
                 to.insert_image(r + (dx, dy, dx, dy), pixmap=pix, overlay=True)
-                b = ln.bbox + (dx, dy, dx, dy)             # ข้อความล่องหนตามไป (ค้นหา/คัดลอกได้)
-                size = max(b.height * 0.8, 4)
-                natural = font.text_length(ln.text, fontsize=size) or 1
-                origin = pymupdf.Point(b.x0, b.y1 - b.height * 0.2)
-                to.insert_text(origin, ln.text, fontname="ocrth", fontsize=size, render_mode=3,
-                               morph=(origin, pymupdf.Matrix(b.width / natural, 1)))
+            _add_invisible_text(to, [{"text": ln.text, "bbox": ln.bbox + (dx, dy, dx, dy)} for ln, *_ in items], 1.0)      # ข้อความล่องหนตามไป (ค้นหา/คัดลอกได้)
     return drop
 
 

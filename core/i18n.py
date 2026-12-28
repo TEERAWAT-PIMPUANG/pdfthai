@@ -297,7 +297,7 @@ EN: dict[str, str] = {
     "กำลังยกเลิก… (รอรูปที่อ่านอยู่ให้เสร็จก่อน)": "Cancelling… (waiting for the current image to finish)",
     "ประมาณจากเวลาที่ใช้ครั้งก่อน (Tesseract ไม่รายงานความคืบหน้าภายในหน้า)":
         "Estimated from previous runs (Tesseract does not report progress within a page)",
-    "[ยกเลิก] หยุดอ่าน OCR หน้า {} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย": "[Cancelled] Stopped OCR on page {} — run it later with the Thai OCR button",
+    "[ยกเลิก] หยุดอ่าน OCR หน้า {} — อ่านทีหลังได้ที่ปุ่ม OCR": "[Cancelled] Stopped OCR on page {} — run it later with the OCR button",
     "ยกเลิก OCR อัตโนมัติ หน้า {} — ไม่ได้ใช้ผล": "Auto OCR on page {} cancelled — result discarded",
     "[ยกเลิก] หยุดแปลงตัวอักษรในรูป": "[Cancelled] Stopped converting text in images",
     # v0.6.43: แถบแท็บไฟล์ด้านล่าง / ค้นหาแบบย่อ / ยืนยันลบหน้า / ตรวจอัปเดต
@@ -344,7 +344,7 @@ EN: dict[str, str] = {
     "แทรกหน้าจากไฟล์…": "Insert pages from file…", "แยกหน้าที่เลือก…": "Extract selected pages…",
     "หมุนซ้าย": "Rotate left", "หมุนขวา": "Rotate right", "ลบหน้า": "Delete pages",
     "ลบหน้าที่เลือกในแถบหน้า (หรือหน้าปัจจุบัน)": "Delete pages selected in the thumbnails (or the current page)",
-    "แทรกหน้าว่าง": "Insert blank page", "OCR ภาษาไทย": "Thai OCR",
+    "แทรกหน้าว่าง": "Insert blank page", 
     "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้": "Make scanned files searchable/copyable",
     "ลดขนาดไฟล์": "Reduce file size", "ซ่อมและบันทึก": "Repair and save",
     "บันทึกเป็นไฟล์ใหม่ที่โครงสร้างถูกต้อง": "Save as a new, structurally valid file",
@@ -450,7 +450,7 @@ EN: dict[str, str] = {
     "ไฟล์เสีย — ซ่อมแล้วด้วย {} กด 'บันทึกเป็น…' เพื่อเก็บไฟล์ที่ซ่อมแล้ว":
         "File was damaged — repaired with {}. Press 'Save as…' to keep the repaired file",
     "เปิดได้ปกติ ({} หน้า)": "Opened normally ({} pages)",
-    "มี {} หน้าที่เป็นภาพ — ใช้ 'OCR ภาษาไทย' เพื่อให้ค้นหาได้": "{} pages are images — use 'Thai OCR' to make them searchable",
+    "มี {} หน้าที่เป็นภาพ — ใช้ 'OCR' เพื่อให้ค้นหาได้": "{} pages are images — use 'OCR' to make them searchable",
     "ลบหน้า {} ?": "Delete pages {}?", "วาง '{}' หน้า {}": "Placed '{}' on page {}",
     "ไฮไลต์ {} คำ หน้า {}": "Highlighted {} words, page {}",
     "ไฮไลต์พื้นที่ หน้า {} (ไม่มีข้อความให้เลือก)": "Highlighted an area, page {} (no selectable text)",
@@ -488,7 +488,7 @@ EN: dict[str, str] = {
     "สร้างด้วย: {} / {}": "Created with: {} / {}", "PDF เวอร์ชัน: {}": "PDF version: {}", "เข้ารหัส: {}": "Encryption: {}",
     "ข้ามไฟล์ {}: เปิดไม่ได้": "Skipped {}: cannot open", "{} เสีย — ซ่อมก่อนรวม": "{} is damaged — repaired before combining",
     "ฟอนต์: {} (ฟอนต์เดิมไม่มีอักษรไทย)": "Font: {} (the original font has no Thai characters)", "ฟอนต์: {} (ฟอนต์เดิมไม่มีตัวนี้)": "Font: {} (missing in the original font)",
-    "{} (ฟอนต์เดิมในไฟล์) + {} เฉพาะ {}": "{} (font in the file) + {} only for {}", "ฟอนต์: {}": "Font: {}",
+    "{} (ฟอนต์เดิมในไฟล์) + {} เฉพาะ {}": "{} (font in the file) + {} only for {}", "{} + {} เฉพาะ {}": "{} + {} only for {}", "ฟอนต์: {}": "Font: {}",
     "ใช้เวอร์ชันล่าสุดอยู่แล้ว (v{})": "You have the latest version (v{})",
     "พิมพ์ไม่สำเร็จ: {}": "Printing failed: {}", "พิมพ์ไม่สำเร็จ:\n{}": "Printing failed:\n{}",
     "ลดขนาดไม่สำเร็จ: {}": "Size reduction failed: {}",
@@ -591,7 +591,7 @@ EN: dict[str, str] = {
     "ระยะขอบซ้าย-ขวา:": "Left/right margin:", "ระยะขอบบน-ล่าง:": "Top/bottom margin:", "เลขหน้าเริ่มที่:": "Start page number at:",
     "เลข Bates": "Bates numbering", "คำนำหน้า:": "Prefix:", "เริ่มที่:": "Start at:", "จำนวนหลัก:": "Digits:",
     "สร้าง PDF จากรูปภาพ": "Create PDF from images", "+ เพิ่มรูป": "+ Add images", "ลบที่เลือก": "Remove selected",
-    "ขนาดหน้า:": "Page size:", "ขอบ:": "Margin:", "ทำ OCR ภาษาไทยต่อเลย (ให้ค้นหาข้อความได้)": "Run Thai OCR afterwards (make text searchable)",
+    "ขนาดหน้า:": "Page size:", "ขอบ:": "Margin:", "ทำ OCR ต่อเลย (ให้ค้นหาข้อความได้)": "Run OCR afterwards (make text searchable)",
     "เลือกรูป": "Choose images", "ทุกหน้า": "All pages", "กำหนดเอง": "Custom", "เช่น 1-3, 5": "e.g. 1-3, 5",
     "วาดลายเซ็นใหม่…": "Draw new signature…", "เพิ่มจากไฟล์รูป…": "Add from image file…", "ลบ": "Delete",
     "วิธีวาง: คลิกตรงจุดที่ต้องการ (กว้าง 120 pt) หรือลากกรอบเพื่อกำหนดขนาดเอง • วางได้หลายจุด กด Esc หรือปุ่ม 'เลือก' เพื่อหยุด":
@@ -926,7 +926,7 @@ EN: dict[str, str] = {
     "[พบ {} แห่ง]": "[{} found]", "[พบ {} แห่ง + บางส่วน {}]": "[{} found + {} partial]", "[พบแค่บางส่วน {} แห่ง]": "[{} partial only]", "[ไม่พบ]": "[Not found]",
     "[ค้นไม่ได้ ต้องทำ OCR ก่อน]": "[Cannot search, run OCR first]", "[ไม่พบ แต่บางหน้ายังไม่ได้ OCR]": "[Not found, but some pages need OCR]", "[ไม่พบ แต่มีรูปที่ยังไม่ได้อ่าน]": "[Not found, but there are unread pictures]",
     "ไฟล์ที่ดูอยู่": "this file", "[เป็นส่วนของคำอื่น]": "[Part of a longer word]", "[เขียนต่างกัน]": "[Written differently]", "[เป็นคำใหม่อยู่แล้ว]": "[Already the new word]", "[แทนที่ไม่ได้: {}]": "[Cannot replace: {}]",
-    "แสดง {} จาก {} แห่ง": "Showing {} of {}", "หน้า {} มีภาพที่ยังไม่ได้อ่าน — กด OCR ภาษาไทย (Ctrl+R) แล้วจะค้นให้ใหม่": "Page {} has pictures that were not read — run Thai OCR (Ctrl+R) and the search is repeated",
+    "แสดง {} จาก {} แห่ง": "Showing {} of {}", "หน้า {} มีภาพที่ยังไม่ได้อ่าน — กด OCR (Ctrl+R) แล้วจะค้นให้ใหม่": "Page {} has pictures that were not read — run OCR (Ctrl+R) and the search is repeated",
     "[พบ {} แห่ง] '{}' หน้า {} — Enter = จุดถัดไป": "[{} found] '{}' page {} — Enter = next", "[พบ {} แห่ง + บางส่วน {}] '{}' หน้า {} — Enter = จุดถัดไป": "[{} found + {} partial] '{}' page {} — Enter = next",
     "[พบแค่บางส่วน {} แห่ง] '{}' หน้า {} — Enter = จุดถัดไป • เจอแค่ในเลข/คำที่ยาวกว่า": "[{} partial only] '{}' page {} — Enter = next • only inside longer numbers/words",
     "ต้อง OCR ก่อน": "Needs OCR", "ไม่พบ '{}'": "Not found: '{}'", "ไม่พบ '{}' — หน้า {} เป็นภาพ ให้ทำ OCR ก่อน": "Not found: '{}' — page {} is a picture, run OCR first",
@@ -1051,6 +1051,32 @@ EN: dict[str, str] = {
     "[เตือน: ทับข้อความด้านข้าง] ลากขอบขวาหรือซ้ายของกรอบให้แคบลง": "[Warning: overlaps the text beside it] Drag the right or left side to make the box narrower",
     "[ดันเนื้อหาด้านล่างลง {} มม.]": "[Pushes the content below down {} mm]", "[ดึงเนื้อหาด้านล่างกลับขึ้น {} มม.]": "[Pulls the content below back up {} mm]",
     "[ย่อตัวอักษรเหลือ {}]": "[Letters shrunk to {}]", "ทับข้อความด้านข้าง": "overlaps the text beside it", "ดึงเนื้อหาด้านล่างกลับขึ้น {} pt": "pulled the content below back up {} pt",
+    # v0.6.96: ภาษาที่ OCR อ่าน (core/ocr_ui.py)
+    "ไทย": "Thai", "อังกฤษ": "English", "จีน": "Chinese", "จีน (ตัวย่อ)": "Chinese (Simplified)", "จีน (ตัวเต็ม)": "Chinese (Traditional)",
+    "ญี่ปุ่น": "Japanese", "เกาหลี": "Korean", "เวียดนาม": "Vietnamese",
+    "การอ่านข้อความ (OCR)": "Text recognition", "ภาษาที่อ่าน": "Languages", "อ่านเป็น {}": "Read as {}", "ข้อความนี้มาจาก OCR": "Text comes from OCR",
+    "เปลี่ยน…": "Change…", "เลือกภาษาแล้วอ่านซ้ำ": "Choose languages and read again", "ภาษา OCR / อ่านซ้ำ…": "OCR languages / read again…",
+    "ดูว่าหน้านี้อ่านเป็นภาษาอะไร เลือกภาษา (จีน ญี่ปุ่น เกาหลี เวียดนาม) แล้วอ่านซ้ำเฉพาะหน้านี้หรือทั้งไฟล์":
+        "See which languages this page was read as, choose languages (Chinese, Japanese, Korean, Vietnamese) and read this page or the whole file again",
+    "เฉพาะหน้านี้": "This page only", "ทุกหน้าของไฟล์นี้": "All pages of this file", "ข้อความที่แก้ไว้แล้วไม่ถูกทับ": "Text you have already edited is kept.",
+    "อ่านซ้ำ": "Read again", "อ่าน": "Read", "หน้า {} จาก {}": "Page {} of {}",
+    "[ยังไม่ได้อ่าน] ตั้งแต่เปิดไฟล์นี้": "[Not read] since this file was opened.",
+    "เลือกภาษา หรือปล่อยเป็นอัตโนมัติ แล้วกดอ่าน": "Choose languages, or leave it on Automatic, then press Read.",
+    "อัตโนมัติ (แนะนำ)": "Automatic (recommended)", "ไทย + อังกฤษ และเติมจีนให้เองเมื่อเจอ": "Thai + English, and Chinese is added when it is found",
+    "[เสร็จ] เจอภาษา{} จึงเติมให้อัตโนมัติ": "[Done] {} was found and added automatically.",
+    "[เสร็จ] อ่านไทย + อังกฤษ ไม่เจอภาษาจีน": "[Done] Read as Thai + English. No Chinese was found.",
+    "[เสร็จ] อ่านตามภาษาที่เลือก": "[Done] Read with the languages you chose.",
+    "อ่านเป็นภาษา{}: {} แห่ง": "Places read as {}: {}", "มีป้าย [ตรวจ]: {} จุด เทียบกับตัวหนังสือบนหน้า": "Marked [Check]: {}, please compare with the page",
+    "ไม่มีจุดที่ต้องตรวจ": "Nothing marked [Check]", " — เจอในหน้านี้": " — found", " — ไม่มีไฟล์ภาษา": " — not installed",
+    "เลือกแล้ว {} จาก {}": "{} of {} chosen", " — เอาออกหนึ่งภาษาก่อนถ้าจะเลือกภาษาอื่น": " — untick one to choose another",
+    "[ต้องเลือก] อย่างน้อยหนึ่งภาษา": "[Required] Choose at least one language.",
+    "[ระวัง] ไม่เลือกอังกฤษ = ตัวอักษรอังกฤษและรหัสอาจอ่านผิด": "[Careful] Without English, English words and codes may be misread.",
+    "ยิ่งน้อยภาษายิ่งเร็วและผิดน้อย": "Fewer languages = faster and fewer mistakes.",
+    "เลือกภาษาไม่ได้ — ไม่พบ Tesseract หรือโมเดลภาษาในโฟลเดอร์โปรแกรม": "Languages cannot be chosen — Tesseract or the language files were not found in the program folder",
+    "[ไม่เจอตัวหนังสือ] อ่านซ้ำแล้วไม่พบตัวหนังสือในภาพ — ข้อความเดิมอยู่ครบ ไฟล์ไม่ถูกแก้":
+        "[No text found] Read again, but the picture has no readable text — the text from before is kept, the file is not changed",
+    "OCR เสร็จ {}: อ่านได้ {} หน้า ({}) — ค้นหา/คัดลอกข้อความได้แล้ว": "OCR done {}: {} pages read ({}) — text can be searched and copied",
+    "OCR อัตโนมัติ หน้า {}: อ่านได้ {} บรรทัด ({}) — คลิกข้อความเพื่อแก้ได้เลย": "Auto OCR on page {}: {} lines read ({}) — click the text to edit it",
 }
 
 _templates: list = []

@@ -8,10 +8,12 @@
 """
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import subprocess
 import threading
+import zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -22,7 +24,8 @@ import pymupdf
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect
 from PySide6.QtGui import QImage, QPainter
 
-from .pagetree import content_only, erase_rects
+from . import ocrlang, widefont
+from .pagetree import content_only, erase_rects, flat_rect
 from .paths import app_dir
 from .upright import seen, upright
 
@@ -109,7 +112,7 @@ def _is_mark_noise(ws: list[dict], page_h: float) -> bool:
     คำสั้นที่อ่านชัดไม่ใช่ขยะ ('B/L NO. :', 'No.', 'ETA', 'KGS'): เคยทิ้งจนคลิกแก้ไม่ได้ (LESSONS 0.6.82).
     วัดจริง: ขยะที่ยาว 2 ตัวขึ้นไปมั่นใจไม่เกิน 40% ที่เหลือเป็นตัวเดียว เตี้ยกว่าครึ่งบรรทัด."""
     text = " ".join(w["text"] for w in ws)
-    if re.search(rf"[{_TH}0-9]", text):
+    if re.search(rf"[{_TH}0-9{ocrlang.WIDE}]", text):
         return False
     if len(re.sub(r"[^A-Za-z]", "", text)) > 6 or any(len(t) > 3 for t in text.split()):
         return False
@@ -126,11 +129,11 @@ REVIEW_CONF = 70     # คำที่ Tesseract มั่นใจต่ำก�
 
 
 def _review_boxes(ws: list[dict]) -> list[tuple]:
-    """คำที่ควรตรวจ: คำไทยที่ Tesseract มั่นใจ < 70% (วรรณยุกต์หลุดบ่อย) หรือคำใดๆ < 40% (อ่านซ้ำแล้วได้ไม่เหมือนรอบแรก: < 80%);
+    """คำที่ควรตรวจ: คำไทย/จีน/ญี่ปุ่น/เกาหลีที่ Tesseract มั่นใจ < 70% (วรรณยุกต์หลุดบ่อย) หรือคำใดๆ < 40% (อ่านซ้ำแล้วได้ไม่เหมือนรอบแรก: < 80%);
     คำที่ติดกันรวมเป็นกรอบเดียว (ป้ายเดียว ไม่รกหน้า)."""
     out = []
     for w in ws:
-        th = bool(re.search(rf"[{_TH}]", w["text"]))
+        th = bool(re.search(rf"[{_TH}{ocrlang.WIDE}]", w["text"]))
         if w["conf"] < (REVIEW_CONF if th else 80 if w.get("again") else 40):
             b = (w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"])
             if out and b[0] - out[-1][2] < 1.5 * w["h"]:
@@ -142,11 +145,13 @@ def _review_boxes(ws: list[dict]) -> list[tuple]:
 
 
 def join_words(ws: list[dict], h: float) -> str:
-    """ต่อคำ: ระหว่างคำไทยเว้นวรรคเฉพาะที่ช่องว่างกว้างจริง (Tesseract ตัดคำไทยเป็นท่อนๆ เอง)."""
-    t = ws[0]["text"]
+    """ต่อคำ: ระหว่างคำไทย (และข้างตัวจีน/ญี่ปุ่น) เว้นวรรคเฉพาะที่ช่องว่างกว้างจริง (Tesseract ตัดเป็นท่อนๆ เอง)."""
+    t, no = ws[0]["text"], ocrlang.NO_SPACE
     for a, b in zip(ws, ws[1:]):
-        thai = re.match(rf"[{_TH}]", a["text"][-1]) and re.match(rf"[{_TH}]", b["text"][0])
-        t += (" " if b["x"] - (a["x"] + a["w"]) > 0.55 * h else "") if thai else " "
+        p, q = a["text"][-1], b["text"][0]
+        wide = [bool(re.match(rf"[{no}]", c)) for c in (p, q)]
+        room = 0.8 * max(h, a["h"], b["h"]) if all(wide) else 0.55 * h if re.match(rf"[{_TH}]", p) and re.match(rf"[{_TH}]", q) else 0.25 * h if any(wide) else -1e9
+        t += " " if b["x"] - (a["x"] + a["w"]) > room else ""
         t += b["text"]
     return t.replace("ํา", "ำ")
 
@@ -188,7 +193,7 @@ def _doubts(ws: list[dict]) -> list[tuple]:
     """ช่วงคำที่ไม่มั่นใจในบรรทัด -> [(คำ, ซ้ายสุด, ขวาสุด)] ขอบ = คำที่มั่นใจข้างๆ."""
     out, run, left = [], [], -1e9
     for w in ws:
-        if w["conf"] >= LOOK_CONF:
+        if w["conf"] >= LOOK_CONF or w.get("lang"):       # จุดที่อ่านด้วยภาษาอื่นแล้ว: ไทย + อังกฤษไม่ต้องลองซ้ำ
             if run:
                 out.append((run, left, w["x"]))
             run, left = [], w["x"] + w["w"]
@@ -217,28 +222,15 @@ def _twice(a: list[dict], b: list[dict]) -> bool:
     return w >= 0.5 * min(p[2] - p[0], q[2] - q[0]) and h >= 0.5 * min(p[3] - p[1], q[3] - q[1])
 
 
-def _second_look(pix, words: list[dict], read: Callable) -> list[dict]:
-    """อ่านส่วนที่ไม่มั่นใจซ้ำ: ข้อความคนละคอลัมน์ที่อยู่ระดับใกล้กัน Tesseract รวมเป็นบรรทัดเดียวแล้วอ่านเพี้ยน
-    (เลข B/L มั่นใจ 16% -> ตัดมาอ่านเดี่ยวๆ ได้ 83%). ตัดทุกส่วนมาเรียงในภาพเดียว = เรียก Tesseract เพิ่มแค่ 1 ครั้งต่อหน้า."""
-    todo, parts, page_h = [], _parts(words), _page_h(words)
-    while parts:
-        key, h, ws = parts.pop(0)
-        same = [p for p in parts if _twice(ws, p[2])]
-        if same:
-            parts = [p for p in parts if not any(p is q for q in same)]
-            group = sorted([(key, h, ws), *same], key=lambda p: -sum(map(_size, p[2])))
-            todo.append((*group[0][:2], [p[2] for p in group]))      # ใช้เลขบรรทัดของตัวหลัก ไม่ใช่ของเศษวรรณยุกต์
-        elif any(w["conf"] < LOOK_CONF and _size(w) >= 2 and w["h"] >= 0.5 * page_h for w in ws):
-            todo.append((key, h, [ws]))           # เตี้ยกว่าครึ่ง = เส้นประ/เศษวรรณยุกต์; ตัดทั้งช่อง (ตัดแคบกว่านี้อ่านผิดเพิ่ม)
-    if not todo:
-        return words
+def _sheet(pix, boxes: list[tuple]) -> tuple[bytes, list] | None:
+    """ตัดหลายส่วนของภาพมาเรียงลงกระดาษแผ่นเดียว = เรียก Tesseract ครั้งเดียว. boxes = [(กรอบ, ความสูงอักษร)] -> (PNG, [(กรอบที่ตัด, y บนแผ่น)])."""
     # QImage ใช้ในเธรดเบื้องหลังได้ (MuPDF ไม่ได้: หน้าจออาจกำลังวาดหน้าอยู่)
     src = QImage.fromData(pix if isinstance(pix, bytes) else pix.tobytes("png"))
     if src.isNull():
-        return words
+        return None
     spots, y = [], 40
-    for _, h, group in todo:
-        p, b = max(4, round(0.3 * h)), _span(sum(group, []))
+    for b, h in boxes:
+        p = max(4, round(0.3 * h))
         x = max(p, round(h))                      # เผื่อข้าง 1 ตัวอักษร: ตัวแรกที่รอบแรกอ่านตก ('escription' -> 'Description')
         r = QRect(b[0] - x, b[1] - p, b[2] - b[0] + 2 * x, b[3] - b[1] + 2 * p) & src.rect()
         spots.append((r, y)); y += r.height() + max(40, h)
@@ -250,7 +242,47 @@ def _second_look(pix, words: list[dict], read: Callable) -> list[dict]:
         qp.drawImage(QPoint(40, y), src, r)
     qp.end()
     buf = QBuffer(); buf.open(QIODevice.WriteOnly); sheet.save(buf, "PNG", 90)
-    new = read(bytes(buf.data()))
+    return bytes(buf.data()), spots
+
+
+def _other_language(pix, words: list[dict], read: Callable, lang: str, auto: bool) -> list[dict]:
+    """แทนจุดที่เป็นภาษา lang. ลองอ่านเฉพาะจุดที่อ่านไม่ออกก่อน: หน้าไทยล้วนที่มีตรายาง/ลายเซ็นไม่ต้องเสียเวลาอ่านทั้งหน้าอีกรอบ.
+    ผลของรอบลองใช้ต่อด้วย: คำสั้นกลางบรรทัดไทย (电线) อ่านทั้งหน้าไม่ออก แต่ตัดมาอ่านเดี่ยวๆ ออก."""
+    h, spots = _page_h(words), []
+    boxes = ocrlang.unread(words, h)
+    if boxes and (cut := _sheet(pix, [(b, h) for b in boxes])):
+        for w in read(cut[0], lang):
+            r, y = min(cut[1], key=lambda s: abs(s[1] + s[0].height() / 2 - w["y"] - w["h"] / 2))
+            spots.append({**w, "x": w["x"] - 40 + r.x(), "y": w["y"] - y + r.y()})
+    if auto and words and not ocrlang.hint(spots, lang):
+        return words
+    words = ocrlang.merge(words, read(pix, lang), lang, known=not auto)
+    done = [(w["x"] + w["w"] / 2, w["y"] + w["h"] / 2) for w in words if w.get("lang")]
+    if not done and auto:
+        return words
+    left = [b for b in boxes if not any(b[0] - h <= x <= b[2] + h and b[1] - h / 2 <= y <= b[3] + h / 2 for x, y in done)]       # จุดที่ได้จากทั้งหน้าแล้วไม่เอาซ้ำ
+    return ocrlang.merge(words, [w for w in spots if any(b[0] - h <= w["x"] + w["w"] / 2 <= b[2] + h and b[1] - h / 2 <= w["y"] + w["h"] / 2 <= b[3] + h / 2 for b in left)], lang, known=True)
+
+
+def _second_look(pix, words: list[dict], read: Callable) -> list[dict]:
+    """อ่านส่วนที่ไม่มั่นใจซ้ำ: ข้อความคนละคอลัมน์ที่อยู่ระดับใกล้กัน Tesseract รวมเป็นบรรทัดเดียวแล้วอ่านเพี้ยน
+    (เลข B/L มั่นใจ 16% -> ตัดมาอ่านเดี่ยวๆ ได้ 83%). ตัดทุกส่วนมาเรียงในภาพเดียว = เรียก Tesseract เพิ่มแค่ 1 ครั้งต่อหน้า."""
+    todo, parts, page_h = [], _parts(words), _page_h(words)
+    while parts:
+        key, h, ws = parts.pop(0)
+        same = [p for p in parts if _twice(ws, p[2])]
+        if same:
+            parts = [p for p in parts if not any(p is q for q in same)]
+            group = sorted([(key, h, ws), *same], key=lambda p: -sum(map(_size, p[2])))
+            todo.append((*group[0][:2], [p[2] for p in group]))      # ใช้เลขบรรทัดของตัวหลัก ไม่ใช่ของเศษวรรณยุกต์
+        elif any(w["conf"] < LOOK_CONF and not w.get("lang") and _size(w) >= 2 and w["h"] >= 0.5 * page_h for w in ws):
+            todo.append((key, h, [ws]))           # เตี้ยกว่าครึ่ง = เส้นประ/เศษวรรณยุกต์; ตัดทั้งช่อง (ตัดแคบกว่านี้อ่านผิดเพิ่ม)
+    if not todo:
+        return words
+    cut = _sheet(pix, [(_span(sum(group, [])), h) for _, h, group in todo])
+    if cut is None:
+        return words
+    new, spots = read(cut[0]), cut[1]
     count = lambda ws: sum(map(_size, ws))
     gone, out = set(), []
 
@@ -281,11 +313,14 @@ def _second_look(pix, words: list[dict], read: Callable) -> list[dict]:
     return [w for w in words if id(w) not in gone] + out
 
 
-def read_words(pix, exe, tessdata, language, threads: int = 0) -> list[dict]:
-    """อ่านทั้งภาพ แล้วอ่านส่วนที่ไม่มั่นใจซ้ำ (รอบสองล้ม = ใช้ผลรอบแรก)."""
-    read = lambda p: _run_tesseract_tsv(p, exe, tessdata, language, threads=threads)
+def read_words(pix, exe, tessdata, language: str = ocrlang.AUTO, threads: int = 0) -> list[dict]:
+    """อ่านทั้งภาพ -> แทนจุดที่เป็นภาษาอื่น (ocrlang) -> อ่านส่วนที่ยังไม่มั่นใจซ้ำ (รอบหลังล้ม = ใช้ผลเท่าที่ได้)."""
+    base, more, auto = ocrlang.plan(language)
+    read = lambda p, lang=base: _run_tesseract_tsv(p, exe, tessdata, lang, threads=threads)
     words = read(pix)
     try:
+        for lang in (k for k in more if k in ocrlang.have(tessdata)):
+            words = _other_language(pix, words, read, lang, auto)
         return _second_look(pix, words, read)
     except Exception:
         job = getattr(_running, "job", None)
@@ -299,7 +334,7 @@ def _keep(words: list[dict], min_conf: float) -> list[dict]:
     out = []
     for _, h, ws in _parts(words):
         good = any(w["conf"] >= LOOK_CONF and _size(w) >= 2 for w in ws)
-        out += [w for w in ws if w["conf"] >= min_conf or (good and _size(w) >= 2 and 0.5 * h <= w["h"] <= 1.8 * h)]
+        out += [w for w in ws if w["conf"] >= min_conf or w.get("lang") or (good and _size(w) >= 2 and 0.5 * h <= w["h"] <= 1.8 * h)]
     return out
 
 
@@ -317,7 +352,7 @@ def _group_lines(words: list[dict], min_conf: float) -> list[dict]:
         x1 = max(w["x"] + w["w"] for w in ws); y1 = max(w["y"] + w["h"] for w in ws)
         review = _review_boxes(ws)
         out.append({"text": text, "bbox": (x0, y0, x1, y1), "block": key[0],
-                    "fixed": text != raw, "review": review})
+                    "fixed": text != raw, "review": review, "langs": sorted({w["lang"] for w in ws if w.get("lang")})})
     return out
 
 
@@ -327,14 +362,21 @@ def _add_invisible_text(page: pymupdf.Page, lines: list[dict], scale: float) -> 
         return
     page.insert_font(fontname="ocrth", fontfile=str(_FONT))
     font, sh = pymupdf.Font(fontfile=str(_FONT)), page.new_shape()      # เขียนลงหน้าครั้งเดียว: เขียนทีละบรรทัด = อ่านเนื้อทั้งหน้าใหม่ทุกบรรทัด
+    fonts, wide = {False: ("ocrth", font)}, frozenset(c for ln in lines for c in ln["text"] if widefont.lacks(font, c))
+    if wide:                              # จีน/ญี่ปุ่น/เกาหลี: Sarabun ไม่มี ค้นหาและคลิกแก้จะไม่เจอ
+        data = widefont.mini(wide)
+        fonts[True] = f"ocrw{zlib.crc32(data):08x}", pymupdf.Font(fontbuffer=data)       # ชื่อตามเนื้อ: หน้านี้อาจมีชุดก่อนหน้าที่ตัวอักษรไม่ครบ
+        page.insert_font(fontname=fonts[True][0], fontbuffer=data)
     for ln in lines:
         x0, y0, x1, y1 = (v * scale for v in ln["bbox"])
         size = max((y1 - y0) * 0.8, 4)
-        natural = font.text_length(ln["text"], fontsize=size) or 1
-        sx = (x1 - x0) / natural
-        origin = pymupdf.Point(x0, y1 - (y1 - y0) * 0.2)
-        sh.insert_text(origin, ln["text"], fontname="ocrth", fontsize=size,
-                       render_mode=3, morph=(origin, pymupdf.Matrix(sx, 1)))
+        runs = [(*fonts[w], "".join(g)) for w, g in itertools.groupby(ln["text"], key=wide.__contains__)]
+        natural = [f.text_length(t, fontsize=size) for _n, f, t in runs]
+        sx, x = (x1 - x0) / (sum(natural) or 1), x0
+        for (name, _f, t), w in zip(runs, natural):
+            origin = pymupdf.Point(x, y1 - (y1 - y0) * 0.2)
+            sh.insert_text(origin, t, fontname=name, fontsize=size, render_mode=3, morph=(origin, pymupdf.Matrix(sx, 1)))
+            x += w * sx
     sh.commit()
 
 
@@ -359,7 +401,7 @@ def page_scan_png(page: pymupdf.Page, dpi: int = 300) -> bytes:
     return pix.tobytes("png")
 
 
-def ocr_png_lines(png: bytes, tessdata: str, exe: str, language: str = "tha+eng",
+def ocr_png_lines(png: bytes, tessdata: str, exe: str, language: str = ocrlang.AUTO,
                   min_conf: float = 30.0) -> list[dict]:
     """OCR ภาพหน้าเดียว -> บรรทัด (พิกัดพิกเซล) — ทำในเธรดแยกได้."""
     pix = pymupdf.Pixmap(png)
@@ -383,13 +425,33 @@ def remove_ocr_text(page: pymupdf.Page, rects) -> int:
         inside = sum(any(r.contains((c.tl + c.br) / 2) for r in rects) for c in cs)
         if cs and inside * 2 >= len(cs):
             gone.append(sp["bbox"])
-    erase_rects(page, gone, images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    erase_rects(page, gone, images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE, text=pymupdf.PDF_REDACT_TEXT_REMOVE_INVISIBLE)
     return len(gone)
 
 
 # ---------------------------------------------------------------- หน้าผสม: มีข้อความจริง + รูปที่มีตัวหนังสือ (หัวจดหมาย ฯลฯ)
 MIN_IMG_W, MIN_IMG_H = 50.0, 8.0     # pt — เล็กกว่านี้คือไอคอน/เศษรูป
 GOOD_CONF, GOOD_SHARE = 60, 0.75     # รูปต้องอ่านชัด >= 75% ของตัวอักษร (วัดจริง: หัวจดหมาย ~95%, ตรายาง 35-70%, ลายเซ็น 0)
+
+
+BIG = 0.6                            # รูปใหญ่กว่านี้ของหน้า = ภาพสแกนทั้งหน้า
+
+
+def strip_hidden(page: pymupdf.Page) -> None:
+    """ลบข้อความล่องหน (ผล OCR เดิม) ทั้งหน้า. ข้อความที่ตาเห็น รูป เส้น อยู่ครบ."""
+    erase_rects(page, [flat_rect(page)], images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE, text=pymupdf.PDF_REDACT_TEXT_REMOVE_INVISIBLE)
+
+
+def _picture_only(page: pymupdf.Page) -> bool:
+    """อ่านซ้ำ: เหลือแต่ภาพบนหน้า (ทำบนสำเนา) — ข้อความที่ผู้ใช้แก้ไว้แล้วไม่ถูกอ่านซ้ำมาซ้อนอีกชุด. คืน True = ภาพสแกนทั้งหน้า."""
+    with content_only(page):
+        trace = page.get_texttrace()
+        area, big = abs(page.rect), max((abs(pymupdf.Rect(i["bbox"]) & page.rect) for i in page.get_image_info()), default=0)
+    seen_, hid = (sum(len(t["chars"]) for t in trace if (t.get("type") == 3) is k) for k in (False, True))
+    whole = big > BIG * area or drawn_text(page) and (hid >= seen_ or seen_ < 20)       # ตัวหนังสือเป็นลายเส้น (Print to PDF) ที่เคยอ่านแล้ว
+    if trace:
+        erase_rects(page, [flat_rect(page)], images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    return whole
 
 
 def _hidden_chars(page) -> list[pymupdf.Point]:
@@ -410,7 +472,7 @@ def _image_ocr_targets(page: pymupdf.Page) -> list:
     objs = list(image_objects(page))
     for info in page.get_image_info(xrefs=True):     # รูปใหญ่ (สแกนทั้งหน้าที่มีข้อความจริงเพิ่มทีหลัง): image_objects ไม่นับ
         r = pymupdf.Rect(info["bbox"])
-        if r.width * r.height > pr.width * pr.height * 0.6 and not (r & pr).is_empty:
+        if r.width * r.height > pr.width * pr.height * BIG and not (r & pr).is_empty:
             objs.append(ImgObj(r, [pymupdf.Rect(r)], info.get("xref") or 0))
     objs = [o for o in objs if (o.rect & pr).width >= MIN_IMG_W and (o.rect & pr).height >= MIN_IMG_H]
     if not objs:
@@ -436,7 +498,7 @@ def readable_image(words: list[dict]) -> bool:
     return n >= 8 and len(good) >= 2 and n >= GOOD_SHARE * total
 
 
-def ocr_image_lines(pix: pymupdf.Pixmap, rect: pymupdf.Rect, tessdata: str, exe: str, language: str = "tha+eng",
+def ocr_image_lines(pix: pymupdf.Pixmap, rect: pymupdf.Rect, tessdata: str, exe: str, language: str = ocrlang.AUTO,
                     min_conf: float = 30.0, dpi: int = 300) -> list[dict]:
     """OCR รูปเดียวในหน้าผสม -> บรรทัดในพิกัดของหน้า (พิกเซลที่ dpi) เหมือน ocr_png_lines. ไม่แตะเอกสาร — ใช้ในเธรดแยกได้."""
     return _image_lines(read_words(pix, exe, tessdata, language), rect, min_conf, dpi)
@@ -532,6 +594,7 @@ class PageRead:
     kind: str                 # "scan" ทั้งหน้า / "images" เฉพาะรูปในหน้าที่มีข้อความ / "skip" ไม่ต้องอ่าน / "error"
     lines: list = field(default_factory=list)
     error: str = ""
+    rects: list = field(default_factory=list)      # "images": กรอบของรูปที่อ่านได้
 
 
 def ocr_workers(tasks: int) -> tuple[int, int]:
@@ -541,49 +604,61 @@ def ocr_workers(tasks: int) -> tuple[int, int]:
     return n, max(1, cpu // n)
 
 
-def read_pages(docs: list, tessdata: str, exe: str, language: str = "tha+eng", dpi: int = 300, force: bool = False,
+def read_pages(docs: list, tessdata: str, exe: str, language=ocrlang.AUTO, dpi: int = 300, force: bool = False,
                min_conf: float = 30.0, progress: Callable[[int, int, int, float], bool] | None = None,
-               job: OcrJob | None = None) -> list[list[PageRead]]:
+               job: OcrJob | None = None, again: bool = False) -> list[list[PageRead]]:
     """OCR ทุกหน้าของหลายเอกสาร (อ่านพร้อมกันหลายหน้า ข้ามไฟล์ได้). ไม่แก้เอกสาร — นำผลไปวางด้วย apply_reads.
     progress(หน้าที่เสร็จ, ทั้งหมด, เอกสารที่กำลังอ่าน, สัดส่วนงานที่เสร็จ 0-1) คืน False = ยกเลิก.
     ยกเลิก = คืนผลเท่าที่อ่านเสร็จ (เอกสารที่ยังไม่ครบ จะมีรายการน้อยกว่าจำนวนหน้า).
-    MuPDF ใช้ข้ามเธรดไม่ได้: เรนเดอร์ในเธรดที่เรียกเท่านั้น เธรดย่อยรันแต่ Tesseract."""
+    MuPDF ใช้ข้ามเธรดไม่ได้: เรนเดอร์ในเธรดที่เรียกเท่านั้น เธรดย่อยรันแต่ Tesseract.
+    language = ภาษาเดียวกันทุกไฟล์ หรือรายการต่อไฟล์. again = อ่านซ้ำหน้าที่เคยอ่านแล้ว (docs ต้องเป็นสำเนา: ข้อความบนหน้าถูกลบออกก่อนอ่าน)."""
     from .objects import render_object
+    langs = language if isinstance(language, list) else [language] * len(docs)
     job = job or OcrJob()
     out: list[list[PageRead]] = [[] for _ in docs]
-    need = [(d, p, force or page_needs_ocr(docs[d][p])) for d in range(len(docs)) for p in range(docs[d].page_count)]
+    if again:
+        for d in docs:
+            for p in d:
+                if p.rotation:
+                    with suppress(ValueError):
+                        upright(p)
+        need = [(d, p, _picture_only(docs[d][p])) for d in range(len(docs)) for p in range(docs[d].page_count)]
+    else:
+        need = [(d, p, force or page_needs_ocr(docs[d][p])) for d in range(len(docs)) for p in range(docs[d].page_count)]
     weight = [1.0 if n else 0.08 for _, _, n in need]      # หน้าที่มีข้อความแล้วใช้เวลาน้อยมาก
     total, all_w, done_w = len(need), sum(weight) or 1.0, 0.0
     workers, threads = ocr_workers(sum(n for *_, n in need) or 1)
 
-    def read(png):
+    def read(png, d):
         job.begin()
-        return read_words(png, exe, tessdata, language, threads=threads if workers > 1 else 0)
+        return read_words(png, exe, tessdata, langs[d], threads=threads if workers > 1 else 0)
 
     def prepare(d, p, scan):
         page = docs[d][p]
         if scan:                       # ไม่วาดคอมเมนต์/ช่องฟอร์มลงภาพ: ข้อความในนั้นค้นเจออยู่แล้ว ไม่ใช่เนื้อหน้า
             pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
             pix.set_dpi(dpi, dpi)
-            return [] if pix.is_unicolor else [(None, pool.submit(read, pix.tobytes("png")))]
+            return [] if pix.is_unicolor else [(None, pool.submit(read, pix.tobytes("png"), d))]
         jobs, page = [], seen(page)
         for ob in image_ocr_targets(page):
             pix = render_object(page, ob, dpi, alpha=False); pix.set_origin(0, 0)
             if not pix.is_unicolor:
-                jobs.append((pymupdf.Rect(ob.rect), pool.submit(read, pix.tobytes("png"))))
+                jobs.append((pymupdf.Rect(ob.rect), pool.submit(read, pix.tobytes("png"), d)))
         return jobs
 
     def finish(k, jobs, err):
         d, p, scan = need[k]
         if not err:
             try:
-                lines = []
+                lines, rects = [], []
                 for rect, fut in jobs:
                     words = fut.result()
-                    lines += _group_lines(words, min_conf) if rect is None else _image_lines(words, rect, min_conf, dpi)
+                    got = _group_lines(words, min_conf) if rect is None else _image_lines(words, rect, min_conf, dpi)
+                    lines += got
+                    rects += [rect] if got and rect is not None else []
                 if not scan:
                     lines = lines_clear_of_text(seen(docs[d][p]), lines, dpi)
-                return PageRead(p, "scan" if scan else "images" if lines else "skip", lines)
+                return PageRead(p, "scan" if scan else "images" if lines else "skip", lines, rects=rects)
             except Exception as e:
                 err = str(e)
         return PageRead(p, "error", [], err)
@@ -620,8 +695,9 @@ def read_pages(docs: list, tessdata: str, exe: str, language: str = "tha+eng", d
     return out
 
 
-def apply_reads(doc: pymupdf.Document, reads: list[PageRead], dpi: int = 300) -> list[int]:
-    """วางผลจาก read_pages เป็นข้อความล่องหนลงเอกสารเดิม (บุ๊กมาร์ก ฟอร์ม ลิงก์ อยู่ครบ). คืนหน้าที่เปลี่ยน."""
+def apply_reads(doc: pymupdf.Document, reads: list[PageRead], dpi: int = 300, again: bool = False) -> list[int]:
+    """วางผลจาก read_pages เป็นข้อความล่องหนลงเอกสารเดิม (บุ๊กมาร์ก ฟอร์ม ลิงก์ อยู่ครบ). คืนหน้าที่เปลี่ยน.
+    again = แทนข้อความล่องหนชุดเดิม (หน้าที่รอบใหม่อ่านไม่ได้อะไรเลย: คงชุดเดิมไว้)."""
     changed = []
     for r in reads:
         if not r.lines:
@@ -633,6 +709,12 @@ def apply_reads(doc: pymupdf.Document, reads: list[PageRead], dpi: int = 300) ->
             except ValueError as e:
                 r.kind, r.error, r.lines = "error", str(e), []
                 continue
+            page = doc[r.page]
+        if again:
+            if r.kind == "images":
+                remove_ocr_text(page, r.rects)
+            else:
+                strip_hidden(page)
             page = doc[r.page]
         _add_invisible_text(page, r.lines, 72 / dpi)
         changed.append(r.page)
@@ -660,7 +742,7 @@ def ocr_document(
     doc: pymupdf.Document,
     tessdata: str,
     exe: str | None = None,
-    language: str = "tha+eng",
+    language: str = ocrlang.AUTO,
     dpi: int = 300,
     force: bool = False,
     min_conf: float = 30.0,
@@ -691,7 +773,7 @@ def ocr_document(
         pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
         pix.set_dpi(dpi, dpi)
         try:
-            data, raw = _ocr_page_builtin(pix, tessdata, language)
+            data, raw = _ocr_page_builtin(pix, tessdata, "tha+eng" if language == ocrlang.AUTO else language)
             _swap_content(out[i], pymupdf.open("pdf", data))
         except Exception as e:
             texts.append("")

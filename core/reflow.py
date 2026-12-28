@@ -16,6 +16,7 @@ from functools import lru_cache
 
 import pymupdf
 
+from . import widefont
 from .thaitext import _CLUSTER, fix_new_fonts, html_escape, tokenize
 
 _THAI = re.compile(r"[\u0e00-\u0e7f]")
@@ -119,6 +120,8 @@ def run_font(fonts: dict, key, ch: str, base: float, k: float) -> tuple[bytes, f
     size = (key[3] if key else base) * k
     if f[4] and (ch in f[7] if len(f) > 7 else _THAI.match(ch)):
         return f[4], size * (f[6] if len(f) > 6 else 1.0), True
+    if widefont.is_wide(ch) and widefont.lacks(_font(f[0]), ch):
+        return widefont.full(), size, True
     return f[0], size * (f[5] if len(f) > 5 and f[5] else 1.0), False
 
 
@@ -525,6 +528,8 @@ def compose(page, text: str, sf, rows: list, base: float, k: float, color):
     """วางแถวที่ให้มาบนหน้าเปล่าขนาดเท่า page ณ พิกัดของแผน -> (เอกสาร 1 หน้า, ฟอนต์ที่ใช้) หรือ (None, [])."""
     css, files, cls, items = ["body,p{margin:0;padding:0;white-space:pre;}"], {}, {}, []
 
+    wide = frozenset(c for r in rows for c in text[r.a:r.z] if widefont.is_wide(c))
+
     def family(fb, ext):
         h = hashlib.md5(fb).hexdigest()[:12]
         if h not in files:
@@ -535,7 +540,9 @@ def compose(page, text: str, sf, rows: list, base: float, k: float, color):
     def style(i, s):
         key = sf.styles[i]
         fb, size, th = run_font(sf.fonts, key, text[i], base, k * s)
-        c = (key, th, s)
+        if fb is widefont.full():                        # จีน/ญี่ปุ่น/เกาหลี: ฝังเฉพาะตัวที่ใช้
+            fb = widefont.mini(wide, *(key[1:3] if key else (False, False)))
+        c = (key, th, s, fb if th else None)
         if c not in cls:
             f = sf.fonts.get(key) or next(iter(sf.fonts.values()))
             col = "#%02x%02x%02x" % tuple(int(v * 255) for v in (key[4] if key else color)[:3])

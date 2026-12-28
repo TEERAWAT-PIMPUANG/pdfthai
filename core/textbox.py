@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import fontstyle, i18n
+from . import fontstyle, i18n, widefont
 from .pagetree import flat_rect
 from .paths import app_dir
 from .thaitext import fix_new_fonts, thai_runs, wrap_text
@@ -183,7 +183,10 @@ def put_html(tp, rect: pymupdf.Rect, text: str, st: TBStyle, css: str, arch, dec
     start = doc.xref_length()
     for k in (1.0, 0.94, 0.85, 0.7):             # วัดคลาดเคลื่อน (ฟอนต์สำรอง) -> ตัดให้แคบลงอีก
         body, _head = _raised(_wrapped(text, (rect.width - HTML_DX) * k, st), st)
-        spare, _ = tp.insert_htmlbox(rect, deco(body), css=css, archive=arch, scale_low=1)
+        h, c, more = widefont.in_html(deco(body), css, [_font_file(st.usable_font())])
+        for fb, name in more:
+            arch.add(fb, name)
+        spare, _ = tp.insert_htmlbox(rect, h, css=c, archive=arch, scale_low=1)
         if spare >= 0:
             break
     if _THAI.search(text) or max(text, default="") > "\uffff":

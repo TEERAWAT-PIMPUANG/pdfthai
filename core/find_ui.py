@@ -303,7 +303,7 @@ class FindPanel(QWidget):
             more = [tr(f"แสดง {LIMIT} จาก {len(f.hits)} แห่ง")] if len(f.hits) > LIMIT else []
             ps = f.unread or f.pics
             if f.done and ps:
-                more.append(tr(f"หน้า {pages_text(ps)} มีภาพที่ยังไม่ได้อ่าน — กด OCR ภาษาไทย (Ctrl+R) แล้วจะค้นให้ใหม่"))
+                more.append(tr(f"หน้า {pages_text(ps)} มีภาพที่ยังไม่ได้อ่าน — กด OCR (Ctrl+R) แล้วจะค้นให้ใหม่"))
             for t in more:
                 x = QListWidgetItem(t); x.setData(Qt.UserRole, (f, None)); self.list.addItem(x)
         self.list.setCurrentRow(min(row, self.list.count() - 1)); self.list.verticalScrollBar().setValue(keep)

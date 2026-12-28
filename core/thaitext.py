@@ -13,6 +13,8 @@ from functools import lru_cache
 
 import pymupdf
 
+from . import widefont
+
 # MuPDF ตัดวรรณยุกต์ที่ถูกจัดตำแหน่งทิ้งเมื่อเปิด MEDIABOX_CLIP -> ปิดไว้เสมอ
 FLAGS_TEXT = pymupdf.TEXTFLAGS_TEXT & ~pymupdf.TEXT_MEDIABOX_CLIP
 FLAGS_SEARCH = pymupdf.TEXTFLAGS_SEARCH & ~pymupdf.TEXT_MEDIABOX_CLIP
@@ -188,6 +190,8 @@ def insert_text_box(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str,
     doc = page.parent
     start = doc.xref_length()
     fonts = [(font_bytes, font_file), *extra_fonts]
+    html, css, more = widefont.in_html(html, css, [fb for fb, _fn in fonts])
+    fonts += more
     arch = pymupdf.Archive()
     for fb, fn in fonts:
         arch.add(fb, fn)

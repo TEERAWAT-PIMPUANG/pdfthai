@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pymupdf
 
-from .ocr import _run_tesseract_tsv, clean_thai
+from . import ocrlang
+from .ocr import _other_language, _run_tesseract_tsv, clean_thai
 from .objects import ImgObj, delete_object, place_object, render_object
 from .paths import app_dir
 
@@ -65,7 +66,8 @@ def _join(ws, mh) -> str:
     for a, b in zip(ws, ws[1:]):
         ta, tb = bool(th.search(a["text"])), bool(th.search(b["text"]))
         gap = b["x"] - (a["x"] + a["w"])
-        if (not ta and not tb) or ta != tb or gap > 0.4 * mh:
+        wide = [bool(re.match(f"[{ocrlang.NO_SPACE}]", c)) for c in (a["text"][-1], b["text"][0])]       # จีน/ญี่ปุ่นเขียนติดกัน
+        if (gap > (0.8 if all(wide) else 0.25) * mh) if any(wide) else (not ta and not tb) or ta != tb or gap > 0.4 * mh:
             out += " "
         out += b["text"]
     from .thaifix import fix_thai
@@ -88,7 +90,7 @@ def _ink_color(pix: pymupdf.Pixmap, boxes) -> tuple:
     return tuple(statistics.median(v[k] for v in dark) / 255 for k in range(3))
 
 
-def recognize(page: pymupdf.Page, obj: ImgObj, exe: str, tessdata: str, lang: str = "tha+eng") -> ObjText | None:
+def recognize(page: pymupdf.Page, obj: ImgObj, exe: str, tessdata: str, lang: str = ocrlang.AUTO) -> ObjText | None:
     """OCR รูปหนึ่งรูป. คืน None ถ้าไม่พบตัวอักษร."""
     return recognize_pix(render_pix(page, obj), obj, exe, tessdata, lang)
 
@@ -100,9 +102,13 @@ def render_pix(page: pymupdf.Page, obj: ImgObj) -> pymupdf.Pixmap:
     return white
 
 
-def recognize_pix(white: pymupdf.Pixmap, obj: ImgObj, exe: str, tessdata: str, lang: str = "tha+eng") -> ObjText | None:
+def recognize_pix(white: pymupdf.Pixmap, obj: ImgObj, exe: str, tessdata: str, lang: str = ocrlang.AUTO) -> ObjText | None:
     """ส่วน OCR ที่ไม่แตะเอกสาร — รันในเธรดแยกได้ (หน้าจอไม่ค้าง แสดงความคืบหน้าได้)."""
-    words = _run_tesseract_tsv(white, exe, tessdata, lang, page_mode=False)
+    base, more, auto = ocrlang.plan(lang)
+    read = lambda p, k: _run_tesseract_tsv(p, exe, tessdata, k, page_mode=False)
+    words = read(white, base)
+    for k in (k for k in more if k in ocrlang.have(tessdata)):
+        words = _other_language(white, words, read, k, auto)
     words = [w for w in words if w["conf"] >= 10 and w["text"].strip()]
     if not words:
         return None

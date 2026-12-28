@@ -59,7 +59,7 @@ def upright_paras(doc: pymupdf.Document, index: int) -> list:
     back = doc[index].derotation_matrix
     old = lambda r: (pymupdf.Rect(r) * back).normalize()
     return [SimpleNamespace(bbox=old(pa.bbox), frame=old(pa.bbox), kept=None, text=pa.text,
-                            lines=[SimpleNamespace(bbox=old(ln.bbox), lead="", text=ln.text, xs=[]) for ln in pa.lines])
+                            lines=[SimpleNamespace(bbox=old(ln.bbox), lead="", text=ln.text, xs=[], ocr=ln.ocr) for ln in pa.lines])
             for pa in paragraphs_on_page(seen(doc[index]))]
 
 

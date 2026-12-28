@@ -48,7 +48,8 @@ from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, ran
 from core.objects import (delete_object, effective_dpi, fit_rect, image_objects, object_at, paste_image, photo, pixel_size,
                           place_object, render_object, resample_object)
 from core.image_ui import ImagePanel
-from core import i18n
+from core import i18n, ocr_ui, ocrlang
+from core.ocr_ui import LangRow, OcrPanel
 from core import onscreen, recent, recovery, safefile, start_ui
 from core import dialogs
 from core.i18n import tr, trs
@@ -123,9 +124,11 @@ class OcrWorker(QThread):
     finished_ok = Signal(list)                     # ต่อไฟล์: dict(reads, done) | dict(out, log, done)
     failed = Signal(str)
 
-    def __init__(self, datas, tessdata, exe):
+    def __init__(self, datas, tessdata, exe, langs=None, again=False, page=None):
+        """langs = ภาษาต่อไฟล์, again = อ่านซ้ำหน้าที่เคยอ่านแล้ว, page = datas เป็นสำเนาของหน้านี้หน้าเดียว."""
         super().__init__()
         self.datas, self.tessdata, self.exe = datas, tessdata, exe
+        self.langs, self.again, self.page = langs or [ocrlang.AUTO] * len(datas), again, page
         self.cancel = False
         from core.ocr import OcrJob
         self.job = OcrJob()
@@ -140,14 +143,14 @@ class OcrWorker(QThread):
             docs = [pymupdf.open("pdf", b) for b in self.datas]; self.datas = []      # อ่านเสร็จแล้วสำเนาทุกไฟล์ไม่ค้างในแรม
             if self.exe:
                 cb = lambda *a: (self.progressed.emit(*a), not self.cancel)[1]
-                res = read_pages(docs, self.tessdata, self.exe, progress=cb, job=self.job)
-                self.finished_ok.emit([{"reads": r, "done": len(r) == d.page_count}
-                                       for d, r in zip(docs, res)])
+                res = read_pages(docs, self.tessdata, self.exe, self.langs, progress=cb, job=self.job, again=self.again)
+                self.finished_ok.emit([{"reads": r, "done": len(r) == d.page_count, "lang": k, "again": self.again, "page": self.page}
+                                       for d, r, k in zip(docs, res, self.langs)])
                 return
             total, base, out = sum(d.page_count for d in docs), 0, []     # สำรอง: ไม่มี tesseract.exe
             for k, d in enumerate(docs):
                 cb = lambda i, n, m, k=k, b=base: (self.progressed.emit(b + i, total, k, (b + i) / total), not self.cancel)[1]
-                o, _text, log = ocr_document(d, self.tessdata, None, progress=cb)
+                o, _text, log = ocr_document(d, self.tessdata, None, self.langs[k], progress=cb)
                 out.append({"out": o, "log": log, "done": not self.cancel})
                 base += d.page_count
             self.finished_ok.emit(out)
@@ -162,6 +165,7 @@ class PageOcrWorker(QThread):
     def __init__(self, st, index, png, tessdata, exe):
         super().__init__()
         self.st, self.index, self.png, self.tessdata, self.exe = st, index, png, tessdata, exe
+        self.lang = st.language
         from core.ocr import OcrJob
         self.job = OcrJob()
 
@@ -169,7 +173,7 @@ class PageOcrWorker(QThread):
         from core.ocr import ocr_png_lines
         self.job.begin()
         try:
-            self.done.emit(self.st, self.index, ocr_png_lines(self.png, self.tessdata, self.exe), "")
+            self.done.emit(self.st, self.index, ocr_png_lines(self.png, self.tessdata, self.exe, self.lang), "")
         except Exception as e:
             self.done.emit(self.st, self.index, [], str(e))
 
@@ -179,9 +183,9 @@ class ObjOcrWorker(QThread):
     step = Signal(int)                 # เริ่มรูปที่ k
     done = Signal(list, list)          # ผล, ข้อผิดพลาด
 
-    def __init__(self, jobs, exe, tessdata):
+    def __init__(self, jobs, exe, tessdata, lang=ocrlang.AUTO):
         super().__init__()
-        self.jobs, self.exe, self.tessdata, self.cancel = jobs, exe, tessdata, False
+        self.jobs, self.exe, self.tessdata, self.cancel, self.lang = jobs, exe, tessdata, False, lang
 
     def run(self):
         from core import scan2text
@@ -191,7 +195,7 @@ class ObjOcrWorker(QThread):
                 break
             self.step.emit(k)
             try:
-                ot = scan2text.recognize_pix(pix, ob, self.exe, self.tessdata)
+                ot = scan2text.recognize_pix(pix, ob, self.exe, self.tessdata, self.lang)
                 if ot and ot.segments:
                     out.append(ot)
             except Exception as ex:
@@ -206,7 +210,7 @@ class ImageOcrWorker(QThread):
     def __init__(self, st, index, jobs, tessdata, exe):
         super().__init__()
         self.st, self.index, self.jobs, self.tessdata, self.exe = st, index, jobs, tessdata, exe
-        self.cancelled = False
+        self.cancelled, self.lang = False, st.language
         from core.ocr import OcrJob
         self.job = OcrJob()
 
@@ -218,7 +222,7 @@ class ImageOcrWorker(QThread):
             if self.cancelled:
                 break
             try:
-                lines = ocr_image_lines(pix, rect, self.tessdata, self.exe)
+                lines = ocr_image_lines(pix, rect, self.tessdata, self.exe, self.lang)
                 if lines:
                     out.append((rect, lines))
             except Exception as e:
@@ -2373,6 +2377,12 @@ class DocTab:
         self.copies_to: Path | None = None      # โฟลเดอร์ที่ 'บันทึกเป็นอีกไฟล์' ครั้งก่อนเก็บไว้
         self.ocr_worker = None          # OCR อัตโนมัติที่กำลังอ่านหน้าของแท็บนี้
         self.auto_ocr_tried: set = set()   # หน้าที่ลอง OCR อัตโนมัติแล้ว (ไม่ทำซ้ำ)
+        self.ocr_langs: list | None = None      # ภาษาที่ผู้ใช้เลือกให้ไฟล์นี้ (None = อัตโนมัติ)
+        self.ocr_reads: dict = {}       # รหัสหน้า (page_keys) -> อ่านไปแล้วอย่างไร (ocr_ui.Read)
+
+    @property
+    def language(self) -> str:
+        return "+".join(self.ocr_langs) if self.ocr_langs else ocrlang.AUTO
 
     @property
     def dirty(self) -> bool:
@@ -2998,7 +3008,7 @@ class MainWindow(QMainWindow):
 
     def _adopt(self, src: "DocTab", page: int = 0, zoom: float | str | None = None, title: str = ""):
         t = self._new_tab(title or (src.path.name if src.path else "ไม่มีชื่อ"))
-        for k in ("doc", "path", "history", "redo", "base_msg", "dirty", "security", "auto_ocr_tried"):
+        for k in ("doc", "path", "history", "redo", "base_msg", "dirty", "security", "auto_ocr_tried", "ocr_langs", "ocr_reads"):
             setattr(t, k, getattr(src, k))
         for k in ("page_ids", "page_keys", "ocr_review", "layer_pref", "boxes"):
             setattr(t.viewer, k, getattr(src.viewer, k))
@@ -3067,7 +3077,9 @@ class MainWindow(QMainWindow):
         self.a_rot_r = self._act("หมุนขวา", lambda: self.rotate(90), "Ctrl+Shift+=", "rotr")
         self.a_delete = self._act("ลบหน้า", self.delete_pages, None, "trash", "ลบหน้าที่เลือกในแถบหน้า (หรือหน้าปัจจุบัน)")
         self.a_blank = self._act("แทรกหน้าว่าง", self.insert_blank, None, "blank")
-        self.a_ocr = self._act("OCR ภาษาไทย", self.run_ocr, "Ctrl+R", "ocr", "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้")
+        self.a_ocr_lang = self._act("ภาษา OCR / อ่านซ้ำ…", self.show_ocr_panel, None, "globe",
+                                    "ดูว่าหน้านี้อ่านเป็นภาษาอะไร เลือกภาษา (จีน ญี่ปุ่น เกาหลี เวียดนาม) แล้วอ่านซ้ำเฉพาะหน้านี้หรือทั้งไฟล์")
+        self.a_ocr = self._act("OCR", self.run_ocr, "Ctrl+R", "ocr", "ทำให้ไฟล์สแกนค้นหา/คัดลอกข้อความได้")
         self.a_ocr_all = self._act("OCR ทุกแท็บที่เปิดอยู่", self.run_ocr_all, "Ctrl+Shift+R", None,
                                    "อ่านทุกไฟล์ที่เปิดอยู่ในหน้าต่างนี้ในครั้งเดียว — หน้าที่มีข้อความแล้วข้าม")
         self.a_compress = self._act("ลดขนาดไฟล์", self.compress, None, "shrink")
@@ -3124,7 +3136,7 @@ class MainWindow(QMainWindow):
         self.doc_actions = [self.a_print, self.a_replace, self.a_stamp, self.a_security, self.a_clean, self.a_watermark, self.a_hf,
                             self.a_clearform, self.a_save, self.a_saveas, self.a_saveother, self.a_saveall, self.a_close, self.a_close_all, self.a_insert,
                             self.a_extract, self.a_rot_l, self.a_rot_r, self.a_delete, self.a_blank,
-                            self.a_ocr, self.a_compress, self.a_repair, self.a_txt, self.a_img,
+                            self.a_ocr, self.a_ocr_lang, self.a_compress, self.a_repair, self.a_txt, self.a_img,
                             self.a_insert_img, self.a_paste, self.a_props, self.a_folder, self.a_detach, self.a_prev, self.a_next, self.a_first, self.a_last, self.a_goto, self.a_zin, self.a_zout, self.a_fit, self.a_fit_page, self.a_actual, self.a_history,
                             *self.mode_actions.values()]
 
@@ -3219,7 +3231,7 @@ class MainWindow(QMainWindow):
         for a in (self.a_rot_l, self.a_rot_r, None, self.a_insert, self.a_blank, self.a_extract, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu(tr("เครื่องมือ"))
-        for a in (self.a_compare, None, self.a_ocr, self.a_ocr_all, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
+        for a in (self.a_compare, None, self.a_ocr, self.a_ocr_all, self.a_ocr_lang, self.a_watermark, self.a_hf, self.a_clearform, None, self.a_compress, self.a_repair):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu(tr("ช่วยเหลือ"))
         self.a_check_upd = self._act("ตรวจสอบอัปเดต…", lambda: self.check_update(manual=True))
@@ -3316,6 +3328,7 @@ class MainWindow(QMainWindow):
         self.ocr_menu = QMenu("OCR", self)
         self.ocr_menu.addAction(tr("OCR ไฟล์นี้ (ทุกหน้า)"), self.run_ocr)
         self.ocr_menu.addAction(self.a_ocr_all)
+        self.ocr_menu.addSeparator(); self.ocr_menu.addAction(self.a_ocr_lang)
         self.ocr_btn = tool(self.a_ocr, self.ocr_menu)
         sep()
         self.a_all = QAction(chrome.icon("more"), tr("ทั้งหมด"), self)
@@ -3441,7 +3454,7 @@ class MainWindow(QMainWindow):
                              self.a_merge, self.a_img2pdf, self.a_watermark, self.a_hf])],
             [("ไฟล์", [self.a_open, self.a_recent, self.a_save, self.a_saveas, self.a_saveother, self.a_print, self.a_compare, self.a_props,
                       self.a_folder, self.a_detach, self.a_close])],
-            [("สแกนและส่งออก", [self.a_ocr, self.a_ocr_all, self.a_txt, self.a_img, self.a_compress, self.a_repair]),
+            [("สแกนและส่งออก", [self.a_ocr, self.a_ocr_all, self.a_ocr_lang, self.a_txt, self.a_img, self.a_compress, self.a_repair]),
              ("ลงนามและปกป้อง", [self.a_stamp, self.a_clearform, self.a_security, self.a_clean, ma["redact"]])],
         ]
         footer = [
@@ -3643,6 +3656,7 @@ class MainWindow(QMainWindow):
             self.thumbs.setCurrentRow(i, QItemSelectionModel.NoUpdate)
             self.thumbs.blockSignals(False)
             self._mark_viewing(i)
+        QTimer.singleShot(250, self, self._ocr_sync)
 
     def _mark_viewing(self, i):
         """ภาพย่อหน้าที่กำลังดู: กรอบเน้น + ข้อความ "· กำลังดู" (ไม่บอกด้วยสีอย่างเดียว)."""
@@ -3664,6 +3678,8 @@ class MainWindow(QMainWindow):
             self.viewer.select_obj(None)
             self.viewer.select_para(None)
             self.viewer.edge_hover = None
+        if key != self.mode and self._ocr_open():      # เปลี่ยนเครื่องมือ = ไปแผงของเครื่องมือนั้น
+            self._insp_w = None; self._insp_slot.removeWidget(self.ocr_panel); self.ocr_panel.hide()
         self.mode = key
         self.viewer.mode = key
         if hasattr(self, "edit_bar") and not self.viewer.inline_active():
@@ -3726,7 +3742,7 @@ class MainWindow(QMainWindow):
                 or getattr(self, "_auto_ocr_worker", None) is not None or getattr(self, "_quiet_ocr", False)
                 or (self.busy_active() and self.busy.modal)):
             return
-        i = st.viewer._current
+        i = st.viewer.current
         if not (0 <= i < st.doc.page_count) or i in st.auto_ocr_tried:
             return
         st.auto_ocr_tried.add(i)
@@ -3851,6 +3867,7 @@ class MainWindow(QMainWindow):
         rv = [pymupdf.Rect(b) * (72 / 300) for ln in lines for b in ln.get("review", [])]
         if rv:
             st.viewer.ocr_review[i] = st.viewer.ocr_review.get(i, []) + rv
+        st.ocr_reads[st.viewer.page_keys[i]] = ocr_ui.note(st.language, lines)
         self._changed(f"OCR อัตโนมัติ หน้า {i + 1}: อ่านตัวหนังสือในรูปได้ {len(lines)} บรรทัด — คลิกข้อความเพื่อแก้ได้เลย",
                       rebuild=False, pages=[i], st=st)
         self.log(TAG_WARN, f"ตรวจทานผลเสมอ — คำที่อ่านไม่ชัด {len(rv)} จุด มีป้าย [ตรวจ] กำกับบนหน้า", show=False)
@@ -3862,7 +3879,7 @@ class MainWindow(QMainWindow):
 
     def _cancel_auto_ocr(self, w):
         self._stop_ocr(w)
-        self.state_label.setText(tr(f"[ยกเลิก] หยุดอ่าน OCR หน้า {w.index + 1} — อ่านทีหลังได้ที่ปุ่ม OCR ภาษาไทย"))
+        self.state_label.setText(tr(f"[ยกเลิก] หยุดอ่าน OCR หน้า {w.index + 1} — อ่านทีหลังได้ที่ปุ่ม OCR"))
 
     def _leave_ocr(self, st):
         """แท็บกำลังไปจากหน้าต่างนี้ (ปิด / แยกหน้าต่าง) ระหว่างที่หน้าของมันถูกอ่าน OCR อยู่: หยุดอ่านและเก็บการ์ด
@@ -3906,8 +3923,10 @@ class MainWindow(QMainWindow):
                 st.viewer.ocr_review[i] = [pymupdf.Rect(b) * k for ln in lines for b in ln.get("review", [])]
                 n_fix = sum(1 for ln in lines if ln.get("fixed"))
                 n_rev = len(st.viewer.ocr_review[i])
-                self._changed(f"OCR อัตโนมัติ หน้า {i + 1}: อ่านได้ {len(lines)} บรรทัด — คลิกข้อความเพื่อแก้ได้เลย",
+                info = st.ocr_reads[st.viewer.page_keys[i]] = ocr_ui.note(st.language, lines)
+                self._changed(f"OCR อัตโนมัติ หน้า {i + 1}: อ่านได้ {len(lines)} บรรทัด ({ocrlang.label(info.langs)}) — คลิกข้อความเพื่อแก้ได้เลย",
                               rebuild=False, pages=[i], st=st)
+                self._ocr_sync()
                 if n_fix:
                     self.log(TAG_INFO, f"เติมวรรณยุกต์/สระที่ OCR อ่านหล่นให้ {n_fix} บรรทัด (เทียบพจนานุกรม)")
                 self.log(TAG_WARN, f"ตรวจทานผลเสมอ — คำที่อ่านไม่ชัด {n_rev} จุด มีป้าย [ตรวจ] กำกับบนหน้า", show=False)
@@ -4104,7 +4123,7 @@ class MainWindow(QMainWindow):
             return
         n = len(jobs)
         mps = [pix.width * pix.height / 1e6 for pix, _ in jobs]
-        wk = ObjOcrWorker(jobs, self.tess_exe, self.tessdata)
+        wk = ObjOcrWorker(jobs, self.tess_exe, self.tessdata, self.cur.language)
         prog = {"k": 0, "t": time.monotonic(), "t00": time.monotonic(), "res": None}
         loop = QEventLoop()
 
@@ -4610,7 +4629,7 @@ class MainWindow(QMainWindow):
     def _marks_now(st) -> dict:
         """สิ่งที่จำคู่กับไฟล์แต่ละขั้น: เลขประจำหน้า, ป้าย [ตรวจ] ของ OCR (พิกัดเปลี่ยนเมื่อปรับหน้าที่หมุนไว้ให้ตรง) และขนาดกรอบที่ลากไว้."""
         return {"keys": list(st.viewer.page_keys), "review": {i: list(v) for i, v in st.viewer.ocr_review.items()},
-                "boxes": {i: list(v) for i, v in st.viewer.boxes.items()}}
+                "boxes": {i: list(v) for i, v in st.viewer.boxes.items()}, "reads": dict(st.ocr_reads)}
 
     def _rollback(self, st: DocTab | None = None):
         """ทำไม่สำเร็จกลางทาง: คืนไฟล์ก่อนแก้ทั้งไฟล์ (ไม่ให้เหลือของที่แก้ไปครึ่งเดียว และไม่ทิ้งขั้นว่างไว้ในประวัติ)."""
@@ -4618,7 +4637,7 @@ class MainWindow(QMainWindow):
         e = st.history.pop()
         st.doc, st.viewer.new_keys = pymupdf.open("pdf", e["data"]), e.get("keys")
         self._reload(st)
-        st.viewer.ocr_review, st.viewer.boxes, st.viewer._lines = e.get("review", {}), e.get("boxes", {}), {}
+        st.viewer.ocr_review, st.viewer.boxes, st.viewer._lines, st.ocr_reads = e.get("review", {}), e.get("boxes", {}), {}, e.get("reads", {})
         self._refresh_comments()
         self._update_ui()
 
@@ -4799,7 +4818,7 @@ class MainWindow(QMainWindow):
             e = src.pop()
             dst.append({"data": cur, "msg": e["msg"], **marks, **({"auto": e["auto"]} if "auto" in e else {})})
             cur = data = e["data"]
-            marks = {k: e[k] for k in ("keys", "review", "boxes") if k in e}
+            marks = {k: e[k] for k in ("keys", "review", "boxes", "reads") if k in e}
             if not ("auto" in e and abs(steps) > 1):
                 done.append(e["msg"] or "แก้ไข")
         if data is None:
@@ -4813,7 +4832,7 @@ class MainWindow(QMainWindow):
         self.log(TAG_OK, msg)
         self.state_label.setText(tr(f"{msg} — กด Ctrl+Z / Ctrl+Y หรือคลิกในแผงประวัติเพื่อย้อน/ทำซ้ำ"))
         self._reload(st)
-        st.viewer.ocr_review, st.viewer.boxes, st.viewer._lines = marks.get("review", {}), marks.get("boxes", {}), {}
+        st.viewer.ocr_review, st.viewer.boxes, st.viewer._lines, st.ocr_reads = marks.get("review", {}), marks.get("boxes", {}), {}, marks.get("reads", {})
         self._refresh_comments()
         self._refresh_history()
         self._update_ui()
@@ -4988,7 +5007,7 @@ class MainWindow(QMainWindow):
                 self.state_label.setText(tr("[มีลายเซ็นดิจิทัล] เปิดไฟล์แล้ว — แก้แล้วบันทึก ลายเซ็นจะใช้ไม่ได้"))
         scanned = sum(1 for p in self.doc if page_needs_ocr(p))
         if scanned:
-            self.log(TAG_INFO, f"มี {scanned} หน้าที่เป็นภาพ — ใช้ 'OCR ภาษาไทย' เพื่อให้ค้นหาได้")
+            self.log(TAG_INFO, f"มี {scanned} หน้าที่เป็นภาพ — ใช้ 'OCR' เพื่อให้ค้นหาได้")
         self.viewer.set_doc(self.doc)
         self.thumbs.load(self.doc)
         self._update_ui()
@@ -6199,6 +6218,8 @@ class MainWindow(QMainWindow):
         field = self._ff()
         editing = isinstance(self.viewer.inline, TextBoxEditor) and not self.viewer.inline.closed if self.cur else False
         sel = None if editing else self._tb_selected()
+        if self._ocr_open() and not (field or editing or sel):       # แผงภาษา OCR อยู่จนกว่าจะปิด เลือกของอื่น หรือเปลี่ยนเครื่องมือ
+            return False
         if self.mode == "edittext" and not (field or editing or sel):
             if self.cur and not self.viewer.inline_active():
                 self._edit_bar_idle()          # เลิกเลือกกล่องแล้ว: กลับเป็นแผงแก้ข้อความ
@@ -6932,15 +6953,76 @@ class MainWindow(QMainWindow):
             f.status.setText(tr("[ว่าง] ไม่มีค่าให้ปรับตอนนี้"))
         self._set_inspector(f)
 
+    # ---- แผงภาษา OCR (core/ocr_ui.py)
+    def show_ocr_panel(self):
+        """แผงขวา: หน้านี้อ่านเป็นภาษาอะไร เลือกภาษาแล้วอ่านซ้ำ."""
+        if not self.cur or not self.doc:
+            return
+        if not self.tess_exe or not self.tessdata:
+            QMessageBox.warning(self, APP_NAME, tr("เลือกภาษาไม่ได้ — ไม่พบ Tesseract หรือโมเดลภาษาในโฟลเดอร์โปรแกรม"))
+            return
+        self.viewer.finish_inline()
+        if getattr(self, "ocr_panel", None) is None:
+            self.ocr_panel = p = OcrPanel(ocrlang.have(self.tessdata))
+            p.read.connect(self._read_again); p.closed.connect(self._close_ocr_panel)
+        if not self.props_on:                 # ผู้ใช้สั่งเปิดแผงนี้เอง: แผงขวาที่ปิด/พับไว้ต้องออกมา ไม่ใช่กดแล้วเงียบ
+            self.a_panel.setChecked(True); self.props_on or self._set_props_on(True)
+        if self.props_collapsed:
+            self._set_props_collapsed(False)
+        self._set_inspector(self.ocr_panel)
+        self._ocr_sync()
+
+    def _close_ocr_panel(self):
+        if self._ocr_open():
+            self._insp_w = None; self._insp_slot.removeWidget(self.ocr_panel); self.ocr_panel.hide()
+        self._edit_bar_idle()
+
+    def _ocr_open(self) -> bool:
+        p = getattr(self, "ocr_panel", None)
+        return p is not None and self._insp_w is p
+
+    def _ocr_sync(self):
+        """แผงภาษา/แถวภาษาตามหน้าและไฟล์ที่กำลังดู."""
+        if not self.cur or not self.doc:
+            return
+        if not self._ocr_open():
+            return self._lang_row_sync() if self.mode == "edittext" else None
+        st = self.cur; i = max(0, min(st.viewer.current, st.doc.page_count - 1))
+        key = st.viewer.page_keys[i]
+        self.ocr_panel.show_page((id(st), key), i + 1, st.doc.page_count, st.ocr_reads.get(key), st.ocr_langs)
+
+    def _read_again(self, langs: list, whole: bool):
+        """ปุ่ม 'อ่านซ้ำ' ในแผงภาษา."""
+        st = self.cur
+        if not st or not st.doc:
+            return
+        self._start_ocr([st], many=False, again=langs, page=None if whole else st.viewer.current)
+
+    def _lang_row_sync(self):
+        """แถว 'อ่านเป็น …' ในแผงแก้ข้อความ (ตอนยังไม่ได้เลือกย่อหน้า) — เฉพาะหน้าที่ข้อความมาจาก OCR."""
+        st, f = self.cur, self._insp_w
+        if not st or not st.doc or not hasattr(f, "lang") or not self.tess_exe or not self.tessdata:
+            return
+        i = max(0, min(st.viewer.current, st.doc.page_count - 1))
+        ocr = any(ln.ocr for p in st.viewer.paras_on(i) for ln in p.lines)
+        want = (ocr, st.ocr_reads.get(st.viewer.page_keys[i])) if ocr else None
+        if f.lang and f.lang[0] == want:
+            return
+        if f.lang:
+            f.layout().removeWidget(f.lang[1]); f.lang[1].hide(); f.lang[1].deleteLater(); f.lang = None
+        if want:
+            f.lang = want, LangRow(want[1], self.show_ocr_panel)
+            f.layout().insertWidget(2, f.lang[1])
+
     def _edit_bar_idle(self):
         if not self.cur:
             self.edit_bar.hide()
             return
         if self.mode != "edittext":
-            if not self._tb_sync():
+            if not self._tb_sync() and not self._ocr_open():
                 self._props_idle()
             return
-        if self._img_sync():
+        if self._img_sync() or self._ocr_open():
             return
         f = QFrame()
         fb = QComboBox(); fb.addItem(tr("ฟอนต์: อัตโนมัติ (แนะนำ)"))
@@ -6955,7 +7037,9 @@ class MainWindow(QMainWindow):
         style = chrome.StyleRow(); style.setEnabled(False)
         chrome.build_inspector(f, "ข้อความ", "ยังไม่ได้เลือกย่อหน้า", ws[0], ws[1], ws[2], style, ws[3], ws[4],
                                status, hint, *bs)
+        f.lang = None
         self._set_inspector(f)
+        self._lang_row_sync()
 
     def _build_update_bar(self):
         bar = chrome.tool_bar(tr("อัปเดต"), "updbar"); bar.setMovable(False)
@@ -7127,7 +7211,8 @@ class MainWindow(QMainWindow):
         if sts:
             self._start_ocr(sts, many=True)
 
-    def _start_ocr(self, sts, many):
+    def _start_ocr(self, sts, many, again: list | None = None, page=None):
+        """again = อ่านซ้ำด้วยภาษาชุดนี้ ([] = อัตโนมัติ), page = เฉพาะหน้านั้น."""
         if not self.tessdata:
             QMessageBox.warning(self, APP_NAME, tr("ไม่พบโมเดลภาษาไทย\nวางไฟล์ tha.traineddata ในโฟลเดอร์ tessdata ข้างโปรแกรม"))
             return
@@ -7141,11 +7226,13 @@ class MainWindow(QMainWindow):
         if w0 is not None and not w0.cancelled:      # OCR อัตโนมัติอ่านหน้าเดียวกันอยู่: หยุดก่อน ไม่ให้ข้อความซ้อน 2 ชุด
             self._cancel_auto_ocr(w0)
         names = [st.path.name if st.path else tr("ไม่มีชื่อ") for st in sts]
-        total = sum(st.doc.page_count for st in sts)
-        self.worker = wk = OcrWorker([st.doc.tobytes() for st in sts], self.tessdata, self.tess_exe)
+        docs = [st.doc if page is None else copy_pages(st.doc, [page]) for st in sts]
+        total = sum(d.page_count for d in docs)
+        self.worker = wk = OcrWorker([d.tobytes() for d in docs], self.tessdata, self.tess_exe,
+                                       [st.language if again is None else "+".join(again) or ocrlang.AUTO for st in sts], again is not None, page)
         self._ocr_run = (sts, names, many)
         t0 = time.monotonic()
-        per = OcrEta.expect(max(OcrEta.page_mp(p) for st in sts for p in st.doc)) if total <= 50 else OcrEta.expect(8.7)
+        per = OcrEta.expect(max(OcrEta.page_mp(p) for d in docs for p in d)) if total <= 50 else OcrEta.expect(8.7)
         prog = {"n": 0, "k": 0, "f": 0.0, "shown": 0.0, "t": t0}
 
         def cancel():
@@ -7199,6 +7286,8 @@ class MainWindow(QMainWindow):
             if state == "cancel":
                 self.log(TAG_WARN, "OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร")
                 self.state_label.setText(tr("[ยกเลิก] OCR ถูกยกเลิก — ไม่เปลี่ยนแปลงเอกสาร"))
+            elif state == "none" and self.worker.again:
+                self.log(TAG_WARN, "[ไม่เจอตัวหนังสือ] อ่านซ้ำแล้วไม่พบตัวหนังสือในภาพ — ข้อความเดิมอยู่ครบ ไฟล์ไม่ถูกแก้")
             elif state == "none":
                 self.log(TAG_INFO, "ไม่มีหน้าที่ต้องอ่าน — ทุกหน้ามีข้อความอยู่แล้ว ไฟล์ไม่ถูกแก้")
                 self.state_label.setText(tr("[ไม่ต้องอ่าน] ทุกหน้ามีข้อความอยู่แล้ว — ค้นหา/คัดลอกได้เลย"))
@@ -7207,6 +7296,7 @@ class MainWindow(QMainWindow):
             elif state == "fail":
                 QMessageBox.critical(self, APP_NAME, tr("OCR ล้มเหลว — ดูรายละเอียดใน 'บันทึกการทำงาน'"))
         self._update_ui()
+        self._ocr_sync()
         if many:
             self._ocr_report(report)
 
@@ -7229,10 +7319,14 @@ class MainWindow(QMainWindow):
             st.viewer.hits = []
             self._changed(f"OCR เสร็จ {name}: อ่านได้ {n} หน้า — ค้นหา/คัดลอกข้อความได้แล้ว", st=st)
             return "ok", n
-        reads, pages = r["reads"], []
+        reads, pages, again, only = r["reads"], [], r.get("again", False), r.get("page")
+        if only is not None:
+            reads[0].page = only          # อ่านจากสำเนาที่มีหน้าเดียว
         if any(x.lines for x in reads):
             self._snapshot(st)
-            pages = apply_reads(st.doc, reads)
+            pages = apply_reads(st.doc, reads, again=again)
+            if again and only is None:        # ทั้งไฟล์: หน้าที่อ่านทีหลังใช้ภาษาเดียวกัน (ยกเลิก/ไม่สำเร็จ = ไม่เปลี่ยน)
+                st.ocr_langs = None if r["lang"] == ocrlang.AUTO else r["lang"].split("+")
             if not pages:
                 st.history.pop()       # วางไม่ได้สักหน้า: ไฟล์ไม่ถูกแตะ
         bad = [x for x in reads if x.kind == "error"]
@@ -7241,11 +7335,16 @@ class MainWindow(QMainWindow):
         if not pages:
             return ("fail" if bad else "none"), 0
         st.viewer.hits = []
-        self._changed(f"OCR เสร็จ {name}: อ่านได้ {len(pages)} หน้า — ค้นหา/คัดลอกข้อความได้แล้ว", st=st)
         for x in reads:        # คำที่อ่านไม่ชัด: ป้าย [ตรวจ] ในโหมดแก้ข้อความ
             rv = [pymupdf.Rect(b) * (72 / 300) for ln in x.lines for b in ln.get("review", [])]
             if rv:
                 st.viewer.ocr_review[x.page] = rv
+            elif again and x.page in pages:
+                st.viewer.ocr_review.pop(x.page, None)
+            if x.page in pages:
+                st.ocr_reads[st.viewer.page_keys[x.page]] = ocr_ui.note(r.get("lang", st.language), x.lines)
+        langs = ocrlang.label({k for i in pages for k in st.ocr_reads[st.viewer.page_keys[i]].langs})
+        self._changed(f"OCR เสร็จ {name}: อ่านได้ {len(pages)} หน้า ({langs}) — ค้นหา/คัดลอกข้อความได้แล้ว", st=st)
         st.auto_ocr_tried.update(x.page for x in reads if x.kind != "error")
         self.log(TAG_WARN, "ตรวจทานผลเสมอ: Tesseract อาจอ่านวรรณยุกต์ (่ ้) หลุด", show=False)
         return ("part" if bad else "ok"), len(pages)

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import fontstyle, reflow
+from . import fontstyle, reflow, widefont
 from .heavy import adding, aside
 from .layers import apart, erase_apart, flat, prune, strips, waist
 from .linecut import cut, lies_in
@@ -1223,7 +1223,7 @@ class BlockEditor:
         with content_only(page):
             words = page.get_text("words", flags=FLAGS_TEXT)
         words = [w for w in words
-                 if any(pymupdf.Rect(w[:4]).intersects(b) for b in boxes)
+                 if any(pymupdf.Rect(w[:4]).intersects(b) for b in boxes) and not any(map(widefont.is_wide, w[4]))
                  and (bool(_THAI.search(w[4])) if thai == "only" else (thai or not _THAI.search(w[4])))]
         if not words:
             return 1.0
@@ -1256,6 +1256,17 @@ class BlockEditor:
         ck = (need, key, part)
         if ck in self._fonts:
             return self._fonts[ck]
+        wide = {c for c in need if widefont.is_wide(c)}
+        if wide:                      # จีน/ญี่ปุ่น/เกาหลี: ฟอนต์ที่เลือกได้ไม่มี -> เลือกฟอนต์จากตัวที่เหลือ แล้ว reflow.run_font ใช้ widefont เฉพาะตัวเหล่านี้
+            res = self._pick(need, ck, key, part)
+            if not _has_all(res[0], wide) and not (res[4] and _has_all(res[4], wide)):
+                res = self._pick(need - wide, (need - wide, key, part), key, part)
+                res = (*res[:2], f"{res[2]} + {widefont.NAME} เฉพาะ {''.join(sorted(wide))[:8]}{'…' if len(wide) > 8 else ''}", *res[3:])
+            self._fonts[ck] = res
+            return res
+        return self._pick(need, ck, key, part)
+
+    def _pick(self, need: frozenset, ck: tuple, key, part: bool):
         line = self._line_for(key)
         page = self.doc[self.para.page_no]
         thai = {c for c in need if _THAI.match(c)}
