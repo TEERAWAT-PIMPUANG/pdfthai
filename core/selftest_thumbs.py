@@ -155,6 +155,32 @@ def _(b):
     return not bad, f"{'; '.join(bad[:4]) or 'seen in both themes'}"
 
 
+@check("page panel: wherever the mouse is during a drag, the line and its whole words are on the screen (also when the end of the page is below the edge)")
+def _(b):
+    from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent
+    from .selftest_theme import Shot
+    bad, n = [], 0; f = b.file(_mixed(1), "seen.pdf"); md = QMimeData(); md.setUrls([QUrl.fromLocalFile(f)]); b.hold = md
+    for cols in (1, 3):
+        w, th = _open(b, _mixed(24), 345, cols); vp, sb = th.viewport(), th.verticalScrollBar(); H = vp.height(); step = th.visualItemRect(th.item(0)).height() // 3
+        for k in range(5):
+            sb.setValue(k * step); vp.update(); b.pump(60); y0 = sb.value(); off = Shot(vp)
+            for y in (50, H // 3, H // 2, H * 3 // 4, H - 50):          # ห่างขอบพอที่รายการจะไม่เลื่อนเอง
+                n += 1
+                for E in (QDragEnterEvent, QDragMoveEvent):
+                    b.qa.sendEvent(vp, E(QPoint(70, y), Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier))
+                b.pump(15); on = Shot(vp)
+                rows = [q for q in range(on.h) if on.px[q * on.n: q * on.n + on.w] != off.px[q * off.n: q * off.n + off.w]]
+                frame = [q / on.k for q in rows if sum(on.px[q * on.n + x] != off.px[q * off.n + x] for x in range(0, on.w, 2)) * 2 / on.k > 60]       # เส้นขอบบน-ล่างของป้ายคำ
+                side = [q for q in rows if any(on.px[q * on.n + x] != off.px[q * off.n + x] for x in range(int(8 * on.k)))]; seen = len(side if cols == 1 else rows) / on.k      # ลูกศรซ้ายของเส้นนอน / ความยาวเส้นตั้ง
+                if seen < (9 if cols == 1 else 26):
+                    bad.append(f"{cols} in a row, scrolled {y0}, mouse at {y} of {H}: only {seen:.0f} px of the line for page {th._drop_at + 1} are seen")
+                if sb.value() != y0 or not frame or not 17 <= frame[-1] - frame[0] <= 20:
+                    bad.append(f"{cols} in a row, scrolled {y0}, mouse at {y} of {H}: line for page {th._drop_at + 1}, words drawn from {frame[:1]} to {frame[-1:]}")
+            b.qa.sendEvent(vp, QDragLeaveEvent()); b.pump(15)
+    return not bad, f"{n} places: {'; '.join(bad[:4]) or 'always seen'}"
+
+
 @check("page panel: holding a drag near the top or bottom edge scrolls by itself, stops at the end and when the drag leaves")
 def _(b):
     from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl

@@ -2753,7 +2753,7 @@ class ThumbList(QListWidget):
             y = self.visualItemRect(self.item(0)).top() - 2
         else:   # กึ่งกลางช่องว่างระหว่างสองหน้า
             y = (self.visualItemRect(self.item(self._drop_at - 1)).bottom() + self.visualItemRect(self.item(self._drop_at)).top()) // 2
-        y = max(3, y)
+        y = max(3, min(y, self.viewport().height() - 11))      # ปลายหน้าอยู่นอกจอ: เส้นและคำยังต้องเห็น
         p = QPainter(self.viewport())
         p.setRenderHint(QPainter.Antialiasing)
         W = self.viewport().width()
@@ -2770,7 +2770,7 @@ class ThumbList(QListWidget):
         """ป้ายคำคร่อมเส้นที่ (x, y) ไม่บังชื่อหน้า และไม่เลยขอบแถบ."""
         W = self.viewport().width(); txt = self._drop_text(p.fontMetrics(), W - 34)
         w = min(p.fontMetrics().horizontalAdvance(txt) + 10, W - 24)
-        box = QRect(min(max(x - w // 2, 2), W - w - 3), max(0, y - 9), w, 18)
+        box = QRect(min(max(x - w // 2, 2), W - w - 3), max(0, min(y - 9, self.viewport().height() - 20)), w, 18)
         p.setBrush(Qt.NoBrush)
         p.fillRect(box, chrome.color("bar")); p.setPen(QPen(ink, 1)); p.drawRect(box)
         p.drawText(box, Qt.AlignCenter, txt)
