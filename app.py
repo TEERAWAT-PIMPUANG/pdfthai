@@ -18,7 +18,7 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtCore import QEvent, QItemSelectionModel, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
-    QPolygon, QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QIcon, QImage, QKeySequence, QMouseEvent, QPainter,
+    QPolygon, QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QMouseEvent, QPainter,
     QPen, QPixmap, QShortcut, QTextDocument,
 )
 from PySide6.QtWidgets import (
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QAbstractItemView,
     QAbstractSpinBox, QTextEdit,
-    QTableWidget, QTableWidgetItem, QHeaderView,
+    QTableWidget, QTableWidgetItem, QHeaderView, QStyledItemDelegate,
 )
 
 from shiboken6 import isValid
@@ -39,6 +39,7 @@ from core import chrome
 from core.chrome import AllTools
 from core.find_ui import FindPanel
 from core.keysheet import KeySheet
+from core.page_head import PageHead
 from core import boxsize
 from core.inlineedit import SIDE_CURSOR, BoxDrag, InlineTextEditor, LiveText
 from core import textbox as TB
@@ -2472,6 +2473,16 @@ class DocViewer(QScrollArea):
 
 
 # ---------------------------------------------------------------- thumbnails
+class _PageCell(QStyledItemDelegate):
+    """ช่องของหนึ่งหน้า. หลายหน้าต่อแถว: ทุกช่องกว้างเท่ากัน (ชื่อที่ยาวกว่าต้องไม่ดันแถวให้เหลือน้อยหน้าลง)."""
+
+    def sizeHint(self, o, index):
+        s, th = super().sizeHint(o, index), self.parent()
+        if th.cols > 1:
+            s.setWidth(th.cell_width())
+        return s
+
+
 class ThumbList(QListWidget):
     """แถบหน้า: ลากภาพย่อเพื่อเรียงหน้า, ลากไฟล์ PDF/รูปมาวางเพื่อรวม (แทรกตรงจุดที่วาง), ปุ่มหมุนบนภาพย่อ."""
     reordered = Signal(list)
@@ -2481,9 +2492,14 @@ class ThumbList(QListWidget):
     key_page = Signal(int)                 # เลื่อนด้วยคีย์บอร์ด (ลูกศร/PgUp/PgDn/Home/End) -> ไปหน้านั้น
     copy_pressed = Signal()                # กด Ctrl+C บนแถบหน้า -> คัดลอกหน้าที่เลือก
     delete_pressed = Signal()              # กด Delete บนแถบหน้า -> ถามยืนยันลบหน้าที่เลือก
+    zoomed = Signal(int)                   # Ctrl + ล้อเมาส์: -1 = ย่อ, +1 = ขยาย
+    SMALL, MOST = 56, 8                    # ภาพหน้าเล็กสุด (px), แถวละไม่เกินกี่หน้า
 
     def __init__(self):
         super().__init__()
+        self.want = self.cols = 1          # แถวละกี่หน้า: ที่ผู้ใช้เลือก / ที่ได้จริง (แถบแคบวางได้น้อยกว่า)
+        self.viewing, self._wheel = -1, 0
+        self.setItemDelegate(_PageCell(self))
         self.setObjectName("thumbs")
         self.setViewMode(QListWidget.IconMode)
         self.setFlow(QListWidget.TopToBottom)
@@ -2507,8 +2523,12 @@ class ThumbList(QListWidget):
         self._resize_timer.timeout.connect(self._fit_icons)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.setToolTip(tr("ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\n"
-                        "ลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า"))
+                        "ลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า\n"
+                        "Ctrl + หมุนล้อเมาส์ = ย่อ/ขยายภาพหน้า"))
         self._drop_at: int | None = None
+        self._drop_end = False         # หลายหน้าต่อแถว: วางท้ายแถวนี้ (ไม่ใช่ต้นแถวถัดไป ซึ่งเป็นลำดับเดียวกัน)
+        self._drop_pos = QPoint()
+        self._edge_timer = QTimer(self); self._edge_timer.setInterval(30); self._edge_timer.timeout.connect(self._edge_scroll)
         self._drop_kind = "files"      # files = ไฟล์จากข้างนอก, move = ย้ายหน้าในไฟล์นี้
         self.setDragEnabled(True)
         self.viewport().setMouseTracking(True)
@@ -2588,12 +2608,34 @@ class ThumbList(QListWidget):
                 out.append(f)
         return out
 
+    def _line(self, y: int) -> range:
+        """แถวของภาพหน้าที่ความสูง y (ช่องว่างใต้แถว = แถวนั้น, เหนือแถวแรก = แถวแรก)."""
+        top = lambda i: self.visualItemRect(self.item(i)).top()
+        a, z = 0, self.count() - 1
+        while a < z:                     # หน้าสุดท้ายที่ขอบบนไม่เลย y (ขอบบนเรียงจากน้อยไปมากเสมอ)
+            m = (a + z + 1) // 2
+            a, z = (m, z) if top(m) <= y else (a, m - 1)
+        t, first, last = top(a), a, a
+        while first > 0 and top(first - 1) == t:
+            first -= 1
+        while last + 1 < self.count() and top(last + 1) == t:
+            last += 1
+        return range(first, last + 1)
+
     def _insert_index(self, pos) -> int:
-        it = self.itemAt(pos)
-        if it is None:
-            return self.count() if self.count() == 0 or pos.y() > self.visualItemRect(self.item(self.count() - 1)).bottom() else 0
-        r = self.visualItemRect(it)
-        return self.row(it) + (1 if pos.y() > r.center().y() else 0)
+        """วางตรงนี้ = แทรกก่อนหน้าที่เท่าไร. ชี้ช่องว่างระหว่างหน้าหรือข้างหน้า = ที่ใกล้สุด (เดิมได้หน้าแรกสุด)."""
+        self._drop_end = False
+        if not self.count():
+            return 0
+        line = self._line(pos.y()); rect = lambda i: self.visualItemRect(self.item(i))
+        if self.cols == 1:
+            return line[-1] + (1 if pos.y() > rect(line[-1]).center().y() else 0)
+        if line[-1] == self.count() - 1 and pos.y() > max(rect(i).bottom() for i in line):       # ใต้แถวสุดท้าย = ต่อท้าย
+            at = self.count()
+        else:
+            at = next((i for i in line if pos.x() < rect(i).center().x()), line[-1] + 1)
+        self._drop_end = at > line[-1]
+        return at
 
     @staticmethod
     def _internal(md) -> bool:
@@ -2621,20 +2663,28 @@ class ThumbList(QListWidget):
             e.ignore(); return
         if self._files(md) or self._internal(md):
             self._drop_kind = "files" if self._files(md) or self._foreign(e) else "move"
-            self._drop_at = self._insert_index(e.position().toPoint())
-            self._autoscroll(e.position().toPoint())
+            self._drop_pos = e.position().toPoint(); self._drop_at = self._insert_index(self._drop_pos)
+            self._edge_timer.start() if self._edge_step() and not self._edge_timer.isActive() else None
             self.viewport().update()
             e.setDropAction(Qt.CopyAction if self._drop_kind == "files" else Qt.MoveAction)
             e.accept(); return
         super().dragMoveEvent(e)
 
-    def _autoscroll(self, pos):
-        """ลากใกล้ขอบบน/ล่าง = เลื่อนรายการตาม (ไฟล์หลายหน้า)."""
-        sb, h = self.verticalScrollBar(), self.viewport().height()
-        if pos.y() < 30:
-            sb.setValue(sb.value() - 20)
-        elif pos.y() > h - 30:
-            sb.setValue(sb.value() + 20)
+    def _edge_step(self) -> int:
+        """ลากใกล้ขอบบน/ล่าง: เลื่อนรอบละกี่ px (ยิ่งชิดขอบยิ่งเร็ว), 0 = ไม่ได้อยู่ใกล้ขอบ."""
+        y, h, near = self._drop_pos.y(), self.viewport().height(), 44
+        deep = near - y if y < near else y - (h - near) if y > h - near else 0
+        return 0 if deep <= 0 else (-1 if y < near else 1) * (3 + min(deep, near) // 2)
+
+    def _edge_scroll(self):
+        """ลากค้างไว้ใกล้ขอบ = เลื่อนต่อเอง ไม่ต้องขยับเมาส์ (ไฟล์หลายหน้า)."""
+        sb, step = self.verticalScrollBar(), self._edge_step() if self._drop_at is not None else 0
+        if not step or not sb.minimum() <= sb.value() + (1 if step > 0 else -1) <= sb.maximum():
+            self._edge_timer.stop(); return
+        sb.setValue(sb.value() + step); self._drop_at = self._insert_index(self._drop_pos); self.viewport().update()
+
+    def _drag_over(self):
+        self._drop_at, self._drop_end = None, False; self._edge_timer.stop(); self.viewport().update()
 
     def move_order(self, rows: list[int], at: int) -> list[int]:
         """ลำดับหน้าใหม่เมื่อย้ายหน้าที่เลือก (rows) ไปแทรกก่อนตำแหน่ง at (นับตามลำดับเดิม)."""
@@ -2645,21 +2695,21 @@ class ThumbList(QListWidget):
         return [self.item(r).data(Qt.UserRole) for r in before + rows + after]
 
     def dragLeaveEvent(self, e):
-        self._drop_at = None; self.viewport().update()
+        self._drag_over()
         super().dragLeaveEvent(e)
 
     def dropEvent(self, e):
         files = self._files(e.mimeData())
         if files:
             at = self._insert_index(e.position().toPoint())
-            self._drop_at = None; self.viewport().update()
+            self._drag_over()
             e.acceptProposedAction()
             self.files_dropped.emit(files, at)
             return
         if not self._internal(e.mimeData()):
             e.ignore(); return
         at = self._insert_index(e.position().toPoint())
-        self._drop_at = None; self.viewport().update()
+        self._drag_over()
         src = self._foreign(e)
         if src is not None:              # มาจากอีกไฟล์ = คัดลอกหน้ามาแทรก (ต้นทางไม่เปลี่ยน)
             e.setDropAction(Qt.CopyAction); e.accept()
@@ -2690,6 +2740,8 @@ class ThumbList(QListWidget):
         super().paintEvent(e)
         if self._drop_at is None:
             return
+        if self.cols > 1 and self.count():
+            return self._paint_between()
         if self.count() == 0:
             y = 20
         elif self._drop_at >= self.count():
@@ -2708,12 +2760,31 @@ class ThumbList(QListWidget):
         p.drawPolygon(QPolygon([QPoint(1, y - 6), QPoint(9, y), QPoint(1, y + 6)]))
         p.drawPolygon(QPolygon([QPoint(W - 1, y - 6), QPoint(W - 9, y), QPoint(W - 1, y + 6)]))
         f = p.font(); f.setBold(True); p.setFont(f)
-        txt = self._drop_text(p.fontMetrics(), W - 34)
+        self._drop_label(p, W // 2, y, ink)
+        p.end()
+
+    def _drop_label(self, p, x: int, y: int, ink):
+        """ป้ายคำคร่อมเส้นที่ (x, y) ไม่บังชื่อหน้า และไม่เลยขอบแถบ."""
+        W = self.viewport().width(); txt = self._drop_text(p.fontMetrics(), W - 34)
         w = min(p.fontMetrics().horizontalAdvance(txt) + 10, W - 24)
-        box = QRect((W - w) // 2, max(0, y - 9), w, 18)   # ป้ายคร่อมเส้น ไม่บังชื่อหน้า
+        box = QRect(min(max(x - w // 2, 2), W - w - 3), max(0, y - 9), w, 18)
         p.setBrush(Qt.NoBrush)
         p.fillRect(box, chrome.color("bar")); p.setPen(QPen(ink, 1)); p.drawRect(box)
         p.drawText(box, Qt.AlignCenter, txt)
+
+    def _paint_between(self):
+        """หลายหน้าต่อแถว: เส้นตั้งระหว่างสองหน้า + ลูกศรบนล่าง + ป้ายคำ."""
+        rect = lambda i: self.visualItemRect(self.item(i)); at, n = self._drop_at, self.count()
+        end = self._drop_end or at >= n; r = rect(at - 1) if end else rect(at); mates = [rect(i) for i in self._line(r.top())]
+        x = min(max(r.right() + 1 + self.spacing() // 2 if end else r.left() - self.spacing() // 2, 7), self.viewport().width() - 8)
+        top, low = r.top() + 2, max(q.bottom() for q in mates) - 2
+        p = QPainter(self.viewport()); p.setRenderHint(QPainter.Antialiasing); ink = chrome.color("ink")
+        p.setPen(QPen(ink, 3)); p.drawLine(x, top, x, low)
+        p.setBrush(ink); p.setPen(Qt.NoPen)
+        p.drawPolygon(QPolygon([QPoint(x - 6, top - 2), QPoint(x + 6, top - 2), QPoint(x, top + 7)]))
+        p.drawPolygon(QPolygon([QPoint(x - 6, low + 2), QPoint(x + 6, low + 2), QPoint(x, low - 7)]))
+        f = p.font(); f.setBold(True); p.setFont(f)
+        self._drop_label(p, x, (top + low) // 2, ink)
         p.end()
 
     def sizeHint(self):
@@ -2729,9 +2800,55 @@ class ThumbList(QListWidget):
     def _target_icon(self) -> QSize:
         # คิดจากความกว้างของแถบเอง (เผื่อแถบเลื่อนไว้เสมอ) — ไม่ใช้ความกว้างที่เหลือหลังแถบเลื่อน
         # (เดิม: ภาพใหญ่ -> มีแถบเลื่อน -> ที่แคบลง -> ภาพเล็ก -> แถบเลื่อนหาย -> ภาพใหญ่ ... วนไปมา/ล้นแนวนอน)
-        sb = self.verticalScrollBar().sizeHint().width()
-        w = max(100, min(self.width() - 2 * self.frameWidth() - sb - 2 * self.spacing() - 22, 520))
+        most = next((n for n in range(self.MOST, 1, -1) if self._icon_width(n) >= self.SMALL), 1)
+        n = min(self.want, most); w = min(self._icon_width(n), 520)
+        w = w if n > 1 else max(100, w)
+        if n != self.cols:
+            self._lay(n)
         return QSize(w, int(w * 4 / 3))
+
+    def _icon_width(self, n: int) -> int:
+        """ภาพกว้างเท่าไรเมื่อวางแถวละ n หน้า (22 = กรอบและระยะรอบภาพของช่อง)."""
+        room = self.width() - 2 * self.frameWidth() - self.verticalScrollBar().sizeHint().width()
+        return (room - (n + 1) * self.spacing() - (4 if n > 1 else 0)) // n - 22      # 4: Qt ขึ้นแถวใหม่ก่อนชิดขอบพอดี
+
+    def cell_width(self) -> int:
+        return self.iconSize().width() + 22
+
+    def _lay(self, n: int):
+        self.cols = n
+        self.setFlow(QListWidget.TopToBottom if n == 1 else QListWidget.LeftToRight); self.setWrapping(n > 1)
+
+    def set_columns(self, n: int, at: QPoint | None = None) -> bool:
+        """ย่อ/ขยายภาพหน้า = แถวละ n หน้า. หน้าที่ชี้อยู่ (หรือหน้าที่กำลังดู) ยังอยู่ในสายตา. คืน False = ได้เท่าเดิม."""
+        was = self.cols; self.want = min(max(1, n), self.MOST); seen = self._seen(); it = self.itemAt(at) if at is not None else None
+        keep = self.row(it) if it else self.viewing if self.viewing in seen else seen.start
+        y = self.visualItemRect(self.item(keep)).center().y() if self.count() else 0
+        self._fit_icons()
+        if self.count():
+            now = self.visualItemRect(self.item(keep)).center().y()      # ถามก่อนอ่านแถบเลื่อน: การถามทำให้ Qt จัดช่องใหม่ แถบเลื่อนเปลี่ยนค่า
+            sb = self.verticalScrollBar(); sb.setValue(sb.value() + now - y)
+        return self.cols != was
+
+    def page_text(self, i: int) -> str:
+        """ชื่อใต้ภาพ: แบบเต็มถ้าที่พอ. หน้าที่กำลังดูมีคำหรือเครื่องหมายบอกเสมอ ไม่ใช่สีอย่างเดียว."""
+        n = i + 1; words = [tr(f"หน้า {n} · กำลังดู"), tr(f"{n} · กำลังดู"), f"▶ {n}"] if i == self.viewing else [tr(f"หน้า {n}"), str(n)]
+        f = QFont(self.font()); f.setBold(True); fm = QFontMetrics(f); room = self.iconSize().width() + (2 if self.cols > 1 else -16)      # แถวละหน้า: ช่องโตตามชื่อได้ แต่ต้องไม่เลยขอบแถบ
+        return next((t for t in words if fm.horizontalAdvance(t) <= room), words[-1])
+
+    def mark(self, i: int):
+        """หน้า i = หน้าที่กำลังดู."""
+        was, self.viewing = self.viewing, i
+        for k in {was, i}:
+            if 0 <= k < self.count() and self.item(k).text() != (t := self.page_text(k)):
+                self.item(k).setText(t)
+
+    def wheelEvent(self, e):
+        if not e.modifiers() & Qt.ControlModifier:
+            return super().wheelEvent(e)
+        self._wheel += e.angleDelta().y(); e.accept()      # แผ่นสัมผัสส่งมาทีละนิด: ครบหนึ่งจังหวะของล้อจึงเปลี่ยน
+        while abs(self._wheel) >= 120:
+            step = 1 if self._wheel > 0 else -1; self._wheel -= 120 * step; self._zoom_at = e.position().toPoint(); self.zoomed.emit(step)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -2740,25 +2857,25 @@ class ThumbList(QListWidget):
 
     def _fit_icons(self):
         """ความกว้างแถบหน้าเปลี่ยน -> ภาพย่อขนาดตามแถบ (วาดใหม่ให้คม)."""
-        t = self._target_icon()
-        if abs(t.width() - self.iconSize().width()) < 8:
+        was = self.cols; t = self._target_icon()
+        if was == self.cols and abs(t.width() - self.iconSize().width()) * self.cols < 8:
             return
         self.setIconSize(t)
         doc = self._doc
         if doc is None:
             return
         for i in range(min(self.count(), doc.page_count)):
-            self._wait_icon(i)
+            self._wait_icon(i); self.item(i).setText(self.page_text(i))
         self.rot_bar.hide(); self._hover_row = -1
 
     def load(self, doc):
         self.clear(); self._todo.clear()
-        self._doc = doc
+        self._doc, self.viewing = doc, -1
         if not doc:
             return
         self.setIconSize(self._target_icon())
         for i in range(doc.page_count):
-            it = QListWidgetItem(tr(f"หน้า {i + 1}"))
+            it = QListWidgetItem(self.page_text(i))
             it.setData(Qt.UserRole, i)
             it.setTextAlignment(Qt.AlignHCenter)
             self.addItem(it); self._wait_icon(i)
@@ -2788,11 +2905,9 @@ class ThumbList(QListWidget):
         """แถวที่เห็นบนจอตอนนี้."""
         if not self.count():
             return range(0)
-        vp = self.viewport().rect(); a, z = 0, self.count() - 1
-        while a < z:                     # แถวแรกที่ขอบล่างพ้นขอบบนของจอ (เรียงจากบนลงล่างเสมอ)
-            m = (a + z) // 2
-            a, z = (a, m) if self.visualItemRect(self.item(m)).bottom() >= vp.top() else (m + 1, z)
-        b = a
+        vp = self.viewport().rect(); line = self._line(vp.top()); a = b = line.start
+        if max(self.visualItemRect(self.item(i)).bottom() for i in line) < vp.top():      # แถวนั้นพ้นขอบบนไปหมดแล้ว
+            a = b = min(line.stop, self.count() - 1)
         while b < self.count() and self.visualItemRect(self.item(b)).top() <= vp.bottom():
             b += 1
         return range(a, b)
@@ -3208,6 +3323,7 @@ class MainWindow(QMainWindow):
         self.recent_panel.opened.connect(self.open_recent)
         self._backup_timer = QTimer(self); self._backup_timer.timeout.connect(self._backup_tick); self._backup_timer.start(BACKUP_MS)
         self.home_thumbs = ThumbList()
+        self.thumb_cols = min(max(1, int(c)), ThumbList.MOST) if isinstance(c := i18n._load().get("thumb_cols", 1), (int, float)) else 1      # แถบหน้า: แถวละกี่หน้า
         self.home_thumbs.files_dropped.connect(lambda files, at: self._handle_drop(files))
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True); self.tabs.setMovable(True); self.tabs.setDocumentMode(True)
@@ -3221,11 +3337,8 @@ class MainWindow(QMainWindow):
         self.thumb_stack = QStackedWidget(); self.thumb_stack.addWidget(self.home_thumbs)
         d = QDockWidget(tr("หน้า"), self); d.setWidget(self.thumb_stack)
         d.setFeatures(QDockWidget.DockWidgetClosable)
-        head = QWidget(); head.setObjectName("dockHead"); hl = QHBoxLayout(head); hl.setContentsMargins(14, 12, 14, 6)
-        t = QLabel(tr("หน้า")); t.setObjectName("dockTitle"); f = t.font(); f.setPointSizeF(f.pointSizeF() * 1.5); t.setFont(f)
-        self.thumb_count = QLabel(""); self.thumb_count.setObjectName("sub")
-        hl.addWidget(t); hl.addStretch(1); hl.addWidget(self.thumb_count)
-        d.setTitleBarWidget(head)
+        self.page_head = PageHead("หน้า"); self.page_head.zoom.connect(self._zoom_thumbs); self.thumb_count = self.page_head.count
+        d.setTitleBarWidget(self.page_head)
         self.addDockWidget(Qt.LeftDockWidgetArea, d)
         self.dock_thumbs = d
 
@@ -3314,6 +3427,7 @@ class MainWindow(QMainWindow):
         th.files_dropped.connect(lambda files, at: self._merge(files, at=at))
         th.pages_dropped.connect(self._pages_dropped)
         th.rotate_page.connect(self._rotate_from_thumb)
+        th.want = self.thumb_cols; th.zoomed.connect(lambda step, th=th: self._zoom_thumbs(step, th._zoom_at))
         th.customContextMenuRequested.connect(self._thumb_menu)
         self.thumb_stack.addWidget(th)
         v.mode = self.mode
@@ -4121,11 +4235,12 @@ class MainWindow(QMainWindow):
             self.doc_title.setText(self.path.name if self.path else tr("ไม่มีชื่อ"))
             n = self.doc.page_count
             self.doc_sub.setText(tr(f"แก้ไขแล้ว · ยังไม่บันทึก · {n} หน้า" if self.dirty else f"{n} หน้า"))
-            self.thumb_count.setText(tr(f"{n} หน้า"))
+            self.page_head.say(tr(f"{n} หน้า"))
             self._mark_viewing(self.viewer.current)
         else:
             self.doc_title.setText(APP_NAME); self.doc_sub.setText(tr("เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่"))
-            self.thumb_count.setText("")
+            self.page_head.say("")
+        self.page_head.set_open(has)
         self.finder.sync()
 
     def _on_page_changed(self, i):
@@ -4141,16 +4256,23 @@ class MainWindow(QMainWindow):
 
     def _mark_viewing(self, i):
         """ภาพย่อหน้าที่กำลังดู: กรอบเน้น + ข้อความ "· กำลังดู" (ไม่บอกด้วยสีอย่างเดียว)."""
-        th = self.thumbs
-        if not (0 <= i < th.count()):
+        if 0 <= i < self.thumbs.count():
+            self.thumbs.mark(i)
+
+    def _zoom_thumbs(self, step: int, at: QPoint | None = None):
+        """ปุ่ม − + บนหัวแถบหน้า / Ctrl + ล้อเมาส์: ย่อ = แถวละหลายหน้าขึ้น. จำไว้ใช้กับทุกไฟล์และครั้งต่อไป."""
+        th = self.thumbs; was, want = th.cols, th.want
+        if self.doc is None:
             return
-        prev = getattr(self, "_viewing", None)
-        if prev and prev[0] is th and prev[1] != i and prev[1] < th.count():
-            th.item(prev[1]).setText(tr(f"หน้า {prev[1] + 1}"))
-        want = tr(f"หน้า {i + 1} · กำลังดู")
-        if th.item(i).text() != want:
-            th.item(i).setText(want)
-        self._viewing = (th, i)
+        if not th.set_columns(was - step, at):       # ไปต่อไม่ได้: บอกว่าต้องทำอะไร ไม่เงียบ
+            th.want = want
+            return self.state_label.setText(tr("[ภาพหน้าใหญ่สุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น ภาพจะใหญ่ขึ้นอีก" if step > 0
+                                               else "[ภาพหน้าเล็กสุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น จะเรียงได้หลายหน้าขึ้นอีก"))
+        self.thumb_cols = th.cols; i18n.put(thumb_cols=th.cols)
+        for st in self._states():
+            if st.thumbs is not th:
+                st.thumbs.want = th.cols; st.thumbs._fit_icons()
+        self.state_label.setText(tr(f"[ภาพหน้า] แสดงแถวละ {th.cols} หน้า"))
 
     def set_mode(self, key):
         if key != "edittext" or self.mode != key:
@@ -6573,8 +6695,7 @@ class MainWindow(QMainWindow):
         # บอกผลเป็นข้อความตรงที่ผู้ใช้มอง: หน้าถัดไปอาจหน้าตาเหมือนหน้าที่ลบ (ต้นฉบับ/สำเนา) ดูจากภาพย่อไม่รู้ว่าลบแล้ว
         n = self.doc.page_count
         self.state_label.setText(tr(f"[ลบแล้ว] หน้า {self._fmt(pages)} — เหลือ {n} หน้า • กด Delete อีก = ลบหน้าที่กำลังดู • Ctrl+Z = เลิกทำ"))
-        self.thumb_count.setMinimumWidth(1)       # ข้อความยาวขึ้นต้องไม่ดันแถบหน้าให้กว้าง (หน้ากระดาษจะขยับ)
-        self.thumb_count.setText(tr(f"[ลบแล้ว] เหลือ {n}"))
+        self.page_head.say(tr(f"[ลบแล้ว] เหลือ {n}"))          # หัวแถบไม่ดันแถบหน้าให้กว้าง (หน้ากระดาษจะขยับ)
         self.thumbs.setCurrentRow(self.viewer._current, QItemSelectionModel.NoUpdate)
         self.thumbs.scrollToItem(self.thumbs.currentItem(), QAbstractItemView.PositionAtCenter)
         self.thumbs.setFocus()           # กด Delete / ลูกศร ต่อได้เลย ไม่ต้องคลิกแถบหน้าใหม่
@@ -6676,6 +6797,12 @@ class MainWindow(QMainWindow):
             self.history.pop()
             return self.state_label.setText(tr("[ไม่ได้เพิ่มหน้า] เปิดไฟล์ที่เลือกไม่ได้"))
         self._changed(f"เพิ่ม {added} หน้าจาก {len(files)} ไฟล์")
+        if at is not None:                       # วางไฟล์บนแถบหน้า: เลือกหน้าที่เพิ่งเข้ามาไว้ เห็นทันทีว่าอยู่ตรงไหน
+            th = self.thumbs; th.clearSelection()
+            for i in range(at, min(at + added, th.count())):
+                th.item(i).setSelected(True)
+            if at < th.count():
+                th.scrollToItem(th.item(at))
 
     def merge_files(self):
         files = dialogs.pick_files(self, "เลือกไฟล์ที่จะรวมต่อท้าย (PDF หรือรูปภาพ)" if self.doc else "เลือกไฟล์ที่จะรวมเป็นไฟล์เดียว (PDF หรือรูปภาพ)",

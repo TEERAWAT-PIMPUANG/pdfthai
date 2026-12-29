@@ -719,9 +719,10 @@ EN: dict[str, str] = {
     "ฝังใน MuPDF (สำรอง)": "built into MuPDF (fallback)",
     "ลายน้ำ": "Watermark", "รหัสผ่าน/สิทธิ์": "Password / permissions", "หัว-ท้ายกระดาษ / เลขหน้า": "Header and footer / page numbers",
     "แยกหน้าที่เลือก": "Extract selected pages",
-    "ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\nลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า":
+    "ลากไฟล์ PDF/รูปมาวางตรงนี้ = รวมเป็นไฟล์เดียว (แทรกตรงจุดที่วาง)\nลากภาพย่อ = เรียงหน้าใหม่ • ปุ่ม ⟲ ⟳ บนภาพย่อ = หมุนหน้า • คลิกขวา = เมนูหน้า\nCtrl + หมุนล้อเมาส์ = ย่อ/ขยายภาพหน้า":
         "Drop PDF/image files here = combine into one file (inserted where you drop)\n"
-        "Drag thumbnails = reorder pages • ⟲ ⟳ buttons on a thumbnail = rotate • right-click = page menu",
+        "Drag thumbnails = reorder pages • ⟲ ⟳ buttons on a thumbnail = rotate • right-click = page menu\n"
+        "Ctrl + mouse wheel = smaller/larger page pictures",
     "แทรกที่นี่ (ก่อนหน้า {})": "Insert here (before page {})", "ก่อนหน้า {}": "Before page {}", "ต่อท้ายไฟล์": "Append to end", "{}: {} หน้า": "{}: {} pages",
     "ข้ามไฟล์ {}: เปิดไม่ได้ ({})": "Skipped {}: cannot open ({})",
     # ---- เลือกข้อความ / แถบคำสั่ง / คอมเมนต์ / ประวัติ (v0.7)
@@ -850,6 +851,14 @@ EN: dict[str, str] = {
     "แถบหน้า": "Page panel", "ซ่อน/แสดงแถบหน้า": "Show/hide the page panel", "ชื่อไฟล์": "File name",
     "เปิดไฟล์ PDF หรือลากไฟล์มาวางที่นี่": "Open a PDF or drop a file here",
     "แก้ไขแล้ว · ยังไม่บันทึก · {} หน้า": "Edited · not saved · {} pages", "{} หน้า": "{} pages",
+    "{} · กำลังดู": "{} · viewing",
+    "ย่อภาพหน้า": "Smaller page pictures", "ขยายภาพหน้า": "Larger page pictures",
+    "ย่อภาพหน้า — เห็นหลายหน้าพร้อมกัน (Ctrl + หมุนล้อเมาส์ลง)": "Smaller — see more pages at once (Ctrl + mouse wheel down)",
+    "ขยายภาพหน้า (Ctrl + หมุนล้อเมาส์ขึ้น)": "Larger (Ctrl + mouse wheel up)",
+    "[ภาพหน้า] แสดงแถวละ {} หน้า": "[Page pictures] {} in each row",
+    "[ภาพหน้า] แสดงแถวละ 1 หน้า": "[Page pictures] One in each row",
+    "[ภาพหน้าใหญ่สุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น ภาพจะใหญ่ขึ้นอีก": "[Largest page pictures] Drag the right edge of the Page panel to make them larger",
+    "[ภาพหน้าเล็กสุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น จะเรียงได้หลายหน้าขึ้นอีก": "[Smallest page pictures] Drag the right edge of the Page panel to fit more pages in a row",
     "หน้า {} · กำลังดู": "Page {} · viewing", "จัดหน้า": "Pages", "หมุน แทรก แยก รวม ลบหน้า": "Rotate, insert, extract, merge, delete pages",
     "วาด: ลูกศร เส้นตรง กรอบ วงรี ปากกา (กดลูกศรเล็กเพื่อเลือกแบบ/สี)":
         "Draw: arrow, line, rectangle, ellipse, pen (small arrow = choose shape/colour)",

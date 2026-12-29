@@ -187,6 +187,8 @@ QFrame#toolGroup QToolButton:disabled { color:%(dis)s; background:transparent; f
 QFrame#toolGroup QToolButton[popupMode="1"] { padding-right:14px; }
 QFrame#toolGroup QToolButton::menu-button { border:none; width:14px; }
 QFrame#toolSep { background:%(line)s; }
+QToolButton#pageZoom { border:1px solid %(line)s; border-radius:7px; padding:0; color:%(tint)s; background:%(bar)s; font-size:16px; }
+QToolButton#pageZoom:hover { background:%(hover)s; }
 QToolButton#flat { border:none; border-radius:8px; padding:4px 6px; color:%(ink)s; background:transparent; }
 QToolButton#flat:hover { background:%(hover)s; }
 QToolButton#flat:disabled { color:%(dis)s; }
