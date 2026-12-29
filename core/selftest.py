@@ -177,6 +177,10 @@ def _source_rules() -> tuple[bool, str]:
             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "save" and any(k.arg in ("garbage", "deflate") for k in n.keywords)]
     if hits:
         return False, "use safefile.put(path, doc.tobytes(...)): " + ", ".join(hits)
+    hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if not f.name.startswith("selftest") and f.name not in ("annots.py", "clean.py", "textbox.py")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if ".delete_annot(" in line]
+    if hits:                                                # ลบคอมเมนต์ = คำตอบของคนอื่นใต้คอมเมนต์นั้นหายไปด้วย: แก้ต้องแก้ตัวเดิม
+        return False, "delete comments with annots.delete_group(), change them in place with textbox.restyle() / take_over(): " + ", ".join(hits)
     slow = re.compile(r"QPrinterInfo\b|QPrinter\(QPrinter\.HighResolution\)")      # ติดต่อเครื่องพิมพ์ในวงแลนจากเธรดหลัก: หน้าต่างค้างเป็นนาทีเมื่อเครื่องที่แชร์ปิดอยู่
     hits = [f"{f.name}:{n}" for f in [root / "app.py", *sorted((root / "core").glob("*.py"))] if f.name != "printers.py" and not f.name.startswith("selftest")
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if slow.search(line)]

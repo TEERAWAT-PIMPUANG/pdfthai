@@ -219,7 +219,7 @@ def locate(page: pymupdf.Page, hits: list[Hit], query: str, case: bool = False, 
     from .textedit import paragraphs_on_page
     doc = page.parent
     fields = [(pymupdf.Rect(w.rect), FF.info(page, w)) for w in page.widgets() or [] if w.field_value not in (None, "", False)]
-    notes = [(pymupdf.Rect(a.rect), a.xref, a.info.get("content") or "") for a in page.annots() or [] if a.type[1] == "FreeText"]
+    notes = [(TB.geometry(page, a)[0], a.xref, a.info.get("content") or "") for a in page.annots() or [] if a.type[1] == "FreeText"]
     rest, inside = [], {}
     for h in hits:
         h.target, h.why = None, ""

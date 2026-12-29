@@ -22,6 +22,19 @@ _SHAPES = {"Square", "Circle", "Line", "Ink", "Polygon", "PolyLine"}      # ก�
 _ON_PAGE = {"Widget", "Stamp"}            # ส่วนที่พ้นกรอบดำต้องยังเห็นอยู่ (ปิดแค่เลขท้ายในช่อง ตัวหน้าไม่หาย)
 
 
+def _reals(o, key: str) -> list[float]:
+    a = _M.pdf_dict_gets(o, key)
+    return [_M.pdf_to_real(_M.pdf_array_get(a, i)) for i in range(_M.pdf_array_len(a))]
+
+
+def _arrow(o, r: pymupdf.Rect, tm) -> tuple[pymupdf.Rect, list[pymupdf.Point]] | None:
+    """กล่องข้อความที่มีเส้นชี้: (กล่อง, แนวเส้น). กรอบ Rect คลุมที่ว่างใต้เส้นชี้ด้วย: ปิดทับตรงนั้นไม่ได้แตะคอมเมนต์."""
+    cl, rd = _reals(o, "CL"), _reals(o, "RD")
+    if _M.pdf_to_name(_M.pdf_dict_gets(o, "IT")) != "FreeTextCallout" or len(cl) < 4 or len(rd) != 4 or min(rd) < 0:
+        return None
+    return pymupdf.Rect(r.x0 + rd[0], r.y0 + rd[3], r.x1 - rd[2], r.y1 - rd[1]), [pymupdf.Point(x, y) * tm for x, y in zip(cl[::2], cl[1::2])]
+
+
 def _spots(o, r: pymupdf.Rect, tm) -> list[pymupdf.Rect]:
     """ส่วนที่วางทับหน้าจริง: ไฮไลต์/ขีดฆ่าหลายบรรทัด = ทีละบรรทัด ไม่ใช่กรอบรวม."""
     a = _M.pdf_dict_gets(o, "QuadPoints")
@@ -111,6 +124,10 @@ def black_out(page: pymupdf.Page, rect) -> dict[str, int]:
     def hit(kind, o, r):
         if kind in _SHAPES:
             return rect.contains(r) or any(_through(s, rect + (0.3, 0.3, -0.3, -0.3)) for s in _strokes(o, tm))
+        way = _arrow(o, r, tm) if kind == "FreeText" else None
+        if way and _through(way[1], rect):
+            return True
+        r = way[0] if way else r
         return any(min(s.x1, rect.x1) - max(s.x0, rect.x0) > 0.3 and min(s.y1, rect.y1) - max(s.y0, rect.y0) > 0.3 for s in _spots(o, r, tm))
     num = lambda o: _M.pdf_to_num(o)
     gone = [m for m in all_ if m[1] != "Popup" and hit(m[1], m[0], m[2])]
@@ -119,6 +136,10 @@ def black_out(page: pymupdf.Page, rect) -> dict[str, int]:
     while more:                     # คำตอบใต้คอมเมนต์ และหน้าต่างเด้งของมัน ไปด้วยกัน
         extra = [m for m in all_ if m not in gone and nums & {num(_M.pdf_dict_gets(m[0], k)) for k in (("Parent",) if m[1] == "Popup" else ("IRT",))}]
         gone += extra; nums |= {num(m[0]) for m in extra} - {0}; more = bool(extra)
+    for o, _k, _r in gone:          # กล่องของชุด 'ขีดฆ่า + คอมเมนต์': ตัวขีดฆ่าที่ไม่ได้ถูกปิดเก็บข้อความเดียวกันไว้อีกชุด
+        if _M.pdf_to_name(_M.pdf_dict_gets(o, "RT")) == "Group" and num(_M.pdf_dict_gets(o, "IRT")) not in nums:
+            for key in ("Contents", "RC"):
+                _M.pdf_dict_dels(_M.pdf_dict_gets(o, "IRT"), key)
     form, wipe, count = _M.pdf_dict_getp(_M.pdf_trailer(pymupdf._as_pdf_document(doc)), "Root/AcroForm"), set(nums), {}
     for o, kind, _r in gone:
         if kind in _ON_PAGE:

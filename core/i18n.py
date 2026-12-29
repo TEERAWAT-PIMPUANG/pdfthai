@@ -743,8 +743,8 @@ EN: dict[str, str] = {
     "เลือกข้อความทั้งหน้า (Ctrl+A)": "Select all text on this page (Ctrl+A)",
     "ค้นหา (Ctrl+F)": "Search (Ctrl+F)", "พิมพ์ข้อความที่นี่…": "Type here…",
     "โน้ต — พิมพ์แล้วกด ตกลง (Ctrl+Enter)": "Note — type, then press OK (Ctrl+Enter)",
-    "คอมเมนต์ (ขีดฆ่าแล้ว) — พิมพ์ข้อความ": "Comment (struck through) — type your text",
-    "คอมเมนต์ — พิมพ์ข้อความ": "Comment — type your text",
+    "[พิมพ์อยู่] ขีดฆ่าแล้ว พิมพ์คอมเมนต์ในกล่องได้เลย — ฟอนต์ ขนาด สี กรอบ ปรับที่แผงขวา • คลิกที่อื่น = เสร็จ • ไม่พิมพ์ = ขีดฆ่าอย่างเดียว":
+        "[Typing] Struck through. Type the comment in the box — font, size, colour, border: right panel • click elsewhere = done • nothing typed = strike-through only",
     "พิมพ์คอมเมนต์ แล้วกด ตกลง / Ctrl+Enter / คลิกที่อื่น — Esc = ไม่ใส่ข้อความ":
         "Type the comment, then OK / Ctrl+Enter / click elsewhere — Esc = no text",
     "ยกเลิกคอมเมนต์": "Comment cancelled",

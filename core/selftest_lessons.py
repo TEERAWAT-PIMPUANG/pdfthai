@@ -222,7 +222,7 @@ def _(b):
     bad = []
     for which in ("StrikeOut", "FreeText"):
         d, _word = _kind("3 lines"); w = b.win(d, mode="comment"); r = w.doc[0].search_for("condition")[0]
-        w._comment_box(0, None, [r], "condition"); w.viewer.inline.edit.setPlainText("please check"); w.viewer.finish_inline(); b.pump(60)
+        w._comment_box(0, None, [r], "condition"); w.viewer.inline.setPlainText("please check"); w.viewer.finish_inline(); b.pump(60)
         kinds = lambda: sorted(i.kind for i in annot_items(w.doc[0])); made = kinds()
         w._annot_action("annotdelete", 0, next((i for i in annot_items(w.doc[0]) if i.kind == which), None), None, None); gone = kinds(); w.undo(); back = kinds()
         if (made, gone, back) != (["FreeText", "StrikeOut"], [], ["FreeText", "StrikeOut"]):

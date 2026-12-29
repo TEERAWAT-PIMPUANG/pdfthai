@@ -22,6 +22,8 @@ from .pagetree import flat_rect
 from .paths import app_dir
 from .thaitext import fix_new_fonts, thai_runs, wrap_text
 
+_M = pymupdf.mupdf
+
 TB_KEY = "PDFThaiTB"
 TBH_KEY = "PDFThaiTBH"   # ความสูงที่ผู้ใช้ลากกำหนด (pt) — ไม่มี = สูงพอดีข้อความ
 PAD = 3.0          # ระยะขอบในกล่อง (pt) ไม่รวมความหนาเส้น
@@ -136,6 +138,15 @@ def load_default(key: str = "textbox") -> TBStyle:
     name, path = default_font()
     st = TBStyle(font_name=name, font_path=path)
     return plain(st) if key == "addtext" else st
+
+
+def load_note() -> TBStyle | None:
+    """รูปแบบที่ผู้ใช้ตั้งไว้ให้กล่อง 'ขีดฆ่า + คอมเมนต์' (None = ยังไม่เคยเปลี่ยน / ฟอนต์นั้นไม่อยู่แล้ว)."""
+    try:
+        st = TBStyle.from_json(json.dumps(i18n._load()["strikenote"]))
+        return st if Path(st.font_path).exists() else None
+    except Exception:
+        return None
 
 
 def save_default(st: TBStyle, key: str = "textbox") -> None:
@@ -277,6 +288,12 @@ def _flow(tp, x0: float, y0: float, x1: float, text: str, st: TBStyle) -> float:
     return y - y0 + extra
 
 
+def one_line(text: str, st: TBStyle) -> float:
+    """ความกว้างกล่อง (pt) ที่ไม่มีบรรทัดไหนถูกตัด."""
+    font = pymupdf.Font(fontfile=st.usable_font())
+    return max(font.text_length(ln, fontsize=st.size) for ln in text.split("\n")) + 2 * inner(st) + HTML_DX + 1
+
+
 def fit_height(text: str, width: float, st: TBStyle) -> float:
     """ความสูงกล่อง (pt) ที่พอดีข้อความเมื่อกว้าง width."""
     pad = inner(st)
@@ -345,14 +362,98 @@ def _graft(dst, src, xref: int, memo: dict) -> int:
     return nx
 
 
+# ---------------------------------------------------------------- กล่องที่มีเส้นชี้ ('ขีดฆ่า + คอมเมนต์')
+NOTE_DS = "font-family:sans-serif;font-size:10pt;color:#000000;padding:3pt;"     # หน้าตากล่องแบบเดิม (add_freetext)
+NOTE_FILL = (1.0, 0.98, 0.8)
+CALLOUT = "/FreeTextCallout"
+
+
+def note_style(border=(0.85, 0.0, 0.0)) -> TBStyle:
+    """รูปแบบเริ่มต้นของกล่อง 'ขีดฆ่า + คอมเมนต์': ตัวเล็ก พื้นเหลืองอ่อน กรอบสีเดียวกับเส้นขีดฆ่า."""
+    name, path = default_font()
+    return TBStyle(font_name=name, font_path=path, size=10.0, border=tuple(border), bw=1.0, fill=NOTE_FILL)
+
+
+def drawn_here(doc, xref: int) -> bool:
+    """กล่องที่ไฟล์นี้วาดด้วย _appearance() (มีรูปแบบเก็บไว้)."""
+    return doc.xref_get_key(xref, TB_KEY)[0] == "string"
+
+
 def get_style(doc, xref: int) -> TBStyle | None:
+    """รูปแบบของกล่องที่โปรแกรมนี้สร้าง. กล่อง 'ขีดฆ่า + คอมเมนต์' จากรุ่นก่อน v1.0.1 ไม่ได้เก็บรูปแบบไว้: หน้าตามีแบบเดียว."""
     try:
-        v = doc.xref_get_key(xref, TB_KEY)
-        if v[0] == "string":
-            return TBStyle.from_json(v[1])
+        if drawn_here(doc, xref):
+            return TBStyle.from_json(doc.xref_get_key(xref, TB_KEY)[1])
+        if doc.xref_get_key(xref, "DS")[1] == NOTE_DS:
+            from .annots import border_rgb
+            return note_style(border_rgb(doc, xref))
     except Exception:
         pass
     return None
+
+
+def numbers(doc, xref: int, key: str) -> list[float] | None:
+    t, v = doc.xref_get_key(xref, key)
+    if t != "array":
+        return None
+    try:
+        return [float(x) for x in v.strip("[] ").split()]
+    except ValueError:
+        return None
+
+
+def geometry(page, a) -> tuple[pymupdf.Rect, pymupdf.Point | None]:
+    """(กล่องข้อความจริงของคอมเมนต์ FreeText ไม่รวมเส้นชี้, ปลายเส้นชี้หรือ None) พิกัดหน้า. Rect ในไฟล์คลุมเส้นชี้ด้วย."""
+    doc, r = page.parent, pymupdf.Rect(a.rect)
+    rd = numbers(doc, a.xref, "RD")
+    if rd and len(rd) == 4:   # RD = ระยะขอบ ซ้าย ล่าง ขวา บน (พิกัด PDF) -> พิกัดหน้า: บน=ล่าง
+        r = pymupdf.Rect(r.x0 + rd[0], r.y0 + rd[3], r.x1 - rd[2], r.y1 - rd[1])
+    if not drawn_here(doc, a.xref):          # กล่องที่วาดเอง: กรอบพอดีภาพ (หักเส้นอีก = คัดลอก/ลากแล้วเล็กลงทีละนิด)
+        hw = (a.border.get("width") or 0) / 2   # กรอบเส้นทำให้กล่องใหญ่ขึ้นครึ่งเส้น: ตัดออก ไม่งั้นย้ายแต่ละครั้งกล่องโตขึ้น
+        r = pymupdf.Rect(r.x0 + hw, r.y0 + hw, r.x1 - hw, r.y1 - hw)
+    # CL มีความหมายเฉพาะกล่องแบบมีเส้นชี้ (IT = FreeTextCallout): PyMuPDF ใส่ CL ขยะ [0 0 …] ให้กล่องธรรมดาด้วย
+    cl = numbers(doc, a.xref, "CL") if doc.xref_get_key(a.xref, "IT")[1] == CALLOUT else None
+    return r, pymupdf.Point(cl[0], cl[1]) * page.transformation_matrix if cl and len(cl) >= 4 else None
+
+
+def touch(tip, r) -> pymupdf.Point | None:
+    """จุดที่เส้นชี้แตะขอบกล่อง: ด้านที่หันไปหาปลายเส้น ห่างจากมุมนิดหนึ่ง. None = ปลายอยู่ในกล่อง (ไม่ต้องมีเส้น)."""
+    over_x, over_y = max(r.x0 - tip.x, tip.x - r.x1), max(r.y0 - tip.y, tip.y - r.y1)
+    if max(over_x, over_y) <= 0:
+        return None
+
+    def along(v, a, b):
+        m = min(6.0, (b - a) / 2)
+        return min(max(v, a + m), b - m)
+    if over_x >= over_y:
+        return pymupdf.Point(r.x0 if tip.x < r.x0 else r.x1, along(tip.y, r.y0, r.y1))
+    return pymupdf.Point(along(tip.x, r.x0, r.x1), r.y0 if tip.y < r.y0 else r.y1)
+
+
+def pointer(tip, r, st: TBStyle) -> tuple[list, tuple, float]:
+    """เส้นชี้จากกล่อง r ไปที่ tip: ([(จุด, จุด), …] = เส้น + หัวลูกศรสองข้าง, สี, ความหนา). กล่องไม่มีเส้นกรอบ: ใช้สีตัวอักษร."""
+    color, w = (st.border, st.bw) if has_border(st) else (st.color, 1.0)
+    at = touch(tip, r)
+    if at is None:
+        return [], color, w
+    d = at - tip; n = max(abs(d), 0.01); arm = min(4 + 2.5 * w, n * 0.6); ux, uy = d.x / n * arm, d.y / n * arm
+    heads = [pymupdf.Point(tip.x + ux * 0.88 - k * uy * 0.47, tip.y + uy * 0.88 + k * ux * 0.47) for k in (1, -1)]
+    return [(tip, at), (tip, heads[0]), (tip, heads[1])], color, w
+
+
+def _pointed(page, r: pymupdf.Rect, box: int, st: TBStyle, tip) -> tuple[pymupdf.Rect, int]:
+    """(กรอบที่คลุมทั้งกล่องและเส้นชี้, ภาพใหม่ = เส้นชี้ + ภาพกล่องเดิม box)."""
+    doc, (lines, color, w) = page.parent, pointer(tip, r, st)
+    whole = pymupdf.Rect(r)
+    for q in (q for ln in lines for q in ln):
+        whole |= pymupdf.Rect(q.x - w, q.y - w, q.x + w, q.y + w)
+    at = lambda q: f"{q.x - whole.x0:.3f} {whole.y1 - q.y:.3f}"
+    draw = "".join(f"{at(p)} m {at(q)} l S\n" for p, q in lines)
+    x = doc.get_new_xref()
+    doc.update_object(x, f"<< /Type /XObject /Subtype /Form /BBox [0 0 {whole.width:.3f} {whole.height:.3f}] /Resources << /XObject << /Box {box} 0 R >> >> >>")
+    doc.update_stream(x, (f"q {w:g} w 1 J 1 j {' '.join(f'{c:.4f}' for c in color)} RG\n{draw}Q\n"
+                          f"q 1 0 0 1 {r.x0 - whole.x0:.3f} {whole.y1 - r.y1:.3f} cm /Box Do Q").encode())
+    return whole, x
 
 
 def get_min_h(doc, xref: int) -> float:
@@ -372,8 +473,8 @@ def inside(page, r: pymupdf.Rect, turn: int = 0) -> pymupdf.Rect:
 
 
 def add_textbox(page, rect: pymupdf.Rect, text: str, st: TBStyle, title: str | None = None, fit: bool = True,
-                min_h: float = 0.0, turn: int = 0):
-    """สร้างกล่องข้อความคอมเมนต์. fit = สูงพอดีข้อความ (ความกว้างคงตามที่ให้) แต่ไม่ต่ำกว่า min_h
+                min_h: float = 0.0, turn: int = 0, tip=None):
+    """สร้างกล่องข้อความคอมเมนต์. tip = ปลายเส้นชี้ (พิกัดหน้า) ถ้ามี. fit = สูงพอดีข้อความ (ความกว้างคงตามที่ให้) แต่ไม่ต่ำกว่า min_h
     (ความสูงที่ผู้ใช้ลากขยายไว้ — ข้อความไม่มีวันถูกตัด)."""
     doc = page.parent
     r = pymupdf.Rect(rect)
@@ -397,28 +498,60 @@ def add_textbox(page, rect: pymupdf.Rect, text: str, st: TBStyle, title: str | N
         doc.xref_set_key(xref, TBH_KEY, f"{min_h:.2f}")
     if turn:
         doc.xref_set_key(xref, "Rotate", str(turn))
-    pr = r * ~page.transformation_matrix    # พิกัดในไฟล์ PDF (กรอบพอดีภาพที่วาด ไม่บวกความหนาเส้นเพิ่ม)
+    ap, whole, back = _appearance(doc, r, text, st, turn), r, ~page.transformation_matrix
+    if tip is not None:                      # Rect = กล่อง + เส้นชี้, RD = ระยะจาก Rect ถึงกล่อง (มาตรฐาน PDF: โปรแกรมอื่นเห็นเป็นกล่องมีเส้นชี้)
+        tip = pymupdf.Point(tip); whole, ap = _pointed(page, r, ap, st, tip)
+        a, b = tip * back, (touch(tip, r) or tip) * back
+        for k, v in (("IT", CALLOUT), ("LE", "/OpenArrow"), ("CL", f"[{a.x:.3f} {a.y:.3f} {b.x:.3f} {b.y:.3f}]"),
+                     ("RD", f"[{r.x0 - whole.x0:.3f} {whole.y1 - r.y1:.3f} {whole.x1 - r.x1:.3f} {r.y0 - whole.y0:.3f}]")):
+            doc.xref_set_key(xref, k, v)
+        a = None
+    pr = whole * back                        # พิกัดในไฟล์ PDF (กรอบพอดีภาพที่วาด ไม่บวกความหนาเส้นเพิ่ม)
     doc.xref_set_key(xref, "Rect", f"[{pr.x0:.3f} {pr.y0:.3f} {pr.x1:.3f} {pr.y1:.3f}]")
-    ap = _appearance(doc, r, text, st, turn)
     doc.xref_set_key(xref, "AP", f"<</N {ap} 0 R>>")
     return next(x for x in page.annots() if x.xref == xref)
 
 
+OWN = ("IRT", "RT", "Popup", "NM", "CreationDate", "P", "T", "F")      # ของคอมเมนต์ตัวเดิม ไม่ใช่หน้าตา: การผูก คำตอบ ผู้เขียน
+
+
+def take_over(page, xref: int, new: int) -> int:
+    """ให้คอมเมนต์ xref มีหน้าตา/ข้อความ/ตำแหน่งของ new แล้วเอา new ออก. ตัวเดิมยังเป็นตัวเดิม: ลบแล้วสร้างใหม่ทำให้คำตอบ
+    (reply) ของคนอื่นที่ผูกกับกล่องถูกลบไปด้วยเงียบๆ และการผูกกับขีดฆ่าหลุด."""
+    doc = page.parent; pdf = pymupdf._as_pdf_document(doc)
+    old, src = (_M.pdf_load_object(pdf, x) for x in (xref, new))
+    keys = lambda o: [_M.pdf_to_name(_M.pdf_dict_get_key(o, k)) for k in range(_M.pdf_dict_len(o))]
+    for k in keys(old):
+        if k not in OWN:
+            _M.pdf_dict_dels(old, k)
+    for k in keys(src):
+        if k not in OWN or not _M.pdf_dict_gets(old, k).m_internal:
+            _M.pdf_dict_puts(old, k, _M.pdf_deep_copy_obj(_M.pdf_dict_gets(src, k)))
+    page.delete_annot(next(a for a in page.annots() if a.xref == new))
+    _M.pdf_sync_page(pymupdf._as_pdf_page(page))
+    return xref
+
+
 def restyle(page, xref: int, st: TBStyle | None = None, text: str | None = None, rect=None,
             min_h: float | None = None) -> int:
-    """สร้างกล่องเดิมใหม่ด้วยรูปแบบ/ข้อความ/ตำแหน่ง/ความสูงใหม่ (สิ่งที่ไม่ให้มาคงของเดิม). คืน xref ใหม่."""
+    """วาดกล่องเดิมใหม่ด้วยรูปแบบ/ข้อความ/ตำแหน่ง/ความสูงใหม่ (สิ่งที่ไม่ให้มา = คงเดิม, เส้นชี้ยังชี้ที่เดิม) -> xref เดิม.
+    rect = กล่องข้อความ (ไม่รวมเส้นชี้). เปลี่ยนข้อความ: ขีดฆ่าที่ผูกกันและเก็บข้อความเดียวกันไว้เปลี่ยนตาม."""
+    from .annots import group_of
     doc = page.parent
     a = next((x for x in page.annots() or [] if x.xref == xref), None)
     if a is None:
         raise ValueError("ไม่พบกล่องข้อความ")
-    old = get_style(doc, xref) or TBStyle()
     mh = get_min_h(doc, xref) if min_h is None else min_h
-    st = st or old
-    txt = a.info.get("content", "") if text is None else text
-    title = a.info.get("title") or None
-    r, turn = pymupdf.Rect(rect) if rect is not None else pymupdf.Rect(a.rect), turn_of(doc, xref)
-    page.delete_annot(a)
-    return add_textbox(page, r, txt, st, title=title, min_h=mh, turn=turn).xref
+    st, was = st or get_style(doc, xref) or TBStyle(), a.info.get("content", "")
+    txt, title = was if text is None else text, a.info.get("title") or None
+    r, tip = geometry(page, a)
+    r = r if rect is None else pymupdf.Rect(rect)
+    if txt != was:
+        mates = set(group_of(page, xref)) - {xref}
+        for m in page.annots() or []:
+            if m.xref in mates and m.info.get("content", "") == was:
+                m.set_info(content=txt)
+    return take_over(page, xref, add_textbox(page, r, txt, st, title=title, min_h=mh, turn=turn_of(doc, xref), tip=tip).xref)
 
 
 def expand_tabs(text: str, st: TBStyle) -> str:

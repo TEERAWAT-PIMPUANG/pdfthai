@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import pymupdf
 
-from . import draw
+from . import draw, textbox
 from .pagetree import slide_mark
 
 # คอมเมนต์ที่ลากย้ายได้ (ไฮไลต์/ขีดฆ่า/ขีดเส้นใต้ ผูกกับข้อความ — ไม่ย้าย)
@@ -38,23 +38,27 @@ def add_freetext(page, rect, text, border, callout=None, fs=10, title=None):
 
 
 def free_spot(obstacles, pr, sb, w, h):
-    """หาที่ว่างใกล้ข้อความที่เลือก สำหรับวางกล่องคอมเมนต์ (ทับข้อความอื่นน้อยที่สุด)."""
+    """หาที่ว่างใกล้ข้อความที่เลือก สำหรับวางกล่องคอมเมนต์ (ทับข้อความอื่นน้อยที่สุด): รอบข้อความที่เลือก และชิดขอบของสิ่งที่วางอยู่บนหน้า.
+    ไล่จากใกล้ไปไกล คะแนนของที่ไกลกว่าไม่มีทางดีกว่าแล้ว = หยุด (หน้าที่มีข้อความหลายร้อยบรรทัดก็ไม่หน่วง)."""
     cx, cy = (sb.x0 + sb.x1) / 2, (sb.y0 + sb.y1) / 2
-    xs = [sb.x1 + 12, pr.x1 - w - 6, pr.x0 + 6, sb.x0, cx - w / 2]
-    ys = [sb.y0 - 4, sb.y1 + 6, sb.y0 - h - 6] + [sb.y0 + k * 8 for k in range(-10, 11)]
-    best, best_score = None, None
-    for x in xs:
-        for y in ys:
-            r = pymupdf.Rect(x, y, x + w, y + h)
-            if r.x0 < pr.x0 + 2 or r.x1 > pr.x1 - 2 or r.y0 < pr.y0 + 2 or r.y1 > pr.y1 - 2:
-                continue
-            cover = sum(abs(r & o) for o in obstacles if r.intersects(o))
-            if r.intersects(sb):
-                cover += 3 * abs(r & sb)
-            dist = math.hypot((r.x0 + r.x1) / 2 - cx, (r.y0 + r.y1) / 2 - cy)
-            score = cover + dist * 12   # ใกล้สำคัญพอๆ กับไม่ทับ: เส้นชี้ยาวข้ามข้อความอ่านยากกว่า
-            if best_score is None or score < best_score:
-                best, best_score = r, score
+    xs = {sb.x1 + 12, pr.x1 - w - 6, pr.x0 + 6, sb.x0, cx - w / 2}
+    ys = {sb.y0 - 4, sb.y1 + 6, sb.y0 - h - 6} | {sb.y0 + k * 8 for k in range(-10, 11)}
+    obs = [(o.x0, o.y0, o.x1, o.y1) for o in obstacles]
+    side_x = {round(v / 4) * 4.0 for o in obs for v in (o[2] + 7, o[0] - w - 7)}
+    side_y = {round(v / 4) * 4.0 for o in obs for v in (o[3] + 6, o[1] - h - 6)}
+    spots = {(x, y) for x in xs for y in ys | side_y} | {(x, y) for x in side_x for y in ys}
+    far = lambda s: math.hypot(s[0] + w / 2 - cx, s[1] + h / 2 - cy) * 12       # ใกล้สำคัญพอๆ กับไม่ทับ: เส้นชี้ยาวข้ามข้อความอ่านยากกว่ากล่องที่บังนิดเดียว
+
+    def under(x, y, o):
+        a, b = min(x + w, o[2]) - max(x, o[0]), min(y + h, o[3]) - max(y, o[1])
+        return a * b if a > 0 and b > 0 else 0.0
+    best, best_score = None, math.inf
+    for x, y in sorted((s for s in spots if pr.x0 + 2 <= s[0] <= pr.x1 - 2 - w and pr.y0 + 2 <= s[1] <= pr.y1 - 2 - h), key=lambda s: (far(s), s)):
+        if far((x, y)) >= best_score:
+            break
+        score = far((x, y)) + sum(under(x, y, o) for o in obs) + 3 * under(x, y, tuple(sb))
+        if score < best_score:
+            best, best_score = pymupdf.Rect(x, y, x + w, y + h), score
     return best or pymupdf.Rect(sb.x0, sb.y1 + 6, sb.x0 + w, sb.y1 + 6 + h)
 
 
@@ -93,36 +97,6 @@ class AnnItem:
         return any((r + (-pad, -pad, pad, pad)).contains(pt) for r in rs)
 
 
-def _num_array(doc, xref, key):
-    t, v = doc.xref_get_key(xref, key)
-    if t != "array":
-        return None
-    try:
-        return [float(x) for x in v.strip("[] ").split()]
-    except ValueError:
-        return None
-
-
-def freetext_geometry(page, a) -> tuple[pymupdf.Rect, pymupdf.Point | None]:
-    """กล่องข้อความจริงของ FreeText (ตัดส่วนเส้นชี้ออก) + ปลายเส้นชี้ (พิกัดหน้า)."""
-    from . import textbox as TB
-    doc = page.parent
-    r = pymupdf.Rect(a.rect)
-    if TB.get_style(doc, a.xref) is not None:            # กล่องของโปรแกรมนี้: Rect = กรอบที่วาดพอดี (หักเส้นอีก = คัดลอก/ลากแล้วเล็กลงทีละนิด)
-        return r, None
-    rd = _num_array(doc, a.xref, "RD")
-    if rd and len(rd) == 4:   # RD = ระยะขอบ ซ้าย ล่าง ขวา บน (พิกัด PDF) -> พิกัดหน้า: บน=ล่าง
-        r = pymupdf.Rect(r.x0 + rd[0], r.y0 + rd[3], r.x1 - rd[2], r.y1 - rd[1])
-    hw = (a.border.get("width") or 0) / 2   # กรอบเส้นทำให้กล่องใหญ่ขึ้นครึ่งเส้น: ตัดออก ไม่งั้นย้ายแต่ละครั้งกล่องโตขึ้น
-    r = pymupdf.Rect(r.x0 + hw, r.y0 + hw, r.x1 - hw, r.y1 - hw)
-    # CL มีความหมายเฉพาะกล่องแบบมีเส้นชี้ (IT = FreeTextCallout): PyMuPDF ใส่ CL ขยะ [0 0 …] ให้กล่องธรรมดาด้วย
-    cl = _num_array(doc, a.xref, "CL") if doc.xref_get_key(a.xref, "IT")[1] == "/FreeTextCallout" else None
-    tip = None
-    if cl and len(cl) >= 4:
-        tip = pymupdf.Point(cl[0], cl[1]) * page.transformation_matrix
-    return r, tip
-
-
 def annot_items(page) -> list[AnnItem]:
     out = []
     for a in page.annots() or []:
@@ -131,7 +105,7 @@ def annot_items(page) -> list[AnnItem]:
             continue
         parts = None
         if t == "FreeText":
-            box, tip = freetext_geometry(page, a)
+            box, tip = textbox.geometry(page, a)
         else:
             box, tip = pymupdf.Rect(a.rect), None
         if t in MARKUP:
@@ -170,10 +144,10 @@ def delete_group(page, xref: int) -> int:
     return n
 
 
-def border_rgb(doc, a, default=(0, 0, 0)):
+def border_rgb(doc, xref: int, default=(0, 0, 0)):
     """สีกรอบของกล่องข้อความ (อ่านจากภาพที่วาดไว้ เพราะ rich text ไม่เก็บสีกรอบแยก)."""
     try:
-        ap = doc.xref_get_key(a.xref, "AP/N")
+        ap = doc.xref_get_key(xref, "AP/N")
         x = int(ap[1].split()[0]) if ap[0] == "xref" else 0
         stream = doc.xref_stream(x).decode("latin-1") if x else ""
         m = re.search(r"([\d.]+) ([\d.]+) ([\d.]+) RG", stream)
@@ -184,50 +158,39 @@ def border_rgb(doc, a, default=(0, 0, 0)):
     return default
 
 
-def _clamp(p: pymupdf.Point, r: pymupdf.Rect) -> pymupdf.Point:
-    return pymupdf.Point(min(max(p.x, r.x0), r.x1), min(max(p.y, r.y0), r.y1))
-
-
 def move_annot(page, xref: int, dx: float, dy: float, text: str | None = None,
                size: tuple[float, float] | None = None) -> int:
-    """ย้ายคอมเมนต์ dx, dy (pt). กล่องข้อความ: ย้ายเฉพาะกล่อง เส้นชี้ยังชี้ที่เดิม.
-    text/size = เปลี่ยนข้อความ/ขนาดกล่องไปด้วย. คืน xref ใหม่ (กล่องที่ต้องวาดใหม่ถูกสร้างใหม่)."""
+    """ย้ายคอมเมนต์ dx, dy (pt). กล่องข้อความ: ย้ายเฉพาะกล่อง เส้นชี้ยังชี้ที่เดิม. text = เปลี่ยนข้อความไปด้วย:
+    กล่องของโปรแกรมนี้กว้างเท่าเดิม สูงตามข้อความ, กล่องของโปรแกรมอื่นใช้ size. คืน xref (ตัวเดิม)."""
     a = next((x for x in page.annots() or [] if x.xref == xref), None)
     if a is None:
         raise ValueError("ไม่พบคอมเมนต์")
-    from . import textbox as TB
     doc, box, tip = page.parent, None, None
-    own = a.type[1] == "FreeText" and TB.get_style(doc, xref) is not None
     if a.type[1] == "FreeText":
-        box, tip = freetext_geometry(page, a)
-    turn = TB.turn_of(doc, xref)
-    if box is None or text is None and size is None and (tip is None or box.contains(tip) or turn):
+        box, tip = textbox.geometry(page, a)
+    drawn, turn = box is not None and textbox.drawn_here(doc, xref), textbox.turn_of(doc, xref)
+    ours = drawn or box is not None and textbox.get_style(doc, xref) is not None
+    if box is None or text is None and size is None and (tip is None or not ours and (box.contains(tip) or turn)):
         # ข้อความในกล่อง/เส้นชี้ไม่เปลี่ยน: เลื่อนตำแหน่งอย่างเดียว ฟอนต์ สี ขนาด หัวลูกศร คงเดิมทุกอย่าง
         if text is not None:
             a.set_info(content=text)
         r = pymupdf.Rect(a.rect) + (dx, dy, dx, dy)
-        if own:
-            r = TB.inside(page, r, turn)
+        if drawn:
+            r = textbox.inside(page, r, turn)
         dx, dy = r.x0 - a.rect.x0, r.y0 - a.rect.y0
         if dx or dy:
             slide_mark(page, xref, dx, dy)
         return xref
-    if own:                       # กล่องข้อความ (เครื่องมือคอมเมนต์): สร้างใหม่ด้วยรูปแบบเดิม
-        r = pymupdf.Rect(a.rect) + (dx, dy, dx, dy)
-        if size:
-            r = pymupdf.Rect(r.x0, r.y0, r.x0 + size[0], r.y0 + size[1])
-        del a
-        return TB.restyle(page, xref, text=text, rect=r)
     box = box + (dx, dy, dx, dy)
+    if drawn or ours and (text is not None or turn):
+        del a
+        return textbox.restyle(page, xref, text=text, rect=box)
     if size:
         box = pymupdf.Rect(box.x0, box.y0, box.x0 + size[0], box.y0 + size[1])
-    txt = a.info.get("content", "") if text is None else text
-    title = a.info.get("title") or None
-    border = border_rgb(doc, a)
-    callout = (tip, _clamp(tip, box)) if tip is not None and not box.contains(tip) else None
-    irt, rt = doc.xref_get_key(a.xref, "IRT"), doc.xref_get_key(a.xref, "RT")
-    page.delete_annot(a)
-    new = add_freetext(page, box, txt, border, callout, title=title).xref
-    if irt[0] == "xref" and rt[1] == "/Group":   # คงการผูกกับขีดฆ่าไว้
-        link_group(doc, new, int(irt[1].split()[0]))
-    return new
+    at, had = textbox.touch(tip, box) if tip is not None else None, doc.xref_get_key(xref, "CL")
+    new = add_freetext(page, box, a.info.get("content", "") if text is None else text, border_rgb(doc, xref), (tip, at) if at is not None else None,
+                       title=a.info.get("title") or None).xref
+    if tip is not None and at is None:       # กล่องทับปลายเส้นชี้: ไม่มีเส้นให้เห็น แต่ต้องจำที่ชี้ไว้ ลากกล่องออกแล้วเส้นกลับมา
+        doc.xref_set_key(new, "IT", textbox.CALLOUT); doc.xref_set_key(new, "CL", had[1])
+    del a
+    return textbox.take_over(page, xref, new)

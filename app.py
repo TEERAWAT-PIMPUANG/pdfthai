@@ -49,7 +49,7 @@ from core.cell_ui import CellEditor
 from core.draw_ui import DrawPanel
 from core.textbox_ui import FieldCombo, FieldEditor, FillEditor, TextBoxEditor, TextBoxPanel
 from core.background import THREADS as _BG_THREADS, left as _threads_left, run as _run
-from core.annots import add_freetext, annot_items, delete_group, free_spot, group_of, link_group, move_annot, set_freetext
+from core.annots import annot_items, delete_group, free_spot, group_of, link_group, move_annot
 from core.textsel import area_sel, caret_at, line_rects, on_text, page_text, range_sel, reading_quad, sel_text, word_sel
 from core.objects import (delete_object, effective_dpi, fit_rect, glance, image_objects, object_at, paste_image, photo, pixel_size,
                           place_object, render_object, resample_object, unlike)
@@ -119,6 +119,7 @@ HL = {"name": HL_COLORS[0][0], "rgb": HL_COLORS[0][1]}   # สีไฮไลต
 # สีคอมเมนต์: ชื่อสีเป็นตัวหนังสือเสมอ (ไม่ใช้สีอย่างเดียวบอกความหมาย)
 ANN_COLORS = [("แดง", (0.85, 0, 0)), ("น้ำเงิน", (0, 0.3, 0.9)), ("ดำ", (0, 0, 0)), ("เขียว", (0, 0.55, 0.2)),
               ("ม่วง", (0.5, 0.1, 0.7))]
+NOTE_W = 200.0                   # กล่อง 'ขีดฆ่า + คอมเมนต์' ตอนสร้าง: กว้างตามข้อความ ไม่เกินเท่านี้ (pt) — ลากขยายต่อได้
 ANN_WIDTHS = [("บาง 1 pt", 1.0), ("กลาง 2 pt", 2.0), ("หนา 3 pt", 3.0)]
 ANN_TYPES = {"Highlight": "ไฮไลต์", "Underline": "ขีดเส้นใต้", "StrikeOut": "ขีดฆ่า", "Squiggly": "เส้นหยัก",
              "Text": "โน้ต", "FreeText": "กล่องข้อความ", "Line": "เส้น/ลูกศร", "Square": "กรอบสี่เหลี่ยม",
@@ -1067,6 +1068,14 @@ class PageWidget(QLabel):
             self.viewer.request_action.emit("annotshape", self.index, (d["item"], pymupdf.Rect(self._to_flat(c.topLeft()), self._to_flat(c.bottomRight())).normalize(), None))
         self.update()
 
+    def _paint_pointer(self, p: QPainter, tip, r: QRectF, st, over=None):
+        """เส้นชี้จากกล่อง r (พิกัดจอ) ไปที่ tip (พิกัดหน้า) แบบเดียวกับที่จะลงไฟล์. over = ทาทับเส้นนั้นด้วยสีนี้."""
+        z = self.viewer.zoom; at = self._to_disp(tip)
+        lines, color, w = TB.pointer(pymupdf.Point(at.x() / z, at.y() / z), pymupdf.Rect(r.left() / z, r.top() / z, r.right() / z, r.bottom() / z), st)
+        p.setPen(QPen(over or QColor.fromRgbF(*color), max(1.0, w * z) + 2 * bool(over), Qt.SolidLine, Qt.RoundCap))
+        for a, b in lines:
+            p.drawLine(QPointF(a.x * z, a.y * z), QPointF(b.x * z, b.y * z))
+
     def _paint_pull(self, p: QPainter, d: dict):
         """รูปวาดในขนาดใหม่ระหว่างลาก (ความหนาเส้นเท่าเดิม)."""
         look, c, o, z = d["item"].look, d["cur"], d["orig"], self.viewer.zoom
@@ -1521,6 +1530,9 @@ class PageWidget(QLabel):
             if not typing:        # กำลังพิมพ์: บอกที่แถบสถานะและแผงขวา ป้ายตรงนี้จะบังช่องของแถวบน
                 f = p.font(); f.setPointSizeF(8); p.setFont(f)
                 self._tag(p, r, self._hole_tip(hole))
+        ed = self.viewer.inline if self.viewer.inline_active() and self.viewer.inline.parent() is self else None
+        if getattr(ed, "tip", None) is not None:     # กำลังพิมพ์ในกล่องที่มีเส้นชี้: เห็นเส้นตามกล่องที่โตขึ้น
+            self._paint_pointer(p, ed.tip, QRectF(ed.geometry()), ed.st)
         it = self.viewer.selected_ann(self.index)
         if it is not None:   # คอมเมนต์ที่เลือก: กรอบน้ำเงินหนา + ป้ายข้อความ (ไม่ใช้สีอย่างเดียว)
             d = self.ann_drag
@@ -1539,6 +1551,10 @@ class PageWidget(QLabel):
                 p.setPen(QPen(chrome.paper("old"), 1, Qt.DotLine)); p.drawRect(d["orig"])
                 if d["pix"] is not None:
                     p.setOpacity(0.85); p.drawPixmap(r, d["pix"], QRectF(d["pix"].rect())); p.setOpacity(1)
+            if it.tip is not None and (d and d["cur"] != d["orig"] or rs and is_tb):
+                look = TB.get_style(self.viewer.doc, it.xref) or TB.TBStyle(border=None)
+                self._paint_pointer(p, it.tip, (d or rs)["orig"], look, chrome.paper("fade"))       # เส้นเดิมบนภาพหน้า: จางลง
+                self._paint_pointer(p, it.tip, r, look)
             p.setPen(QPen(HIT_PEN, 2, Qt.DashLine)); p.setBrush(Qt.NoBrush)
             for pr in (it.parts or []):   # ไฮไลต์/ขีดฆ่า: กรอบทุกบรรทัด
                 p.drawRect(self.disp_rect(pr).adjusted(-2, -2, 2, 2))
@@ -3774,6 +3790,7 @@ class MainWindow(QMainWindow):
         self.comment_menu.addMenu(self.width_menu)
         self.ann_color, self.ann_width = ANN_COLORS[0][1], 2.0
         self.tb_style = TB.load_default()   # รูปแบบกล่องข้อความที่ใช้ล่าสุด
+        self.sc_style = TB.load_note()       # รูปแบบกล่อง 'ขีดฆ่า + คอมเมนต์' ที่ใช้ล่าสุด (None = ยังไม่เคยเปลี่ยน)
         self.at_style = TB.load_default("addtext")   # รูปแบบ 'เพิ่มข้อความ' ที่ใช้ล่าสุด (ไม่มีกรอบ/พื้น)
         self.props_on = bool(i18n._load().get("props_panel", True))   # แผงขวาแสดงค้างไว้ (ผู้ใช้ปิดได้ที่ มุมมอง)
         self.tb_panel = None
@@ -5669,7 +5686,10 @@ class MainWindow(QMainWindow):
                     del a
                     move_annot(page, x, 0, 0, text=text, size=self._ft_size(text))
                 else:
+                    was, mates = a.info.get("content", ""), group_of(page, a.xref)
                     a.set_info(content=text); a.update()
+                    for x in [q.xref for q in page.annots() if q.xref in mates and q.type[1] == "FreeText" and was and q.info.get("content", "") == was]:
+                        move_annot(page, x, 0, 0, text=text, size=self._ft_size(text))      # ขีดฆ่า + กล่อง: ข้อความเดียวกัน
             except Exception as ex:
                 self._rollback()
                 return self._typed_lost("แก้คอมเมนต์", ex, text)
@@ -7099,13 +7119,15 @@ class MainWindow(QMainWindow):
         self._changed(f"{name} หน้า {index + 1}: '{short}'", rebuild=False, pages=[index])
 
     def _comment_box(self, index, area, rects, text, note=False):
-        """คอมเมนต์: ขีดฆ่าข้อความที่เลือก + กล่องข้อความให้พิมพ์ (มีเส้นชี้). โน้ต: ไอคอนโน้ตท้ายข้อความ."""
+        """คอมเมนต์: ขีดฆ่าข้อความที่เลือก + กล่องข้อความมีเส้นชี้ (พิมพ์ในกล่องบนหน้าเลย ปรับได้เหมือนกล่องคอมเมนต์).
+        โน้ต: ไอคอนโน้ตท้ายข้อความ."""
+        if not rects and not note:              # หน้าไม่มีข้อความ: กล่องข้อความในกรอบที่ลาก
+            return self._tb_new(index, area)
         st, viewer, turned = self.cur, self.viewer, bool(self.doc[index].rotation)
         m = self._begin(index, "เพิ่มคอมเมนต์")
         if m is None:
             return
         rects = [(pymupdf.Rect(r) * m).normalize() for r in rects]
-        area = (pymupdf.Rect(area) * m).normalize() if area is not None else None
         page = self.doc[index]
         pr = page.rect
         if rects:
@@ -7113,20 +7135,25 @@ class MainWindow(QMainWindow):
             for r in rects[1:]:
                 sb |= r
         else:
-            sb = pymupdf.Rect(area)
-        strike_xref = None
-        if rects and not note:
+            sb = (pymupdf.Rect(area) * m).normalize()
+        short = text.replace("\n", " ")[:40]
+        if not note:
             a = page.add_strikeout_annot([r.quad for r in rects])
             a.set_colors(stroke=self.ann_color)
             self._sign(a)
-            strike_xref = a.xref
-            del a
+            x = a.xref
+            del a, page
+            viewer.rerender([index])
+            style, wide = self.sc_style or TB.note_style(self.ann_color), min(NOTE_W, max(TB.MIN_W, pr.width - 12))
+            room = free_spot(self._taken(self.doc[index]), pr, sb, wide, TB.fit_height("A\nA", wide, style))
+            self._tb_open(index, room, style, tip=self._tip_at(sb, room), most=wide,
+                          done=lambda ed, t: self._comment_done(st, index, t or "", (ed, room), sb, x, short, note, turned))
+            return self.state_label.setText(tr("[พิมพ์อยู่] ขีดฆ่าแล้ว พิมพ์คอมเมนต์ในกล่องได้เลย — ฟอนต์ ขนาด สี กรอบ ปรับที่แผงขวา • คลิกที่อื่น = เสร็จ • ไม่พิมพ์ = ขีดฆ่าอย่างเดียว"))
         del page
         viewer.rerender([index])
-        # ที่วางกล่อง: ขอบขวาถ้ามีที่ ไม่งั้นใต้ข้อความ
-        W = 190.0 if not note else 200.0
-        if area is not None and not rects:   # หน้าไม่มีข้อความ: ใช้กรอบที่ลาก
-            box = pymupdf.Rect(area) if area.width >= 60 else pymupdf.Rect(area.x0, area.y0, area.x0 + W, area.y0 + 60)
+        W = 200.0                               # ที่วางกล่องพิมพ์โน้ต: ขอบขวาถ้ามีที่ ไม่งั้นใต้ข้อความ
+        if not rects:
+            box = pymupdf.Rect(sb) if sb.width >= 60 else pymupdf.Rect(sb.x0, sb.y0, sb.x0 + W, sb.y0 + 60)
         elif pr.x1 - sb.x1 >= W + 24:
             box = pymupdf.Rect(sb.x1 + 18, max(pr.y0 + 4, sb.y0 - 10), sb.x1 + 18 + W, max(pr.y0 + 4, sb.y0 - 10) + 60)
         else:
@@ -7134,14 +7161,30 @@ class MainWindow(QMainWindow):
             y0 = sb.y1 + 14 if sb.y1 + 80 < pr.y1 else sb.y0 - 74
             box = pymupdf.Rect(x0, y0, x0 + W, y0 + 60)
         pw = viewer.pages[index]
-        title = "โน้ต — พิมพ์แล้วกด ตกลง (Ctrl+Enter)" if note else \
-            ("คอมเมนต์ (ขีดฆ่าแล้ว) — พิมพ์ข้อความ" if strike_xref else "คอมเมนต์ — พิมพ์ข้อความ")
-        ed = NoteEditor(pw, pw.disp_rect(box), title)
+        ed = NoteEditor(pw, pw.disp_rect(box), "โน้ต — พิมพ์แล้วกด ตกลง (Ctrl+Enter)")
         viewer.inline = ed
         self.state_label.setText(tr("พิมพ์คอมเมนต์ แล้วกด ตกลง / Ctrl+Enter / คลิกที่อื่น — Esc = ไม่ใส่ข้อความ"))
-        short = text.replace("\n", " ")[:40]
-        ed.done.connect(lambda t: self._comment_done(st, index, t, box, sb, strike_xref, short, note, turned))
-        ed.cancelled.connect(lambda: self._comment_done(st, index, "", box, sb, strike_xref, short, note, turned))
+        ed.done.connect(lambda t: self._comment_done(st, index, t, None, sb, None, short, note, turned))
+        ed.cancelled.connect(lambda: self._comment_done(st, index, "", None, sb, None, short, note, turned))
+
+    @staticmethod
+    def _taken(page) -> list:
+        """กรอบของบรรทัดข้อความ (ทุกทิศ) รูป และคอมเมนต์บนหน้า: กล่องคอมเมนต์ใหม่ไม่ควรบัง."""
+        lines: dict = {}
+        for x0, y0, x1, y1, _w, bk, ln, _n in page.get_text("words"):
+            lines[bk, ln] = lines.get((bk, ln), pymupdf.Rect(x0, y0, x1, y1)) | pymupdf.Rect(x0, y0, x1, y1)
+        out = list(lines.values()) + [pymupdf.Rect(b[:4]) for b in page.get_text("blocks") if b[6] == 1]
+        return out + [TB.geometry(page, x)[0] if x.type[1] == "FreeText" else pymupdf.Rect(x.rect)
+                      for x in page.annots() or [] if x.type[1] in ("FreeText", "Text", "Square", "Circle")]
+
+    @staticmethod
+    def _tip_at(sb, box) -> pymupdf.Point:
+        """ปลายเส้นชี้ที่ขอบข้อความที่ขีดฆ่า (sb) ด้านที่หันไปหากล่อง."""
+        mx, my = (sb.x0 + sb.x1) / 2, (sb.y0 + sb.y1) / 2
+        bx = min(max(mx, box.x0 + 6), box.x1 - 6)
+        if box.x0 >= sb.x1 or box.x1 <= sb.x0 or box.y0 < sb.y1 and box.y1 > sb.y0:
+            return pymupdf.Point(sb.x0 if box.x1 <= sb.x0 else sb.x1, my)
+        return pymupdf.Point(bx, sb.y1 if box.y0 >= sb.y1 else sb.y0)
 
     @staticmethod
     def _ft_size(text, fs=10):
@@ -7205,7 +7248,7 @@ class MainWindow(QMainWindow):
                 self._rollback()
                 return self.log(TAG_ERR, f"ปรับขนาดกล่องข้อความไม่สำเร็จ: {e}")
             page = self.doc[index]
-            nr = next((pymupdf.Rect(a.rect) for a in page.annots() or [] if a.xref == x), rect)
+            nr = next((TB.geometry(page, a)[0] for a in page.annots() or [] if a.xref == x), rect)
             del page
             mm = 25.4 / 72
             self._changed(f"ปรับขนาดกล่องข้อความ หน้า {index + 1}: {nr.width * mm:.0f} × {nr.height * mm:.0f} มม.",
@@ -7273,6 +7316,7 @@ class MainWindow(QMainWindow):
         self.state_label.setText(tr("ข้อความว่าง: กล่องเดิมยังอยู่และเลือกไว้ให้แล้ว — กด Delete ถ้าจะลบ"))
 
     def _comment_done(self, st, index, typed, *how):
+        QTimer.singleShot(0, self._tb_sync)
         if st is None or st.doc is None:
             return
         try:
@@ -7297,38 +7341,21 @@ class MainWindow(QMainWindow):
             self._sign(a)
             del a, page
             return self._changed(f"โน้ต หน้า {index + 1}: \"{one_line}\"", rebuild=False, pages=[index], st=st)
-        W, H = self._ft_size(typed)
-        if strike_xref:   # วางในที่ว่างใกล้ข้อความที่ขีดฆ่า ไม่ทับข้อความอื่น
-            obst = [pymupdf.Rect(ln.rect) for ln in st.viewer.ptext(index).lines]
-            obst += [pymupdf.Rect(b[:4]) for b in page.get_text("blocks") if b[6] == 1]
-            obst += [pymupdf.Rect(x.rect) for x in page.annots() or [] if x.type[1] in ("FreeText", "Text", "Square", "Circle")]
-            rect = free_spot(obst, page.rect, sb, W, H)
-        else:
-            rect = pymupdf.Rect(box.x0, box.y0, box.x0 + max(W, min(box.width, 200)), box.y0 + max(H, box.height))
-        callout = None
-        if strike_xref:   # เส้นชี้จากกล่องไปที่ข้อความที่ขีดฆ่า
-            mx, my = (sb.x0 + sb.x1) / 2, (sb.y0 + sb.y1) / 2
-            bx = min(max(mx, rect.x0 + 6), rect.x1 - 6)
-            if rect.x0 >= sb.x1:
-                callout = (pymupdf.Point(sb.x1, my), pymupdf.Point(rect.x0, min(max(my, rect.y0 + 6), rect.y1 - 6)))
-            elif rect.x1 <= sb.x0:
-                callout = (pymupdf.Point(sb.x0, my), pymupdf.Point(rect.x1, min(max(my, rect.y0 + 6), rect.y1 - 6)))
-            elif rect.y0 >= sb.y1:
-                callout = (pymupdf.Point(bx, sb.y1), pymupdf.Point(bx, rect.y0))
-            elif rect.y1 <= sb.y0:
-                callout = (pymupdf.Point(bx, sb.y0), pymupdf.Point(bx, rect.y1))
-        ft = add_freetext(page, rect, typed, self.ann_color, callout)
-        if strike_xref:   # ผูกเป็นชุดเดียวกัน: ลบขีดฆ่าแล้วกล่องข้อความหายไปด้วย
-            link_group(page.parent, ft.xref, strike_xref)
-        del ft
-        if strike_xref:
-            s = next((x for x in page.annots() or [] if x.xref == strike_xref), None)
-            if s is not None:
-                s.set_info(content=typed); s.update()
-            del s
+        ed, room = box
+        rect = pymupdf.Rect(ed.rect_pt)
+        rect.x1 = rect.x0 + min(max(rect.width, TB.one_line(typed, ed.st)), room.width)
+        rect.y1 = rect.y0 + TB.fit_height(typed, rect.width, ed.st)
+        rect, taken = TB.inside(page, rect), self._taken(page)
+        cover = lambda q: sum(abs(q & o) for o in taken if q.intersects(o))
+        if cover(rect) > 1:                     # รู้ขนาดจริงแล้วกล่องบังข้อความของหน้า: ย้ายไปที่ว่างใกล้ที่สุดที่บังน้อยกว่า
+            free = free_spot(taken, page.rect, sb, rect.width, rect.height)
+            rect = free if cover(free) < cover(rect) - 1 else rect
+        x = TB.add_textbox(page, rect, typed, ed.st, tip=self._tip_at(sb, rect)).xref
+        link_group(page.parent, x, strike_xref)      # ชุดเดียวกัน: ลบขีดฆ่าแล้วกล่องข้อความหายไปด้วย
+        next(q for q in page.annots() if q.xref == strike_xref).set_info(content=typed)
         del page
-        what = f"ขีดฆ่า '{short}' + " if strike_xref else ""
-        self._changed(f"คอมเมนต์ หน้า {index + 1}: {what}\"{one_line}\"", rebuild=False, pages=[index], st=st)
+        self._changed(f"คอมเมนต์ หน้า {index + 1}: ขีดฆ่า '{short}' + \"{one_line}\"", rebuild=False, pages=[index], st=st)
+        st.viewer.select_ann(index, x)               # เลือกไว้ให้: เห็นจุดจับย่อ-ขยาย และแผงฟอนต์/ขนาด/กรอบ
 
     # ---------------------------------------------------------------- กล่องข้อความคอมเมนต์
     def _tb_selected(self):
@@ -7425,13 +7452,18 @@ class MainWindow(QMainWindow):
                 ed.apply_style(self.at_style)
                 ed.setFocus()
             return
-        self.tb_style = st
-        TB.save_default(st)
+        sel = None if ed is not None else self._tb_selected()
+        tip = ed.tip if ed is not None else v.selected_ann(sel[0]).tip if sel else None
+        if tip is not None:                     # กล่องมีเส้นชี้: จำแยกจากกล่องคอมเมนต์
+            self.sc_style = st
+            TB.save_default(st, "strikenote")
+        else:
+            self.tb_style = st
+            TB.save_default(st)
         if isinstance(v.inline, TextBoxEditor) and not v.inline.closed:
             v.inline.apply_style(st)
             v.inline.setFocus()
             return
-        sel = self._tb_selected()
         if sel:
             i, x, _old = sel
             self._snapshot()
@@ -7462,18 +7494,19 @@ class MainWindow(QMainWindow):
                 self._annot_action("annotdelete", sel[0], it, 0, 0)
         self._tb_sync()
 
-    def _tb_open(self, index, rect, st, text="", xref=None):
-        """rect = กรอบตามที่ตาเห็น (pt)."""
+    def _tb_open(self, index, rect, st, text="", xref=None, tip=None, most=0.0, done=None):
+        """rect = กรอบตามที่ตาเห็น (pt). tip = ปลายเส้นชี้ (พิกัดหน้า). most = กว้างขึ้นเองตามข้อความจนถึงเท่านี้ (0 = กว้างคงที่)."""
         viewer, tab = self.viewer, self.cur
         viewer.finish_inline()
-        ed = TextBoxEditor(viewer.pages[index], rect, st, text)
+        ed = TextBoxEditor(viewer.pages[index], rect, st, text, autowidth=most > 0, most=most, tip=tip)
         ed.xref, ed.original = xref, text
+        done = done or (lambda ed, t: self._tb_done(tab, index, ed, t))
         viewer.inline = ed
         if hasattr(ed, "style_key"):
             ed.style_key.connect(lambda e: self.tb_panel.style_row.key(e))
         self.state_label.setText(tr("[พิมพ์อยู่] พิมพ์ในกล่องได้เลย — คลิกที่อื่น / Esc / Ctrl+Enter = เสร็จ • ฟอนต์/สี/เส้นกรอบ ปรับที่แผงขวา"))
-        ed.done.connect(lambda t: self._tb_done(tab, index, ed, t))
-        ed.cancelled.connect(lambda: self._tb_done(tab, index, ed, None))
+        ed.done.connect(lambda t: done(ed, t))
+        ed.cancelled.connect(lambda: done(ed, None))
         self._tb_sync()
         return ed
 
@@ -7539,14 +7572,15 @@ class MainWindow(QMainWindow):
         if a is None:
             return
         st = TB.get_style(self.doc, it.xref)
-        rect, text = self._seen(index, a.rect), a.info.get("content", "")
+        box, tip = TB.geometry(page, a)
+        rect, text = self._seen(index, box), a.info.get("content", "")
         f = self.doc.xref_get_key(it.xref, "F")
         self._tb_hidden = (it.xref, f[1] if f[0] != "null" else None)
         self.doc.xref_set_key(it.xref, "F", "2")     # ซ่อนกล่องเดิมระหว่างพิมพ์ (ไม่ซ้อนสองชั้น)
         del a, page
         self.viewer.rerender([index])
         self.viewer.select_ann(None)
-        self._tb_open(index, rect, st, text, xref=it.xref)
+        self._tb_open(index, rect, st, text, xref=it.xref, tip=tip)
 
     def _tb_done(self, tab, index, ed, text):
         if tab is None or tab.doc is None:

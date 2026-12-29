@@ -91,12 +91,14 @@ class TextBoxEditor(QTextEdit):
     style_key = Signal(object)       # Ctrl+B / I / U ระหว่างพิมพ์
     _fitting = False
 
-    def __init__(self, pw, rect_pt, st: T.TBStyle, text: str = "", kind: str = "comment", autowidth: bool = False):
+    def __init__(self, pw, rect_pt, st: T.TBStyle, text: str = "", kind: str = "comment", autowidth: bool = False,
+                 most: float = 0.0, tip=None):
         super().__init__(pw)
         self.pw, self.rect_pt, self.st = pw, pymupdf_rect(rect_pt), st
         self.kind = kind          # "comment" = กล่องคอมเมนต์ | "text" = เพิ่มข้อความลงหน้า (เนื้อหา PDF จริง)
         self.autowidth = autowidth   # กว้างขึ้นเองตามข้อความ (ไม่ตัดบรรทัดจนชนขอบกระดาษ) แบบ Acrobat 'Add Text'
         self.capped = False          # กว้างจนชนขอบขวาของหน้า -> เริ่มตัดบรรทัด
+        self.most, self.tip = most, tip      # กว้างสุด (pt, 0 = ถึงขอบหน้า), ปลายเส้นชี้ (พิกัดหน้า) ถ้ามี
         self.closed = self.emptied = False
         self.xref = None          # แก้กล่องเดิม = xref ของกล่องนั้น
         self.setAcceptRichText(False)
@@ -178,7 +180,7 @@ class TextBoxEditor(QTextEdit):
             self.document().setTextWidth(-1)
             nat = self.document().size().width()
             ph = self.fontMetrics().horizontalAdvance(self.placeholderText()) + 2 * T.PAD * z
-            room = self.pw.width() - r.x() - 2
+            room = min(self.pw.width() - r.x() - 2, self.most * z or 1e9)
             want = max(nat, ph if not self.toPlainText() else 0, 24 * z) + 2 * bw + 3
             self.capped = want > room
             w = max(10.0, min(want, room))
@@ -188,6 +190,8 @@ class TextBoxEditor(QTextEdit):
         h = max(self.document().size().height(), self.fontMetrics().lineSpacing() + 2 * T.PAD * z) + 2 * bw
         self.setGeometry(round(r.x()), round(r.y()), round(r.width()), int(h + 1))
         self.verticalScrollBar().setValue(0)
+        if self.tip is not None:
+            self.pw.update()             # เส้นชี้วาดบนหน้า ตามกล่องที่โตขึ้น
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape or (e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier):
