@@ -50,6 +50,7 @@ def _wheel(b, th, turns: float, at=None, ctrl=True):
 
 @check("page panel: the − and + buttons and Ctrl + mouse wheel put more or fewer pages in a row, every row is full, and the end is told in words")
 def _(b):
+    from PySide6.QtCore import Qt
     bad = []
     w, th = _open(b, _mixed(20), 345); say = w.state_label.text; head = w.page_head; one, z = len(th._seen()), w.viewer.zoom
     if th.cols != 1 or not (head.less.isVisible() and head.more.isVisible()):
@@ -76,6 +77,12 @@ def _(b):
         bad.append(f"half turns of the wheel: {small} -> {half} -> {th.cols}")
     if w.viewer.zoom != z:
         bad.append(f"the page itself was zoomed {z} -> {w.viewer.zoom}")
+    w.resizeDocks([w.dock_thumbs], [900], Qt.Horizontal); b.steady(lambda: (th.width(), th.iconSize().width()))
+    for button, end in ((head.less, th.MOST), (head.more, 1)):      # แถบกว้างมาก: ไปได้สุดทาง และไม่บอกให้ลากแถบกว้างขึ้นอีกถ้าไม่ช่วย
+        for _k in range(th.MOST + 1):
+            button.click()
+        if th.width() > 800 and (th.cols != end or say() != tr("[ภาพหน้าเล็กสุดแล้ว]" if end > 1 else "[ภาพหน้าใหญ่สุดแล้ว]")):
+            bad.append(f"a panel of {th.width()} px: {th.cols} in a row, told {say()!r}")
     w.close_tab(0); b.pump(30)
     if head.less.isVisible():
         bad.append("the buttons are shown with no file open")
@@ -108,7 +115,7 @@ def _(b):
                     want = [x for x in names[:at] if x != "P5"] + ["P5"] + [x for x in names[at:] if x != "P5"]
                 else:
                     md = QMimeData(); md.setUrls([QUrl.fromLocalFile(new)]); want = names[:at] + ["P1"] + names[at:]
-                _drop(b, th.viewport(), md, pos); got = texts(w.doc)
+                _drop(b, th.viewport(), md, pos, wait=40); got = texts(w.doc)
                 if got != want:
                     bad.append(f"{cols} in a row, {'page' if move else 'file'} at {pos.x()},{pos.y()}: {got}")
                 if not move and (th.selected_pages() != [at] or at not in th._seen()):
@@ -248,6 +255,8 @@ def _(b):
     b.qa.sendEvent(th.viewport(), QMouseEvent(QEvent.MouseMove, at, th.viewport().mapToGlobal(at), Qt.NoButton, Qt.NoButton, Qt.NoModifier)); b.pump(30)
     if not th.rot_bar.isVisible() or not th.visualItemRect(th.item(1)).contains(th.rot_bar.geometry()):
         bad.append(f"rotate buttons at {th.rot_bar.geometry()}, page 2 at {th.visualItemRect(th.item(1))}")
+    elif th.rot_bar.geometry().adjusted(-8, -8, 8, 8).contains(at.toPoint()):
+        bad.append("the rotate buttons lie over the middle of a small picture: a click there turns the page")
     else:
         QTest.mouseClick(th.rot_bar.findChildren(b.main.QToolButton)[0], Qt.LeftButton); b.pump(60); r = [th.visualItemRect(th.item(i)) for i in range(12)]
         if [p.rotation for p in w.doc][:4] != [0, 90, 0, 0] or any(r[i].intersects(r[j]) for i in range(12) for j in range(i)) or any(len(q) != 3 for q in _rows(th)[:-1]):

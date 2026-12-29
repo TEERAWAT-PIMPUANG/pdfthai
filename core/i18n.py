@@ -856,6 +856,7 @@ EN: dict[str, str] = {
     "ย่อภาพหน้า — เห็นหลายหน้าพร้อมกัน (Ctrl + หมุนล้อเมาส์ลง)": "Smaller — see more pages at once (Ctrl + mouse wheel down)",
     "ขยายภาพหน้า (Ctrl + หมุนล้อเมาส์ขึ้น)": "Larger (Ctrl + mouse wheel up)",
     "[ภาพหน้า] แสดงแถวละ {} หน้า": "[Page pictures] {} in each row",
+    "[ภาพหน้าใหญ่สุดแล้ว]": "[Largest page pictures]", "[ภาพหน้าเล็กสุดแล้ว]": "[Smallest page pictures]",
     "[ภาพหน้า] แสดงแถวละ 1 หน้า": "[Page pictures] One in each row",
     "[ภาพหน้าใหญ่สุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น ภาพจะใหญ่ขึ้นอีก": "[Largest page pictures] Drag the right edge of the Page panel to make them larger",
     "[ภาพหน้าเล็กสุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น จะเรียงได้หลายหน้าขึ้นอีก": "[Smallest page pictures] Drag the right edge of the Page panel to fit more pages in a row",

@@ -2493,7 +2493,7 @@ class ThumbList(QListWidget):
     copy_pressed = Signal()                # กด Ctrl+C บนแถบหน้า -> คัดลอกหน้าที่เลือก
     delete_pressed = Signal()              # กด Delete บนแถบหน้า -> ถามยืนยันลบหน้าที่เลือก
     zoomed = Signal(int)                   # Ctrl + ล้อเมาส์: -1 = ย่อ, +1 = ขยาย
-    SMALL, MOST = 56, 8                    # ภาพหน้าเล็กสุด (px), แถวละไม่เกินกี่หน้า
+    SMALL, LARGE, MOST = 56, 520, 8        # ภาพหน้ากว้างน้อยสุด/มากสุด (px), แถวละไม่เกินกี่หน้า
 
     def __init__(self):
         super().__init__()
@@ -2585,9 +2585,12 @@ class ThumbList(QListWidget):
                 self._place_bar(it); self.rot_bar.show(); self.rot_bar.raise_()
 
     def _place_bar(self, it):
-        self.rot_bar.adjustSize(); ir = self._icon_rect(it)      # ชิดขอบขวาของภาพย่อ กึ่งกลางแนวตั้ง
-        self.rot_bar.move(min(ir.right() - self.rot_bar.width() - 4, self.viewport().width() - self.rot_bar.width() - 2),
-                          ir.center().y() - self.rot_bar.height() // 2)
+        ir = self._icon_rect(it); small = self.iconSize().width() < 100      # ภาพเล็ก: ปุ่มเล็กชิดมุมบน ไม่ขวางการคลิก/ลากหน้า
+        for b in self.rot_bar.findChildren(QToolButton):
+            b.setFixedSize(*(20, 19) if small else (26, 24))
+        self.rot_bar.layout().setSpacing(1 if small else 4); self.rot_bar.adjustSize()      # ชิดขอบขวาของภาพย่อ กึ่งกลางแนวตั้ง
+        self.rot_bar.move(min(ir.right() - self.rot_bar.width() - (1 if small else 4), self.viewport().width() - self.rot_bar.width() - 2),
+                          ir.top() + 6 if small else ir.center().y() - self.rot_bar.height() // 2)
 
     def leaveEvent(self, e):
         super().leaveEvent(e)
@@ -2801,7 +2804,7 @@ class ThumbList(QListWidget):
         # คิดจากความกว้างของแถบเอง (เผื่อแถบเลื่อนไว้เสมอ) — ไม่ใช้ความกว้างที่เหลือหลังแถบเลื่อน
         # (เดิม: ภาพใหญ่ -> มีแถบเลื่อน -> ที่แคบลง -> ภาพเล็ก -> แถบเลื่อนหาย -> ภาพใหญ่ ... วนไปมา/ล้นแนวนอน)
         most = next((n for n in range(self.MOST, 1, -1) if self._icon_width(n) >= self.SMALL), 1)
-        n = min(self.want, most); w = min(self._icon_width(n), 520)
+        n = min(self.want, most); w = min(self._icon_width(n), self.LARGE)
         w = w if n > 1 else max(100, w)
         if n != self.cols:
             self._lay(n)
@@ -4266,6 +4269,8 @@ class MainWindow(QMainWindow):
             return
         if not th.set_columns(was - step, at):       # ไปต่อไม่ได้: บอกว่าต้องทำอะไร ไม่เงียบ
             th.want = want
+            if was == th.MOST if step < 0 else th.iconSize().width() >= th.LARGE:      # แถบกว้างกว่านี้ก็ไม่ช่วยแล้ว
+                return self.state_label.setText(tr("[ภาพหน้าใหญ่สุดแล้ว]" if step > 0 else "[ภาพหน้าเล็กสุดแล้ว]"))
             return self.state_label.setText(tr("[ภาพหน้าใหญ่สุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น ภาพจะใหญ่ขึ้นอีก" if step > 0
                                                else "[ภาพหน้าเล็กสุดแล้ว] ลากขอบขวาของแถบหน้าให้กว้างขึ้น จะเรียงได้หลายหน้าขึ้นอีก"))
         self.thumb_cols = th.cols; i18n.put(thumb_cols=th.cols)

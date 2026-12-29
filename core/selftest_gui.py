@@ -163,7 +163,7 @@ def _(b):
     return (a, z) == (1, 2), f"Down -> {a}, End -> {z}"
 
 
-def _drop(b, target, mime, pos, move=False):
+def _drop(b, target, mime, pos, move=False, wait=300):
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
     acts = Qt.CopyAction | Qt.MoveAction
@@ -171,7 +171,7 @@ def _drop(b, target, mime, pos, move=False):
     for ev in (QDragEnterEvent(pos, acts, mime, Qt.LeftButton, Qt.NoModifier), QDragMoveEvent(pos, acts, mime, Qt.LeftButton, Qt.NoModifier),
                QDropEvent(QPointF(pos), acts, mime, Qt.LeftButton, Qt.NoModifier)):
         b.qa.sendEvent(target, ev)
-    b.pump(300)
+    b.pump(wait)
 
 
 @check("drop files: on the page list = insert there, on the page = new tab, never asks")
