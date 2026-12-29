@@ -194,9 +194,17 @@ def _(b):
         go(vp.height() // 2); b.pump(200)
         if sb.value():
             bad.append(f"{cols} in a row: scrolls while the mouse is in the middle")
-        go(vp.height() - 4); a = th._drop_at
-        if not b.until(lambda: sb.value() > 300, 10) or th._drop_at <= a:           # เมาส์นิ่ง: เหตุการณ์ลากไม่มาอีก
-            bad.append(f"{cols} in a row: held at the bottom edge, scrolled {sb.value()}, the line went {a} -> {th._drop_at}")
+        spots = [(r.center().x(), r.center().y(), r.top()) for r in (th.visualItemRect(th.item(i)) for i in range(60))]
+        def at(y):                                   # หน้าที่ควรแทรกเมื่อชี้ที่ y: คิดจากตำแหน่งภาพ ไม่ใช่จากระยะที่เลื่อน (หนึ่งหน้าอาจสูงกว่าที่เลื่อนไป)
+            y += sb.value(); top = max(t for _x, _y, t in spots if t <= y)
+            return sum(m < y for _x, m, _t in spots) if cols == 1 else sum(t < top or t == top and x < 60 for x, _m, t in spots)
+        go(vp.height() - 4); wrong = []
+        def look():
+            if th._drop_at != at(vp.height() - 4):
+                wrong.append((sb.value(), th._drop_at, at(vp.height() - 4)))
+            return sb.value() > 600
+        if not b.until(look, 10) or wrong:           # เมาส์นิ่ง: เหตุการณ์ลากไม่มาอีก
+            bad.append(f"{cols} in a row: held at the bottom edge, scrolled {sb.value()}, wrong line (scrolled, shown, wanted) {wrong[:3]}")
         go(4); y = sb.value()
         if not b.until(lambda: sb.value() < y - 100, 10):
             bad.append(f"{cols} in a row: held at the top edge, scrolled {sb.value() - y}")
