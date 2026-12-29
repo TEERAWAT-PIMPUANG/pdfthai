@@ -1,15 +1,11 @@
-# สร้าง PDFThai.exe แบบ portable บน Windows ทุกครั้งที่ push ขึ้น main
-# ผลลัพธ์: หน้า Releases -> ดาวน์โหลด PDFThai-windows.zip
-name: Build Windows portable
+name: Window check
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**"]   # แก้แค่เอกสาร = ไม่ออกเวอร์ชันใหม่ (ไม่ให้ผู้ใช้ต้องอัปเดตโดยไม่มีอะไรเปลี่ยน)
-  workflow_dispatch:
+    branches: [claude/print-check]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -34,7 +30,7 @@ jobs:
       - name: Set version
         shell: pwsh
         run: |
-          $v = "1.0.$(${{ github.run_number }} - 102)"      # build 102 = v1.0.0 (earlier builds were v0.6.<build number>)
+          $v = "1.0.1"      # build 102 = v1.0.0 (earlier builds were v0.6.<build number>)
           "VERSION = `"$v`"" | Out-File -Encoding ascii core\_version.py
           "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           git log -1 --pretty=%B | Out-File -Encoding utf8 notes.txt
@@ -74,32 +70,39 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "self-test failed" }
 
       - name: Test updater (range download + apply script)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: python tests\ci_update_check.py dist\PDFThai
 
       - name: Test window buttons stay on the screen (real Windows title bar)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: python tests\ci_window_check.py
 
       - name: Test saving on a shared folder (someone else saves, file locked, drive gone)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: python tests\ci_save_check.py
 
       - name: Test every keyboard shortcut with the English and the Thai keyboard (real key presses)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: python tests\ci_keys_check.py
 
       - name: Test every window check again on the English screen (the one the users have)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $env:PATH = "C:\Program Files\Tesseract-OCR;$env:PATH"
           python tests\ci_english_check.py
 
       - name: Test printing through a real Windows printer driver (sharp text, same look)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: python tests\ci_print_check.py
 
       - name: Test the print window opens at once when network printers are slow or do not answer
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           Add-PrinterDriver -Name "Microsoft PS Class Driver"
@@ -107,39 +110,23 @@ jobs:
           python tests\ci_printer_wait_check.py
 
       - name: Test PDF file icon / open-with registration
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: python tests\ci_assoc_check.py dist\PDFThai
 
       - name: Test opening many files at once (one program, mapped drive, after a forced stop)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: python tests\ci_many_files_check.py dist\PDFThai
 
       - name: Zip
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: Compress-Archive -Path dist\PDFThai -DestinationPath PDFThai-windows.zip
 
       # ด่านสุดท้ายก่อนปล่อย: ตัวที่แจกอยู่ตอนนี้ต้องอัปเดตตัวเองเป็น zip ก้อนนี้ได้ และตัวใหม่ต้องพาไปรุ่นถัดไปได้
       - name: Test the real update (published program -> this zip -> following version)
+        if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 20
         run: python tests\ci_real_update_check.py PDFThai-windows.zip $env:APP_VERSION
-
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.APP_VERSION }}
-          name: PDFThai v${{ env.APP_VERSION }}
-          files: PDFThai-windows.zip
-          body_path: notes.txt
-          make_latest: "true"
-
-      # ลิงก์ใน README ไม่เปลี่ยนตามรุ่น (ห้ามเปลี่ยนชื่อไฟล์ zip): โหลดจากลิงก์จริงแล้วต้องได้ไฟล์ที่เพิ่งสร้าง
-      - name: Check that the fixed download link gives this version
-        shell: pwsh
-        run: python tests\ci_link_check.py $env:APP_VERSION PDFThai-windows.zip
-
-      # ของจริงทั้งเส้นทาง: รุ่นที่แจกอยู่ก่อนหน้านี้ถาม GitHub จริง โหลด ติดตั้ง และเปิดใหม่เป็นรุ่นที่เพิ่งปล่อย
-      - name: Test that the previous version updates itself through the real GitHub
-        shell: pwsh
-        timeout-minutes: 15
-        run: python tests\ci_real_update_check.py --github $env:OLD_VERSION $env:APP_VERSION
