@@ -88,6 +88,14 @@ def _(b):
     h.drag((big.x0 + 12, big.y0 + 12), (big.x0 + 82, big.y0 + 112)); moved = look("moved", 22.0)
     if abs(moved.x0 - big.x0 - 70) > 2 or abs(moved.y0 - big.y0 - 100) > 2 or abs(moved.width - big.width) > 0.1:
         bad.append(f"moved by 70, 100: {big} -> {moved}")
+    pr = w.doc[0].rect                                      # ลากจุดจับเลยขอบกระดาษ: หยุดที่ขอบ
+    for side in "tblr":
+        q = _box(w.doc[0]).box; mx, my = (q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2; w.viewer.ensureVisible(round(mx * v.zoom), round(my * v.zoom)); b.pump(10)
+        a, c = {"t": ((mx, q.y0), (mx, -60)), "b": ((mx, q.y1), (mx, pr.y1 + 60)), "l": ((q.x0, my), (-60, my)), "r": ((q.x1, my), (pr.x1 + 60, my))}[side]
+        h.drag(a, c); n = _box(w.doc[0]).box
+        if not (pr + (-1, -1, 1, 1)).contains(n) or n.width * n.height < q.width * q.height * 1.02:
+            bad.append(f"side {side} pulled past the edge of the page {pr}: {q} -> {n}")
+        w.undo(); b.pump(5); v.select_ann(0, _box(w.doc[0]).xref); b.pump(5)
     got = TB.get_style(w.doc, _box(w.doc[0]).xref)
     if TB.color_name(got.border, TB.BORDERS) != "น้ำเงิน" or "Please change" not in _box(w.doc[0]).content:
         bad.append(f"frame {got.border}, text {_box(w.doc[0]).content!r}")
@@ -130,6 +138,13 @@ def _(b):
                 if it.content != typed.strip() or name != "label" and _line(page, it.tip, it.box):
                     bad.append(f"{tag}: {it.content[:20]!r} {_line(page, it.tip, it.box)}")
             b.close()
+    for turn in (0, 90, 180, 270):                                  # ตัวใหญ่จนกล่องยาวกว่าหน้า แล้วลดกลับ: กล่องต้องยังอยู่บนหน้า
+        d, p = _sheet(); st = TB.note_style(); x = TB.add_textbox(p, R(200, 300, 300, 330), "word " * 60, st, turn=turn).xref
+        for size in (40, 6):
+            TB.restyle(p, x, TB.with_changes(st, size=size)); q = _box(p).box
+            head = {0: q.y0, 90: q.x0, 180: p.rect.y1 - q.y1, 270: p.rect.x1 - q.x1}[turn]
+            if head < 0 or size == 6 and not (p.rect + (-1, -1, 1, 1)).contains(q):
+                bad.append(f"text turned {turn}, {size} pt: box {q} off the page")
     return not bad, "; ".join(bad) or "ok"
 
 
@@ -223,4 +238,24 @@ def _(b):
         was = p.get_pixmap(dpi=100); upright(p); p = d[0]; it = _box(p); TB.restyle(p, it.xref); now = p.get_pixmap(dpi=100)
         if sum(abs(a - c) > 60 for a, c in zip(was.samples, now.samples)) or _line(p, it.tip, it.box):         # ปรับหน้าให้ตรงแล้ววาดกล่องใหม่: หน้าตาเดิมทุกจุด
             bad.append(f"straightened from {turn} and drawn again: looks different {_line(p, it.tip, it.box)}")
+    return not bad, "; ".join(bad) or "ok"
+
+
+@check("a selected comment box that lies on form fields: its handles stretch it and a drag moves it, the field does not open; a plain click still edits the box or opens the field")
+def _(b):
+    bad = []
+    for mode in ("pointer", "edittext"):
+        for value in ("", "filled in"):
+            d, p = _sheet(); f = pymupdf.Widget(); f.field_name, f.field_type, f.rect, f.field_value = "F", pymupdf.PDF_WIDGET_TYPE_TEXT, R(180, 300, 480, 420), value; p.add_widget(f)
+            x = TB.add_textbox(p, R(240, 340, 340, 370), "Over a field", TB.note_style(), tip=P(150, 165)).xref; w = b.win(d, mode=mode, size=(1100, 900)); h = Hand(b, w); v = w.viewer; tag = f"{mode}/{value!r}"
+            v.select_ann(0, x); b.pump(5); q = _box(w.doc[0]).box; h.drag(tuple(q.br), (q.x1 + 50, q.y1 + 30)); n = _box(w.doc[0]).box
+            if v.inline_active() or abs(n.x1 - q.x1 - 50) > 2 or abs(n.y1 - q.y1 - 30) > 2 or abs(n.tl - q.tl) > 0.5:
+                bad.append(f"{tag}: corner pulled {q} -> {n}, opened {type(v.inline).__name__}"); v.finish_inline()
+            q = _box(w.doc[0]).box; h.drag((q.x0 + 12, q.y0 + 9), (q.x0 - 18, q.y0 + 139)); n = _box(w.doc[0]).box
+            if v.inline_active() or abs(n.x0 - q.x0 + 30) > 2 or abs(n.y0 - q.y0 - 130) > 2:
+                bad.append(f"{tag}: dragged {q} -> {n}, opened {type(v.inline).__name__}"); v.finish_inline()
+            w.undo(); b.pump(5); v.select_ann(0, _box(w.doc[0]).xref); b.pump(5); q = _box(w.doc[0]).box; h.click(q.x0 + 12, q.y0 + 9); want = "FieldEditor" if value else "TextBoxEditor"
+            if type(v.inline).__name__ != want or not v.inline_active():
+                bad.append(f"{tag}: a click opened {type(v.inline).__name__}, want {want}")
+            b.close()
     return not bad, "; ".join(bad) or "ok"

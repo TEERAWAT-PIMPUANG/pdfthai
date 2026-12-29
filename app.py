@@ -379,8 +379,13 @@ class PageWidget(QLabel):
             self.setFocus(); return self._grab(held, kind, e.position())
         if e.button() == Qt.LeftButton and mode in ("select", "area", "pointer", "edittext"):
             pt = self.to_pdf(e.position().toPoint())
-            if self.viewer.widget_at(self.index, pt) is not None and not (
+            it, k = self._ann_handle_at(e.position())
+            if self.viewer.widget_at(self.index, pt) is not None and not k and not (
                     mode == "edittext" and self._field_text_edge(e.position(), pt)):
+                if it is not None and it.look is None and it.hit(pt, 0):      # กล่องคอมเมนต์ที่เลือกอยู่ทับช่อง: ลาก = ย้ายกล่อง, คลิกเฉยๆ = เหมือนคลิกช่อง
+                    r = self.disp_rect(it.box)
+                    self.ann_drag = {"item": it, "start": e.position(), "orig": r, "cur": QRectF(r), "pix": _crop(self.pixmap(), r) if self.pixmap() else None, "field": pt}
+                    return
                 self.viewer.request_action.emit("form", self.index, pymupdf.Rect(pt, pt))
                 return
         if e.button() != Qt.LeftButton:
@@ -526,7 +531,8 @@ class PageWidget(QLabel):
             self._pull_drawn(e.position(), bool(e.modifiers() & Qt.ShiftModifier)); return
         if self.ann_resize is not None:
             d = self.ann_resize
-            dx, dy = e.position().x() - d["start"].x(), e.position().y() - d["start"].y()
+            at = QPointF(min(max(e.position().x(), 0), self.width()), min(max(e.position().y(), 0), self.height()))      # ไม่เลยขอบกระดาษ: ขอบกล่องที่อยู่นอกหน้าลากกลับไม่ได้
+            dx, dy = at.x() - d["start"].x(), at.y() - d["start"].y()
             o, k, z = d["orig"], d["key"], self.viewer.zoom
             L, T, R, B = o.left(), o.top(), o.right(), o.bottom()
             if "l" in k:
@@ -715,6 +721,8 @@ class PageWidget(QLabel):
             if abs(dx) >= 2 or abs(dy) >= 2:
                 v = self._flat_move(dx / self.viewer.zoom, dy / self.viewer.zoom)
                 self.viewer.request_action.emit("annotmove", self.index, (d["item"], v.x, v.y))
+            elif "field" in d:
+                self.viewer.request_action.emit("form", self.index, pymupdf.Rect(d["field"], d["field"]))
             elif self.viewer.mode in ("comment", "edittext") and d["item"].kind == "FreeText":   # คลิกกล่อง (ไม่ลาก) = แก้ข้อความ
                 self.viewer.request_action.emit("annotedit", self.index, (d["item"], None, None))
             self.update()
@@ -7453,7 +7461,7 @@ class MainWindow(QMainWindow):
                 ed.setFocus()
             return
         sel = None if ed is not None else self._tb_selected()
-        tip = ed.tip if ed is not None else v.selected_ann(sel[0]).tip if sel else None
+        tip = ed.tip if ed is not None else getattr(v.selected_ann(sel[0]), "tip", None) if sel else None
         if tip is not None:                     # กล่องมีเส้นชี้: จำแยกจากกล่องคอมเมนต์
             self.sc_style = st
             TB.save_default(st, "strikenote")

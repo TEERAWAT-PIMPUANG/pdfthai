@@ -465,10 +465,13 @@ def get_min_h(doc, xref: int) -> float:
 
 
 def inside(page, r: pymupdf.Rect, turn: int = 0) -> pymupdf.Rect:
-    """กล่องล้นขอบหน้าทางท้ายข้อความ: เลื่อนกลับเข้ามา."""
-    lim = flat_rect(page)
-    dx = max(lim.x0 + 2 - r.x0, 0) if turn == 270 else min(lim.x1 - 2 - r.x1, 0) if turn == 90 else 0
-    dy = max(lim.y0 + 2 - r.y0, 0) if turn == 180 else min(lim.y1 - 2 - r.y1, 0) if turn == 0 else 0
+    """กล่องล้นขอบหน้าทางท้ายข้อความ: เลื่อนกลับเข้ามา. กล่องสูงกว่าหน้า: หัวข้อความต้องไม่หลุดออกไปอีกฝั่ง
+    (ไม่งั้นลดขนาดตัวอักษรกลับแล้วทั้งกล่องอยู่นอกหน้า มองไม่เห็นและคลิกไม่ได้)."""
+    lim = flat_rect(page) + (2, 2, -2, -2)
+    up, left = min(lim.y1 - r.y1, 0), min(lim.x1 - r.x1, 0)              # เลื่อนขึ้น/ซ้ายเท่าที่ล้น
+    down, right = max(lim.y0 - r.y0, 0), max(lim.x0 - r.x0, 0)
+    dx = min(right, max(lim.x1 - r.x1, 0)) if turn == 270 else max(left, min(lim.x0 - r.x0, 0)) if turn == 90 else 0
+    dy = min(down, max(lim.y1 - r.y1, 0)) if turn == 180 else max(up, min(lim.y0 - r.y0, 0)) if turn == 0 else 0
     return r + (dx, dy, dx, dy)
 
 
