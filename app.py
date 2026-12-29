@@ -377,11 +377,14 @@ class PageWidget(QLabel):
         held = self.viewer.selected_obj(self.index) if mode == "edittext" and e.button() == Qt.LeftButton else None
         if isinstance(held, areas.Picked) and held.what == "area" and (kind := self._obj_hit(held, e.position())):      # พื้นที่ที่เลือกอยู่: จับทั้งพื้นที่ก่อนของข้างใน (ช่องฟอร์ม ข้อความ)
             self.setFocus(); return self._grab(held, kind, e.position())
+        field = None
         if e.button() == Qt.LeftButton and mode in ("select", "area", "pointer", "edittext"):
             pt = self.to_pdf(e.position().toPoint())
             it, k = self._ann_handle_at(e.position())
-            if self.viewer.widget_at(self.index, pt) is not None and not k and not (
+            if self.viewer.widget_at(self.index, pt) is not None and not (
                     mode == "edittext" and self._field_text_edge(e.position(), pt)):
+                field = pt
+            if field is not None and not k:
                 if it is not None and it.look is None and it.hit(pt, 0):      # กล่องคอมเมนต์ที่เลือกอยู่ทับช่อง: ลาก = ย้ายกล่อง, คลิกเฉยๆ = เหมือนคลิกช่อง
                     r = self.disp_rect(it.box)
                     self.ann_drag = {"item": it, "start": e.position(), "orig": r, "cur": QRectF(r), "pix": _crop(self.pixmap(), r) if self.pixmap() else None, "field": pt}
@@ -395,7 +398,7 @@ class PageWidget(QLabel):
             it, k = self._ann_handle_at(e.position())
             if k:   # จุดจับที่มุม/ขอบของที่เลือก = ย่อ-ขยาย
                 r = self.disp_rect(it.look.frame if it.look else it.box)
-                self.ann_resize = {"item": it, "key": k, "start": e.position(), "orig": r, "cur": QRectF(r)}
+                self.ann_resize = {"item": it, "key": k, "start": e.position(), "orig": r, "cur": QRectF(r), "field": field}      # field: จุดจับทับช่องฟอร์ม คลิกเฉยๆ = คลิกช่อง
                 if it.look is not None:
                     self.ann_resize["ends"] = [self._to_disp(q) for q in it.look.ends or ()]
                 return
@@ -713,6 +716,8 @@ class PageWidget(QLabel):
                 a, b = pymupdf.Point(c.left() / z, c.top() / z) * m, pymupdf.Point(c.right() / z, c.bottom() / z) * m
                 self.viewer.request_action.emit("annotresize", self.index,
                                                 (d["item"], pymupdf.Rect(a, b).normalize(), d["key"] not in ("l", "r")))
+            elif d["field"] is not None:
+                self.viewer.request_action.emit("form", self.index, pymupdf.Rect(d["field"], d["field"]))
             self.update()
             return
         if self.ann_drag is not None:
@@ -1069,11 +1074,12 @@ class PageWidget(QLabel):
     def _drawn_done(self):
         d, self.ann_resize = self.ann_resize, None
         c, o = d["cur"], d["orig"]
-        if "to" in d:
-            if max((p - q).manhattanLength() for p, q in zip(d["to"], d["ends"])) >= 2:
-                self.viewer.request_action.emit("annotshape", self.index, (d["item"], tuple(map(self._to_flat, d["to"])), None))
-        elif max(abs(c.left() - o.left()), abs(c.top() - o.top()), abs(c.right() - o.right()), abs(c.bottom() - o.bottom())) >= 1.5:
+        if "to" in d and max((p - q).manhattanLength() for p, q in zip(d["to"], d["ends"])) >= 2:
+            self.viewer.request_action.emit("annotshape", self.index, (d["item"], tuple(map(self._to_flat, d["to"])), None))
+        elif "to" not in d and max(abs(c.left() - o.left()), abs(c.top() - o.top()), abs(c.right() - o.right()), abs(c.bottom() - o.bottom())) >= 1.5:
             self.viewer.request_action.emit("annotshape", self.index, (d["item"], pymupdf.Rect(self._to_flat(c.topLeft()), self._to_flat(c.bottomRight())).normalize(), None))
+        elif d["field"] is not None:
+            self.viewer.request_action.emit("form", self.index, pymupdf.Rect(d["field"], d["field"]))
         self.update()
 
     def _paint_pointer(self, p: QPainter, tip, r: QRectF, st, over=None):

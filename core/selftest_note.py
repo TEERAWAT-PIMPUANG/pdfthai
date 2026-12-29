@@ -257,5 +257,26 @@ def _(b):
             w.undo(); b.pump(5); v.select_ann(0, _box(w.doc[0]).xref); b.pump(5); q = _box(w.doc[0]).box; h.click(q.x0 + 12, q.y0 + 9); want = "FieldEditor" if value else "TextBoxEditor"
             if type(v.inline).__name__ != want or not v.inline_active():
                 bad.append(f"{tag}: a click opened {type(v.inline).__name__}, want {want}")
+            v.finish_inline(); b.pump(5); q = _box(w.doc[0]).box; spots = {f"box {i}{j}": (q.x0 + 1 + (q.width - 2) * i / 2, q.y0 + 1 + (q.height - 2) * j / 2) for i in range(3) for j in range(3) if (i, j) != (1, 1)}
+            for name, at in spots.items():                          # คลิกเฉยๆ ตรงจุดจับ (กล่องเล็ก/จอเล็ก: จุดจับคลุมเกือบทั้งกล่อง) = คลิกที่กล่อง
+                v.select_ann(0, _box(w.doc[0]).xref); b.pump(5); h.click(*at)
+                if type(v.inline).__name__ != want or not v.inline_active():
+                    bad.append(f"{tag}: a click on the handle at {name} opened {type(v.inline).__name__}, want {want}")
+                v.finish_inline(); b.pump(5)
             b.close()
+    for kind, pts in (("check", ((200, 320), (214, 334))), ("line", ((200, 320), (260, 350)))):      # เครื่องหมายที่วาดทับช่องแล้วยังเลือกอยู่
+        d, p = _sheet(); f = pymupdf.Widget(); f.field_name, f.field_type, f.rect = "F", pymupdf.PDF_WIDGET_TYPE_TEXT, R(180, 300, 480, 420); p.add_widget(f)
+        w = b.win(d, mode=kind, size=(1100, 900)); h = Hand(b, w); v = w.viewer; h.drag(*pts); w.set_mode("pointer"); b.pump(5)
+        it = next((i for i in v.annots_on(0) if i.look is not None), None)
+        if it is None:
+            bad.append(f"{kind}: nothing drawn, {[i.kind for i in v.annots_on(0)]}"); b.close(); continue
+        v.select_ann(0, it.xref); b.pump(5); q = pymupdf.Rect(it.box); k = list(v.pages[0]._ann_handles(it).values())[-1]
+        h.click(k.x() / v.zoom, k.y() / v.zoom)
+        if type(v.inline).__name__ != "FieldEditor" or not v.inline_active():
+            bad.append(f"{kind}: a click on the handle opened {type(v.inline).__name__}, want the field")
+        v.finish_inline(); b.pump(5); v.select_ann(0, it.xref); b.pump(5); h.drag((k.x() / v.zoom, k.y() / v.zoom), (k.x() / v.zoom + 30, k.y() / v.zoom + 30))
+        n = next(i for i in v.annots_on(0) if i.look is not None).box
+        if v.inline_active() or n.width < q.width + 15:
+            bad.append(f"{kind}: handle pulled {q} -> {n}, opened {type(v.inline).__name__ if v.inline_active() else None}")
+        b.close()
     return not bad, "; ".join(bad) or "ok"
