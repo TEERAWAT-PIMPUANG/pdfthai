@@ -118,8 +118,8 @@ def _(b):
                 _drop(b, th.viewport(), md, pos, wait=40); got = texts(w.doc)
                 if got != want:
                     bad.append(f"{cols} in a row, {'page' if move else 'file'} at {pos.x()},{pos.y()}: {got}")
-                if not move and (th.selected_pages() != [at] or at not in th._seen()):
-                    bad.append(f"{cols} in a row: the new page {at + 1} is not selected or not on the screen")
+                if not move and (th.selected_pages() != [at] or at not in th._seen() or w.viewer.current != at):
+                    bad.append(f"{cols} in a row: the new page is {at + 1}, selected {[k + 1 for k in th.selected_pages()]}, on the screen {[k + 1 for k in th._seen()]}, looking at {th.viewing + 1}")
                 if th._drop_at is not None or th._edge_timer.isActive():
                     bad.append("the line stays after the drop")
                 if got != names:

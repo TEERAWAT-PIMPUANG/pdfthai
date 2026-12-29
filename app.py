@@ -6802,12 +6802,8 @@ class MainWindow(QMainWindow):
             self.history.pop()
             return self.state_label.setText(tr("[ไม่ได้เพิ่มหน้า] เปิดไฟล์ที่เลือกไม่ได้"))
         self._changed(f"เพิ่ม {added} หน้าจาก {len(files)} ไฟล์")
-        if at is not None:                       # วางไฟล์บนแถบหน้า: เลือกหน้าที่เพิ่งเข้ามาไว้ เห็นทันทีว่าอยู่ตรงไหน
-            th = self.thumbs; th.clearSelection()
-            for i in range(at, min(at + added, th.count())):
-                th.item(i).setSelected(True)
-            if at < th.count():
-                th.scrollToItem(th.item(at))
+        if at is not None:                       # วางไฟล์บนแถบหน้า
+            self._show_new(at, added)
 
     def merge_files(self):
         files = dialogs.pick_files(self, "เลือกไฟล์ที่จะรวมต่อท้าย (PDF หรือรูปภาพ)" if self.doc else "เลือกไฟล์ที่จะรวมเป็นไฟล์เดียว (PDF หรือรูปภาพ)",
@@ -6925,13 +6921,15 @@ class MainWindow(QMainWindow):
         if not self._attempt("วางหน้า", lambda: (fix_tree(self.doc), insert_pages(self.doc, src, start_at=at)), self.doc.page_count + n)[0]:
             return
         self._changed(f"วาง {n} หน้าจาก {name} เป็นหน้า {self._fmt(list(range(at, at + n)))}")
-        th = self.thumbs
-        th.clearSelection()
+        self._show_new(at, n)
+
+    def _show_new(self, at: int, n: int):
+        """หน้าที่เพิ่งเข้ามา: เลือกไว้และพาไปดู เห็นทันทีว่าอยู่ตรงไหน (ไม่พาหน้าจอไปด้วย แถบหน้าจะเลื่อนกลับไปหน้าที่ดูอยู่)."""
+        th = self.thumbs; th.clearSelection()
         for i in range(at, min(at + n, th.count())):
             th.item(i).setSelected(True)
         if at < th.count():
-            th.scrollToItem(th.item(at))
-            self.viewer.goto(at)
+            th.scrollToItem(th.item(at)); self.viewer.goto(at)
 
     @staticmethod
     def _fmt(pages):
